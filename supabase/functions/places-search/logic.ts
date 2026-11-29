@@ -551,7 +551,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // open place Google gave, before names or places to leave out (both come
   // from the caller), so excluding can never cause the extra call.
   let alt = "none";
-  const altQuery = intent.altQueries?.[0];
+  // Only for an understood intent: its results always go to the judge. A
+  // fallback intent from the app (intentUnderstood false) skips the judge, so
+  // its other way to search could add places unrelated to the craving.
+  const altQuery = understood ? intent.altQueries?.[0] : undefined;
   // Not for Cheaper / Closer: their narrower search is thin by design, and it
   // must not cost more calls than the search it narrows.
   const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length < THIN_RESULTS;

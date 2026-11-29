@@ -783,6 +783,14 @@ test("injection: an understood intent from the app can't turn off open-now, wide
   assert.ok(body.locationRestriction.rectangle.high.latitude - body.locationRestriction.rectangle.low.latitude < 1);
 });
 
+test("a fallback intent from the app can't run the extra search (its results would skip the judge)", async () => {
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [] })), new Response(JSON.stringify({ places: [place("x")] }))], []);
+  const sneaky = { ...gymIntent, priceLevels: [], altQueries: ["night club"] };
+  const res = await handle(request({ query: "gym food", ...here, intent: sneaky, intentUnderstood: false }), env, g.fn);
+  assert.equal(g.placesCalls().length, 1);
+  assert.deepEqual((await res.json()).results, []);
+});
+
 test("a malformed understood intent is ignored: the search understands the craving itself", async () => {
   const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a")] }))], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "gym food", ...here, intent: { textQuery: "" } }), env, g.fn);
