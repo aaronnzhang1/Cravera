@@ -424,7 +424,8 @@ void main() {
       expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
 
       photo = _png;
-      await tester.tap(retry);
+      // As a screen reader would: the semantic tap action, not a touch.
+      tester.semantics.tap(find.semantics.byLabel('Photo didn’t load. Try again'));
       await _settle(tester);
       expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
       final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);

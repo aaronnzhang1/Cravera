@@ -496,6 +496,8 @@ class _Thumb extends StatelessWidget {
                           child: Semantics(
                             button: true,
                             label: 'Photo didn’t load. Try again',
+                            // The button's own semantics are replaced, so its tap action too.
+                            onTap: () => media.loadGalleryPhoto(photo, retry: true),
                             excludeSemantics: true,
                             child: TextButton.icon(
                               onPressed: () => media.loadGalleryPhoto(photo, retry: true),
