@@ -123,6 +123,14 @@ export type SearchInput = {
    * Gemini (no second reading, no curation), as the one-call search does.
    */
   intentUnderstood: boolean;
+  /**
+   * Cheaper / Closer from the app (TASK-006): the price level and distance of
+   * the place on screen. Only places strictly cheaper (with a known price) or
+   * strictly nearer are returned; none is "nothing cheaper / closer", never a
+   * place that isn't. Untrusted, but it can only narrow the answer and never
+   * adds a Places call (Cheaper skips the relaxed retry).
+   */
+  than: { priceLevel: number | null; distanceMeters: number | null };
 };
 
 export type RestaurantResult = {
@@ -208,7 +216,13 @@ export function parseInput(body: unknown): SearchInput | string {
   const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
   const intentUnderstood = b.intentUnderstood === true;
   const closestOk = b.closestOk === true;
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs, closestOk };
+  // Hints too: a bad value is ignored.
+  const t = typeof b.than === "object" && b.than !== null ? b.than as Record<string, unknown> : {};
+  const than = {
+    priceLevel: Number.isInteger(t.priceLevel) && (t.priceLevel as number) >= 0 && (t.priceLevel as number) <= 4 ? t.priceLevel as number : null,
+    distanceMeters: typeof t.distanceMeters === "number" && Number.isFinite(t.distanceMeters) && t.distanceMeters > 0 ? t.distanceMeters : null,
+  };
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs, closestOk, than };
 }
 
 function wrapLongitude(lng: number): number {
@@ -467,7 +481,18 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const fallback = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
   if (fallback === null) return json(502, { error: "Search failed. Try again." });
-  const intent: Intent = fallback;
+  let intent: Intent = fallback;
+
+  // Cheaper / Closer, relative to the place on screen (TASK-006). Nothing is
+  // cheaper than $ (or free): say so without a Places call. Otherwise Google
+  // is asked only for the lower price levels.
+  const { priceLevel: belowPrice, distanceMeters: within } = input.than;
+  const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
+  if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper" });
+  if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
+  const relative = (r: RestaurantResult) =>
+    (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
+    (within === null || r.distanceMeters < within);
 
   // 2. Search: the intent's text, with its price levels when it has any.
   //    Places already shown in this session are left out. Only when Google
@@ -475,16 +500,19 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    exclusions never cause a retry, so a caller can't turn one search
   //    into two billable calls by excluding what it was shown.
   const excluded = new Set(input.excludePlaceIds);
-  const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId));
+  const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId) && relative(r));
   const priced = intent.priceLevels.length > 0;
+  // Cheaper than the place on screen never relaxes the price: without it,
+  // nothing Google returns could be cheaper.
+  const mayRelax = priced && belowPrice === null;
   // A priced search leaves time for the relaxed retry it may need.
-  const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, priced ? left() - MIN_RETRY_MS : left());
+  const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, mayRelax ? left() - MIN_RETRY_MS : left());
   let answer = await searchPlaces(input, intent, env.placesKey, fetchFn, firstTimeout, priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";
   // Only Google's own empty answer counts, not places our filters dropped
   // (closed, outside the circle): the caller controls those too.
-  if (priced && answer.googleEmpty) {
+  if (mayRelax && answer.googleEmpty) {
     // No time left to try without the price: say "Try again", never "nothing open".
     if (left() < MIN_RETRY_MS) return json(502, { error: "Search failed. Try again." });
     answer = await searchPlaces(input, intent, env.placesKey, fetchFn, Math.min(UPSTREAM_TIMEOUT_MS, left()), false);
@@ -595,6 +623,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
   console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
+
+  // Nothing cheaper / closer: say that, not "no new places" or "nothing open".
+  if (relativeTo && results.length === 0) return json(200, { results: [], intent, nothing: relativeTo });
 
   // 4. Explain, from Places facts only.
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));

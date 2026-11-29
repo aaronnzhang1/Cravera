@@ -822,3 +822,65 @@ test("a fallback intent from the app is used as is: no Gemini at all, Places ord
   await handle(request({ query: "tacos", ...here, intent: fallback }), env, g2.fn);
   assert.equal(g2.geminiCalls().length, 0);
 });
+
+// --- Cheaper / Closer relative to the place on screen (TASK-006) ---
+
+test("Cheaper than the place on screen asks Google only for lower prices and keeps only cheaper places", async () => {
+  const cheap = place("cheap", { priceLevel: "PRICE_LEVEL_INEXPENSIVE" });
+  const same = place("same", { priceLevel: "PRICE_LEVEL_MODERATE" });
+  const unknown = place("unknown");
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [same, unknown, cheap] }))], [geminiAnswer({ ...gymIntent, priceLevels: [1, 2] })]);
+  const body = await (await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 2 }, ...here }), env, g.fn)).json();
+  assert.deepEqual(g.placesCalls()[0].body.priceLevels, ["PRICE_LEVEL_INEXPENSIVE"], "only below $$, whatever Gemini read");
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["cheap"], "same price and unknown price are not cheaper");
+  assert.deepEqual(body.intent.priceLevels, [1]);
+});
+
+test("nothing cheaper is said as such, with no relaxed retry", async () => {
+  const g = fakeGoogle([new Response("{}")], [geminiAnswer({ ...gymIntent, priceLevels: [1, 2] })]);
+  const res = await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 3 }, ...here }), env, g.fn);
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(g.placesCalls().length, 1, "a relaxed retry could only find places that aren't cheaper");
+  assert.deepEqual(body.results, []);
+  assert.equal(body.nothing, "cheaper");
+  assert.equal(body.noNewPlaces, undefined);
+});
+
+test("nothing is cheaper than $: no Places call", async () => {
+  for (const priceLevel of [0, 1]) {
+    const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
+    const body = await (await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel }, ...here }), env, g.fn)).json();
+    assert.equal(g.placesCalls().length, 0);
+    assert.equal(body.nothing, "cheaper");
+  }
+});
+
+test("Closer than the place on screen keeps only nearer places, even if the judge prefers a farther one", async () => {
+  const far = place("far", { location: { latitude: 37.02, longitude: -122.001 } }); // ~2.2 km
+  const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } }); // ~70 m
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [far, near] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
+  );
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here }), env, g.fn)).json();
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["near"]);
+  // The judge only saw the nearer place.
+  assert.ok(!String(g.geminiCalls()[1].body.input).includes("Test Place far"));
+});
+
+test("nothing closer is said as such", async () => {
+  const far = place("far", { location: { latitude: 37.02, longitude: -122.001 } });
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [far] }))], [geminiAnswer(gymIntent)]);
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here }), env, g.fn)).json();
+  assert.deepEqual(body.results, []);
+  assert.equal(body.nothing, "closer");
+});
+
+test("a malformed `than` is ignored", () => {
+  for (const than of [null, "x", { priceLevel: 5 }, { priceLevel: 1.5 }, { distanceMeters: -1 }, { distanceMeters: "far" }]) {
+    const input = parseInput({ query: "x", ...here, than });
+    assert.ok(typeof input !== "string");
+    assert.deepEqual(input.than, { priceLevel: null, distanceMeters: null });
+  }
+});
