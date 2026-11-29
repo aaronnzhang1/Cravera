@@ -953,3 +953,11 @@ test("with under the retry reserve left, a priced Closer makes no Places call, l
     assert.equal(g.placesCalls().length, 0, JSON.stringify(than));
   }
 });
+
+test("Closer from a card under 500 m searches only that close", async () => {
+  const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
+  await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 100 }, ...here }), env, g.fn);
+  const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
+  const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
+  assert.ok(halfHeightM > 100 && halfHeightM < 110, String(halfHeightM));
+});

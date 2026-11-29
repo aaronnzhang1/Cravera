@@ -496,7 +496,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // holds nearer places (same number of calls); the strict check stays.
   const area: SearchInput = within === null
     ? input
-    : { ...input, radiusMeters: Math.max(MIN_RADIUS_M, Math.min(input.radiusMeters, within)) };
+    // Not floored at MIN_RADIUS_M (that is for the app's radius): a card 100 m
+    // away searches 100 m, so its page can't fill with places 100-500 m away.
+    : { ...input, radiusMeters: Math.min(input.radiusMeters, within) };
   const relative = (r: RestaurantResult) =>
     (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
     (within === null || r.distanceMeters < within);
