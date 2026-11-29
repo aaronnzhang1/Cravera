@@ -2,6 +2,7 @@
 // an account change, and the accessibility guidelines at 1x and 2x text.
 // Fictional data only; no network.
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
@@ -386,6 +387,26 @@ void main() {
       if (!gate.isCompleted) gate.complete(null);
     });
   }
+
+  testWidgets('a photo that failed to load on the full page offers Try again, which asks once more', (tester) async {
+    final api = _Api()
+      ..detailsAnswer = (_) => const PlaceDetails(placeId: 'p1', photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])]);
+    Uint8List? photo;
+    api.photo = (_) => photo;
+    await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.text('Photo didn’t load. Try again'), findsOneWidget);
+    expect(api.photoRequests, hasLength(1));
+    await _settle(tester);
+    expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
+
+    photo = Uint8List.fromList(const [1, 2, 3]);
+    await tester.tap(find.text('Photo didn’t load. Try again'));
+    await _settle(tester);
+    expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
+    expect(find.text('Photo didn’t load. Try again'), findsNothing);
+  });
 
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;

@@ -477,9 +477,19 @@ class _Thumb extends StatelessWidget {
               height: _photoHeight,
               width: _width,
               color: AppColors.surface2,
-              child: bytes == null
-                  ? const Icon(Icons.restaurant_rounded, color: AppColors.textMuted)
-                  : Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              child: bytes != null
+                  ? Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink())
+                  : media.galleryFailed(photo.name)
+                      // A photo that didn't load (for example offline) can be asked for again.
+                      ? Center(
+                          child: TextButton.icon(
+                            onPressed: () => media.loadGalleryPhoto(photo, retry: true),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Photo didn’t load. Try again'),
+                            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                          ),
+                        )
+                      : const Icon(Icons.restaurant_rounded, color: AppColors.textMuted),
             ),
           ),
           // Google requires each author with the photo, each linking to their page.
