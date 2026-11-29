@@ -378,9 +378,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? (search.messages.length > 1
                         ? ('Nothing open matched that nearby.', 'Try different words, or add more detail.')
                         : ('Nothing open matched “${search.query}” nearby.', 'Try different words, or add more detail.'))
-                : search.closestOnlyEnded
-                    ? ('No more results from this search.', 'Try other words, or add more detail.')
-                    : ("That's every open match for “${search.query}” nearby.", 'Add something to narrow or change it.');
+                // Only what this search showed: it saw one page of Google's
+                // places (maybe at one price, maybe without its extra search),
+                // so never "every open match".
+                    : ('No more results from this search.', 'Add something to narrow or change it.');
     // Retrying only helps when the request itself was fine.
     final canRetry = expired || (failed && search.error != PlacesSearchError.rejected);
     // Out of matches (none, or all rejected): the concierge suggests ways on.

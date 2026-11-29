@@ -73,7 +73,7 @@ void main() {
 
     await _tapVisible(tester, find.text('No'));
     await _settle(tester);
-    expect(find.textContaining("That's every open match"), findsOneWidget);
+    expect(find.text('No more results from this search.'), findsOneWidget);
     expect(places.queries, ['ramen'], reason: 'No never makes a new request');
 
     await tester.enterText(find.widgetWithText(TextField, 'Tell me more…'), 'spicy');
@@ -370,7 +370,7 @@ void main() {
     await _searchFor(tester, 'a craving long enough to wrap the title onto several lines');
     await _tapVisible(tester, find.text('No'));
     await _settle(tester);
-    expect(find.textContaining("That's every open match"), findsOneWidget);
+    expect(find.text('No more results from this search.'), findsOneWidget);
 
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(640, 1136); // 320 x 568, like an iPhone SE (1st gen)

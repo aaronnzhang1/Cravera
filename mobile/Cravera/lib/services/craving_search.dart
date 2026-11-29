@@ -345,10 +345,6 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// True while the places shown are only the closest ones, because nothing
   /// open fit the craving (TASK-006).
   bool get closestOnly => _status == SearchStatus.showing && _closestOnly;
-
-  /// True when the guest went through every place of a closest-only answer:
-  /// none of them matched, so it is not "every open match".
-  bool get closestOnlyEnded => _status == SearchStatus.exhausted && _closestOnly;
   bool _closestOnly = false;
 
   /// Searches for [query] around [near]. Empty queries are ignored.
