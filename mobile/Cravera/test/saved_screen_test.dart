@@ -411,7 +411,7 @@ void main() {
           await _settle(tester);
         }
       }
-      final retry = find.descendant(of: find.byType(PlacePage), matching: find.widgetWithIcon(TextButton, Icons.refresh_rounded));
+      final retry = find.descendant(of: find.byType(PlacePage), matching: find.widgetWithText(TextButton, 'Try again'));
       await tester.scrollUntilVisible(retry, 200, scrollable: _page);
       await _settle(tester);
       expect(retry, findsOneWidget);

@@ -499,11 +499,14 @@ class _Thumb extends StatelessWidget {
                             // The button's own semantics are replaced, so its tap action too.
                             onTap: () => media.loadGalleryPhoto(photo, retry: true),
                             excludeSemantics: true,
-                            child: TextButton.icon(
+                            // Icon above the label, which wraps at the largest text sizes.
+                            child: TextButton(
                               onPressed: () => media.loadGalleryPhoto(photo, retry: true),
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Try again', maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
                               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                              child: const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [Icon(Icons.refresh_rounded), Text('Try again', textAlign: TextAlign.center)],
+                              ),
                             ),
                           ),
                         )
