@@ -1,0 +1,51 @@
+// TASK-006 golden set runner. Calls the LIVE places-search (spends Places
+// quota: 1-2 calls per craving), so run it by hand, a few cravings at a time:
+//
+//   node golden.mjs                 every craving
+//   node golden.mjs omakase thai    only these ids
+//
+// Reads SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY from mobile/Cravera/.env.
+// Prints, per craving: PASS/FAIL, the reason, and the top results.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const envText = readFileSync(join(here, "../../../mobile/Cravera/.env"), "utf8");
+const env = Object.fromEntries(envText.split(/\r?\n/).filter((l) => /^\w+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+const golden = JSON.parse(readFileSync(join(here, "golden.json"), "utf8"));
+const only = process.argv.slice(2);
+const cravings = golden.cravings.filter((c) => only.length === 0 || only.includes(c.id));
+
+function check(c, body) {
+  const results = body.results ?? [];
+  if (results.length === 0) return "no results";
+  const top = results.slice(0, c.top);
+  const re = (s) => new RegExp(s, "i");
+  if (c.matched && body.matched === false) return "answer says nothing fit";
+  for (const r of top) {
+    const cuisine = r.cuisine ?? "";
+    if (c.cuisine && !re(c.cuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
+    if (c.notCuisine && re(c.notCuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
+    if (c.notName && re(c.notName).test(r.name)) return `name ${r.name}`;
+    if (c.maxPrice && r.priceLevel !== null && r.priceLevel > c.maxPrice) return `price ${r.priceLevel} of ${r.name}`;
+  }
+  return null;
+}
+
+let passed = 0;
+for (const c of cravings) {
+  const res = await fetch(`${env.SUPABASE_URL}/functions/v1/places-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: env.SUPABASE_PUBLISHABLE_KEY },
+    body: JSON.stringify({ query: c.query, ...golden.location, localHour: new Date().getHours() }),
+  });
+  const body = res.ok ? await res.json() : { results: [] };
+  const why = res.ok ? check(c, body) : `status ${res.status}`;
+  if (!why) passed++;
+  console.log(`${why ? "FAIL" : "PASS"} ${c.id}${why ? ` (${why})` : ""}${body.matched === false ? " [closest only]" : ""}`);
+  for (const r of (body.results ?? []).slice(0, 3)) {
+    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km`);
+  }
+}
+console.log(`${passed}/${cravings.length} passed, ${new Date().toLocaleString()}`);

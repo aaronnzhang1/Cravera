@@ -325,6 +325,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   bool get noNewPlaces => foundNothing && _noNewPlaces;
   bool _noNewPlaces = false;
 
+  /// True while the places shown are only the closest ones, because nothing
+  /// open fit the craving (TASK-006).
+  bool get closestOnly => _status == SearchStatus.showing && _closestOnly;
+  bool _closestOnly = false;
+
   /// Searches for [query] around [near]. Empty queries are ignored.
   Future<void> start(String query, SearchLocation near) async {
     final trimmed = query.trim();
@@ -425,6 +430,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Also here, not only on the server: never show a place twice.
       final results = [for (final r in answer.results) if (!exclude.contains(r.placeId)) r];
       _noNewPlaces = results.isEmpty && (answer.noNewPlaces || answer.results.isNotEmpty);
+      _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
       _searchedAt = _now();

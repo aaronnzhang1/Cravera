@@ -57,7 +57,12 @@ class SearchAnswer {
   /// search session (TASK-005): "no new places", not "nothing open".
   final bool noNewPlaces;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false});
+  /// False when nothing open fit the craving and [results] are only the
+  /// closest places (TASK-006): the app says so instead of passing them off
+  /// as matches.
+  final bool matched;
+
+  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -325,7 +330,12 @@ class PlacesService {
       // An older server ignores `mode` and searches: that answer is the result.
       if (decoded['results'] is List) {
         return UnderstandAnswer(
-          legacy: SearchAnswer(parseResults(body), intent: intent, noNewPlaces: parseNoNewPlaces(body)),
+          legacy: SearchAnswer(
+            parseResults(body),
+            intent: intent,
+            noNewPlaces: parseNoNewPlaces(body),
+            matched: parseMatched(body),
+          ),
         );
       }
       return null;
@@ -391,6 +401,7 @@ class PlacesService {
           parseResults(body),
           intent: parseIntent(body),
           noNewPlaces: parseNoNewPlaces(body),
+          matched: parseMatched(body),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -448,6 +459,17 @@ class PlacesService {
   }
 
   /// The `intent` object of a response body, or null.
+  /// False only when the server says nothing fit and these are the closest
+  /// places (TASK-006); an older server never says so.
+  static bool parseMatched(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
+    } on FormatException {
+      return true;
+    }
+  }
+
   /// True only when the server says every open match was already shown.
   static bool parseNoNewPlaces(String body) {
     try {

@@ -234,6 +234,11 @@ void main() {
       expect(PlacesService.parseNoNewPlaces(jsonEncode({'results': [], 'noNewPlaces': 'yes'})), isFalse);
       expect(PlacesService.parseNoNewPlaces(jsonEncode({'results': []})), isFalse);
       expect(PlacesService.parseNoNewPlaces('not json'), isFalse);
+      // "Only the closest" only when the server says exactly false (TASK-006).
+      expect(PlacesService.parseMatched(jsonEncode({'results': [], 'matched': false})), isFalse);
+      expect(PlacesService.parseMatched(jsonEncode({'results': [], 'matched': 'no'})), isTrue);
+      expect(PlacesService.parseMatched(jsonEncode({'results': []})), isTrue);
+      expect(PlacesService.parseMatched('not json'), isTrue);
     });
 
     test('keeps the server order', () {

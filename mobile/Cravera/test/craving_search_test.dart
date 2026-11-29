@@ -23,6 +23,9 @@ class FakePlaces extends PlacesService {
 
   /// The intent each answer carries; none by default.
   Map<String, Object?>? intent;
+
+  /// Whether each answer says its places fit the craving (TASK-006).
+  bool matched = true;
   final previousIntents = <Map<String, Object?>?>[];
   final localHours = <int?>[];
   final radii = <int?>[];
@@ -96,7 +99,7 @@ class FakePlaces extends PlacesService {
     previousIntents.add(previousIntent);
     localHours.add(localHour);
     radii.add(radiusMeters);
-    return SearchAnswer(await answer(query), intent: this.intent);
+    return SearchAnswer(await answer(query), intent: this.intent, matched: matched);
   }
 
   @override
@@ -248,6 +251,22 @@ void main() {
     await search.start('ramen', here);
     expect(places.excluded.last, isNull);
     expect(search.current?.placeId, 'a');
+  });
+
+  test('closest places only while the server says nothing fit (TASK-006)', () async {
+    final places = FakePlaces((_) => [place('a'), place('b')]);
+    places.matched = false;
+    final search = CravingSearch(places: places);
+    await search.start('omakase', here);
+    expect(search.closestOnly, isTrue);
+    search.next();
+    expect(search.closestOnly, isTrue, reason: 'every place of that answer is only close');
+
+    places.matched = true;
+    await search.start('ramen', here);
+    expect(search.closestOnly, isFalse);
+    search.reset();
+    expect(search.closestOnly, isFalse);
   });
 
   test('after more than 100 places, the earliest still never comes back', () async {

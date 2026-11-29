@@ -693,6 +693,32 @@ class _UnderstoodChip extends StatelessWidget {
 /// The pick, full screen: the photo as a hero, then the facts, refine chips
 /// and big No / Yes buttons in thumb reach. Every fact shown comes from
 /// Places; the reasons are built by the server from Places facts.
+/// Shown above the place when nothing open fit the craving and the server
+/// sent the closest places instead (TASK-006), so they aren't taken as matches.
+class _ClosestOnlyNote extends StatelessWidget {
+  const _ClosestOnlyNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.textMuted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              "Nothing open nearby fits that exactly right now. These are the closest.",
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PickView extends StatelessWidget {
   final Restaurant restaurant;
   final Uint8List? photo;
@@ -780,6 +806,10 @@ class _PickView extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (session.search.closestOnly) ...[
+                            const _ClosestOnlyNote(),
+                            const SizedBox(height: 12),
+                          ],
                           Text(
                             restaurant.name,
                             maxLines: 2,

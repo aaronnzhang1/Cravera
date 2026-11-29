@@ -4,24 +4,34 @@
 //
 // Rules (AGENTS.md): every restaurant field comes from Google Places, the
 // search is always open-now, and the Places key never leaves the server.
-// Gemini (gemini.ts) only shapes the search text and the order; open-now, the
-// radius and the restaurant check are set here, after it, in code.
+// Gemini (gemini.ts) only shapes the search text, and judges which places fit
+// (it can hide or reorder places we found, never add one); open-now, the
+// radius, the restaurant check and names to leave out are set here, in code.
 
 import {
   type Candidate,
-  curate,
   DEFAULT_GEMINI_MODEL,
   fallbackIntent,
   type GeminiConfig,
   type Intent,
+  judge,
+  MAX_REVIEW_SNIPPET,
+  MAX_REVIEWS,
+  MAX_SUMMARY,
+  normalName,
   understand,
   validateIntent,
 } from "./gemini.ts";
 
 export const PLACES_URL = "https://places.googleapis.com/v1/places:searchText";
 
-// Only the fields the card needs. Fewer fields = cheaper, and nothing extra leaks.
+// Only the fields the card and the judge step need. Fewer fields = cheaper, and
+// nothing extra leaks. The summaries and reviews (TASK-006; Enterprise +
+// Atmosphere SKU) only go to Gemini, never into the answer or the logs.
 export const FIELD_MASK = [
+  "places.editorialSummary",
+  "places.reviewSummary",
+  "places.reviews",
   "places.id",
   "places.displayName",
   "places.formattedAddress",
@@ -51,6 +61,10 @@ const UPSTREAM_TIMEOUT_MS = 8000;
  */
 export const REQUEST_BUDGET_MS = 11_000;
 const MIN_CURATE_MS = 1500;
+/** Fewer open places than this, and the intent has another search text: one more search (TASK-006). */
+export const THIN_RESULTS = 5;
+/** Time the extra search must leave for judging. */
+const MIN_ALT_SEARCH_MS = 1500 + MIN_CURATE_MS;
 /**
  * The "understand" step on its own (TASK-UI-4): shown while the search runs,
  * so it answers fast or falls back to the guest's own words.
@@ -129,6 +143,11 @@ export type RestaurantResult = {
   reasons: string[];
   /** Places types, for curation only; removed before the answer is sent. */
   types?: string[];
+  /**
+   * Google's summary and review snippets, for the judge step only (TASK-006);
+   * removed before the answer is sent and never logged.
+   */
+  evidence?: { summary: string | null; reviews: string[] };
 };
 
 export type Env = {
@@ -292,9 +311,31 @@ export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[]
       reasons: [],
       // For curation only (e.g. "seafood_restaurant"); not sent to the app.
       types: (p.types as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 12),
+      evidence: evidenceOf(p),
     });
   }
   return results;
+}
+
+/** Google text of a localized-text field ({ text }), whitespace collapsed, cut to [max]. */
+function snippet(value: unknown, max: number): string | null {
+  const t = (value as { text?: unknown })?.text;
+  if (typeof t !== "string") return null;
+  const s = t.replace(/\s+/g, " ").trim();
+  return s ? s.slice(0, max) : null;
+}
+
+/** What Google says about a place, for the judge step only. */
+export function evidenceOf(p: Record<string, unknown>): { summary: string | null; reviews: string[] } {
+  const summary = snippet(p.editorialSummary, MAX_SUMMARY) ??
+    snippet((p.reviewSummary as { text?: unknown })?.text !== undefined ? p.reviewSummary : null, MAX_SUMMARY);
+  const reviews = Array.isArray(p.reviews)
+    ? p.reviews
+      .map((r) => snippet((r as { text?: unknown })?.text, MAX_REVIEW_SNIPPET) ?? snippet((r as { originalText?: unknown })?.originalText, MAX_REVIEW_SNIPPET))
+      .filter((r): r is string => r !== null)
+      .slice(0, MAX_REVIEWS)
+    : [];
+  return { summary, reviews };
 }
 
 export type PhotoAuthor = { name: string; uri: string | null; avatarUri: string | null };
@@ -436,17 +477,48 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (answer === null) return json(502, { error: "Search failed. Try again." });
     price = "relaxed";
   }
-  const found = answer.results;
+  // Names the guest said not to show ("not Dave's"), dropped in code.
+  const unwanted = intent.excludeNames ?? [];
+  const wanted = (list: RestaurantResult[]) =>
+    list.filter((r) => !unwanted.some((n) => normalName(r.name).replace(/'/g, "").includes(n.replace(/'/g, ""))));
+  let found = wanted(answer.results);
+
+  // One more search (TASK-006), only when the first found few open places
+  // and Gemini gave another way to search; never after the relaxed price
+  // retry, so a search makes at most 2 Places calls. Places already shown
+  // don't count as "few", for the same reason exclusions never cause the
+  // price retry.
+  let alt = "none";
+  const altQuery = intent.altQueries?.[0];
+  if (altQuery && price !== "relaxed" && found.length < THIN_RESULTS && left() >= MIN_ALT_SEARCH_MS) {
+    const more = await searchPlaces(
+      input,
+      { ...intent, textQuery: altQuery },
+      env.placesKey,
+      fetchFn,
+      Math.min(UPSTREAM_TIMEOUT_MS, left() - MIN_CURATE_MS),
+      price === "filter",
+    );
+    alt = more ? "ok" : "failed";
+    // A failed extra search keeps what the first one found.
+    if (more) {
+      const have = new Set(found.map((r) => r.placeId));
+      found = [...found, ...wanted(more.results).filter((r) => !have.has(r.placeId))];
+    }
+  }
+
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
   const noNewPlaces = results.length === 0 && found.length > 0;
 
-  let curation = "skipped";
-  // 3. Curate, only if Gemini understood the craving and there is time. It
-  //    sees only Places data under refs we choose and returns an order; if
-  //    it fails, Places order stays.
-  if (gemini && understood && results.length > 1 && left() >= MIN_CURATE_MS) {
+  let judging = "skipped";
+  let matched = true;
+  // 3. Judge, only if Gemini understood the craving and there is time. It
+  //    sees Places data (and Google's own summaries and review snippets)
+  //    under refs we choose, and returns a fit and an order. It can hide a
+  //    place ("none") or reorder, never add one; if it fails, code order stays.
+  if (gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS) {
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,
@@ -455,25 +527,47 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       rating: r.rating,
       distanceMeters: r.distanceMeters,
       types: r.types ?? [],
+      summary: r.evidence?.summary ?? null,
+      reviews: r.evidence?.reviews ?? [],
     }));
-    const order = await curate(gemini, intent, candidates, left() - 500);
-    curation = order ? "ok" : "fallback";
-    if (order) {
-      const byRef = new Map(candidates.map((c, i) => [c.ref, results![i]]));
-      results = order.map((ref) => byRef.get(ref)!);
+    const judgement = await judge(gemini, intent, candidates, left() - 500);
+    judging = judgement ? "ok" : "fallback";
+    if (judgement) {
+      const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
+      const fitting = judgement.filter((j) => j.fit !== "none").map((j) => byRef.get(j.ref)!);
+      if (fitting.length > 0) {
+        results = fitting;
+      } else {
+        // Nothing fits: show the closest places in code order, and say so.
+        matched = false;
+        judging = "none-fit";
+      }
     }
   }
 
-  // Without curation (skipped, or Gemini failed, e.g. 503 when overloaded),
-  // the price the guest asked for still steers the order (never filters).
-  if (curation !== "ok") results = priceFirst(results, intent.priceLevels, intent.distance === "near");
+  // Without a usable judgement (skipped, Gemini failed, or nothing fit), code
+  // orders: the cuisine asked for first, then the price asked for (or the
+  // distance for "near"); Places order within.
+  if (judging !== "ok") results = codeOrder(results, intent);
 
-  // Outcomes only (no craving, intent or places), to see how Gemini is doing.
-  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "excluded", excluded.size, "curate", curation, "results", results.length);
+  // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
 
   // 4. Explain, from Places facts only.
-  results = results.map(({ types: _types, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
-  return json(200, noNewPlaces ? { results, intent, noNewPlaces } : { results, intent });
+  results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  const answerBody: Record<string, unknown> = { results, intent };
+  if (noNewPlaces) answerBody.noNewPlaces = true;
+  if (!matched) answerBody.matched = false;
+  return json(200, answerBody);
+}
+
+/** The cuisine the intent names first, then [priceFirst]; stable, so Places order holds within. */
+export function codeOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
+  const ordered = priceFirst(results, intent.priceLevels, intent.distance === "near");
+  const type = intent.includedType;
+  if (!type) return ordered;
+  const hasType = (r: RestaurantResult) => (r.types ?? []).includes(type) ? 0 : 1;
+  return [...ordered].sort((a, b) => hasType(a) - hasType(b));
 }
 
 /**

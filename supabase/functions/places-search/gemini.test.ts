@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ALLOWED_TYPES, GEMINI_URL, validateCuration, validateIntent } from "./gemini.ts";
+import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
 import { fallbackRefine, fallbackText, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
@@ -123,18 +123,44 @@ test("intent: unknown fields are dropped", () => {
 
 const intent = validateIntent(gymIntent)!;
 
-test("curation keeps only refs we sent, each once, and appends the rest in Places order", () => {
-  const out = validateCuration(
-    { order: [{ ref: "c3", matches: [] }, { ref: "c9", matches: [] }, { ref: "c3", matches: [] }, { ref: "ChIJfake" }, { ref: "c1", matches: [] }] },
+test("judgement keeps only refs we sent, each once, and appends the rest as partial", () => {
+  const out = validateJudgement(
+    { order: [{ ref: "c3", fit: "strong" }, { ref: "c9", fit: "strong" }, { ref: "c3", fit: "none" }, { ref: "ChIJfake" }, { ref: "c1", fit: "partial" }] },
     ["c1", "c2", "c3"],
   );
-  assert.deepEqual(out, ["c3", "c1", "c2"]);
+  assert.deepEqual(out, [{ ref: "c3", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c2", fit: "partial" }]);
 });
 
-test("curation with no usable order is null", () => {
+test("judgement: strong before partial before none, Gemini's order within; an unknown fit counts as partial", () => {
+  const out = validateJudgement(
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "partial" }, { ref: "c3", fit: "strong" }, { ref: "c4", fit: "hide-everything" }, { ref: "c5", fit: "strong" }] },
+    ["c1", "c2", "c3", "c4", "c5"],
+  );
+  assert.deepEqual(out?.map((j) => `${j.ref}:${j.fit}`), ["c3:strong", "c5:strong", "c2:partial", "c4:partial", "c1:none"]);
+});
+
+test("judgement with no usable order is null", () => {
   for (const bad of [null, "c1", { order: "c1" }, {}, { order: [] }, { order: [{ ref: "c9" }] }]) {
-    assert.equal(validateCuration(bad, ["c1"]), null, JSON.stringify(bad));
+    assert.equal(validateJudgement(bad, ["c1"]), null, JSON.stringify(bad));
   }
+});
+
+test("intent: TASK-006 fields are validated and left out when empty", () => {
+  const v = validateIntent({
+    textQuery: "omakase sushi",
+    dishes: ["Omakase", "omakase", "<script>", "a".repeat(31)],
+    reference: "Dave\u2019s Hot Chicken",
+    excludeNames: ["Dave's Hot Chicken", "ab", "https://evil.example", "x".repeat(41)],
+    altQueries: ["omakase sushi counter", "Omakase Sushi", "chef's choice sushi", "third one", "visit https://evil.example"],
+  });
+  assert.deepEqual(v?.dishes, ["omakase"]);
+  assert.equal(v?.reference, "dave's hot chicken");
+  assert.deepEqual(v?.excludeNames, ["dave's hot chicken"], "too short, links and too long are dropped");
+  assert.deepEqual(v?.altQueries, ["omakase sushi counter", "chef's choice sushi"], "the same as textQuery is dropped, at most 2");
+  const empty = validateIntent({ textQuery: "tacos", dishes: [], reference: "", excludeNames: [], altQueries: [] }) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(empty).sort(), ["avoids", "distance", "includedType", "priceLevels", "textQuery", "wants"]);
+  assert.equal(validateIntent({ textQuery: "x", altQueries: "omakase" })?.altQueries, undefined);
+  assert.equal(validateIntent({ textQuery: "x", reference: ["a"] })?.reference, undefined);
 });
 
 test("an unexpected Gemini status is logged as a fixed label, never echoed", async () => {
@@ -733,8 +759,8 @@ test("a search with the understood intent doesn't ask Gemini again; Places gets 
   const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2" }] })]);
   const res = await handle(request({ query: "gym food", ...here, intent: gymIntent, intentUnderstood: true }), env, g.fn);
   const body = await res.json();
-  assert.equal(g.geminiCalls().length, 1, "only curation");
-  assert.ok(String(g.geminiCalls()[0].body.system_instruction ?? JSON.stringify(g.geminiCalls()[0].body)).includes("rank"), "the one call is curation");
+  assert.equal(g.geminiCalls().length, 1, "only judging");
+  assert.ok(String(g.geminiCalls()[0].body.system_instruction ?? JSON.stringify(g.geminiCalls()[0].body)).includes("judge which open restaurants fit"), "the one call is the judge step");
   assert.equal(g.placesCalls()[0].body.textQuery, "healthy protein bowls");
   assert.deepEqual(body.intent, gymIntent);
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["b", "a"]);

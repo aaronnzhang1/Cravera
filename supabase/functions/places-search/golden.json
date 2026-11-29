@@ -1,0 +1,18 @@
+{
+  "about": "TASK-006 golden set: real cravings with checks on the live answer (top 3 results unless noted). Run by hand with golden.mjs; each craving spends 1-2 Places calls. San Francisco, 5 km. Checks look only at what the answer shows (cuisine, name, price, matched).",
+  "location": { "latitude": 37.7749, "longitude": -122.4194, "radiusMeters": 5000 },
+  "cravings": [
+    { "id": "omakase", "query": "omakase", "top": 3, "cuisine": "sushi|japanese|omakase", "matched": true },
+    { "id": "thai", "query": "thai food", "top": 3, "cuisine": "thai" },
+    { "id": "like-daves", "query": "something exactly like daves, nashville chicken and fries to bring home", "top": 3, "notCuisine": "bar|pub|saloon|lounge", "cuisine": "chicken|fast food|american|southern|hamburger|restaurant" },
+    { "id": "not-daves", "query": "nashville hot chicken but not daves", "top": 20, "notName": "dave'?s" },
+    { "id": "cheap-tacos", "query": "cheap late-night tacos", "top": 3, "cuisine": "mexican|taco", "maxPrice": 2 },
+    { "id": "cozy-ramen", "query": "cozy ramen nearby", "top": 3, "cuisine": "ramen|japanese|noodle" },
+    { "id": "pho", "query": "a big bowl of pho", "top": 3, "cuisine": "vietnamese|pho|noodle" },
+    { "id": "vegan-brunch", "query": "vegan brunch", "top": 1, "cuisine": "vegan|vegetarian|brunch|breakfast|cafe" },
+    { "id": "pizza-slice", "query": "pizza by the slice", "top": 3, "cuisine": "pizza" },
+    { "id": "dim-sum", "query": "dim sum", "top": 3, "cuisine": "chinese|dim sum|cantonese|dumpling" },
+    { "id": "korean-bbq", "query": "korean bbq", "top": 3, "cuisine": "korean|barbecue" },
+    { "id": "gym", "query": "something healthy and high protein after the gym", "top": 1, "notCuisine": "bar|pub|dessert|bakery|ice cream|donut" }
+  ]
+}
