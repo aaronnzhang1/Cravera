@@ -198,7 +198,7 @@ void main() {
     expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
   });
 
-  const closest = 'Nothing open nearby fits that exactly right now. These are the closest matches.';
+  const closest = "We didn't find an exact match. These are the closest results.";
 
   testWidgets('a normal answer shows no closest-matches note', (tester) async {
     await _card(tester, (_) => _full);

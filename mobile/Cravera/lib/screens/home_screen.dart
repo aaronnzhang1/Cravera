@@ -718,7 +718,7 @@ class _ClosestOnlyNote extends StatelessWidget {
           Expanded(
             child: Text(
               comparedTo == null
-                  ? "Nothing open nearby fits that exactly right now. These are the closest matches."
+                  ? "We didn't find an exact match. These are the closest results."
                   : "This one is $comparedTo, but it may not fit your craving exactly.",
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
             ),
