@@ -265,6 +265,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   final Set<String> _galleryFailed = {};
 
   /// True when the gallery photo [name] failed to load (show Try again).
+  @override
   bool galleryFailed(String name) => _galleryFailed.contains(name) && galleryPhoto(name) == null;
 
   /// The opened card's gallery: the search photo first whenever the pick
@@ -302,6 +303,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   /// The gallery photo [name] arrived but can't be shown (not a readable
   /// image): forget its bytes and offer Try again, like a failed download.
+  @override
   void galleryPhotoBroken(String name) {
     if (_galleryFailed.contains(name)) return;
     _gallery.remove(name);

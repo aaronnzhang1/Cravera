@@ -174,6 +174,19 @@ Return JSON only:
 - "facts": up to 3 field names, from the allowed list, that best show why it fits the craving. Only fields whose value supports it.
 - "reviewOrder": review numbers, most useful to this guest first.`;
 
+/** The same rules when no craving was sent (a place opened from Saved): the
+ * take describes the place on its own, with no claim of fitting a craving. */
+const TAKE_SYSTEM_NO_CRAVING = TAKE_SYSTEM
+  .replace("helping a guest decide on one restaurant they are about to see", "telling a guest about one restaurant they saved")
+  .replace("on how this place fits the guest's craving and what you think of it", "on what this place is good for and what you think of it; the guest gave no craving, so never mention one")
+  .replace("that best show why it fits the craving", "that best show what it is good for");
+
+/** A take that talks about a craving or request when none was sent: the
+ * common ways to say "this fits what you want". Paraphrases beyond these are
+ * the residual risk ADR 0005 accepts for the take. */
+const MENTIONS_CRAVING =
+  /\byour crav|\b(?:just |exactly )?what you(?:'re| are| were)? (?:looking for|want|wanted|need|needed|asked for|had in mind|were after)\b|\byou (?:asked for|wanted|requested)\b|\byour (?:request|wish)\b|\b(?:match(?:es)?|fits?|suits?) your\b|\bperfect (?:match|fit) for you\b/i;
+
 /** Asks Gemini for the take; every part is checked, and any failure falls back. */
 export async function explain(
   config: GeminiConfig | null,
@@ -195,7 +208,7 @@ export async function explain(
   };
   const raw = await callGemini(
     config,
-    TAKE_SYSTEM,
+    input.craving ? TAKE_SYSTEM : TAKE_SYSTEM_NO_CRAVING,
     JSON.stringify({ craving: input.craving, requestedPriceLevels: input.priceLevels, allowedFacts: FACT_FIELDS, place }),
     TAKE_SCHEMA,
     400,
@@ -203,7 +216,9 @@ export async function explain(
     TAKE_TIMEOUT_MS,
   ) as { take?: unknown; facts?: unknown; reviewOrder?: unknown } | null;
   if (!raw) return fallback;
-  const text = checkTake(raw.take);
+  const checked = checkTake(raw.take);
+  // With no craving sent, a note that still claims to fit one is wrong.
+  const text = checked && !input.craving && MENTIONS_CRAVING.test(checked) ? null : checked;
   // A label only, never the note: it may echo the guest's craving.
   if (!text) console.error("place-details: take dropped by checks");
   return {
