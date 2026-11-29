@@ -477,9 +477,40 @@ class _Thumb extends StatelessWidget {
               height: _photoHeight,
               width: _width,
               color: AppColors.surface2,
-              child: bytes == null
-                  ? const Icon(Icons.restaurant_rounded, color: AppColors.textMuted)
-                  : Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              child: bytes != null
+                  ? Image.memory(
+                      bytes,
+                      fit: BoxFit.cover,
+                      // Bytes that aren't a readable image: back to Try again (after
+                      // this frame: it notifies, which can't happen while building).
+                      errorBuilder: (_, _, _) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) => media.galleryPhotoBroken(photo.name));
+                        return const SizedBox.shrink();
+                      },
+                    )
+                  : media.galleryFailed(photo.name)
+                      // A photo that didn't load (for example offline) can be asked for again.
+                      // A short label that fits the tile at any text size; screen
+                      // readers hear the whole sentence.
+                      ? Center(
+                          child: Semantics(
+                            button: true,
+                            label: 'Photo didn’t load. Try again',
+                            // The button's own semantics are replaced, so its tap action too.
+                            onTap: () => media.loadGalleryPhoto(photo, retry: true),
+                            excludeSemantics: true,
+                            // Icon above the label, which wraps at the largest text sizes.
+                            child: TextButton(
+                              onPressed: () => media.loadGalleryPhoto(photo, retry: true),
+                              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                              child: const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [Icon(Icons.refresh_rounded), Text('Try again', textAlign: TextAlign.center)],
+                              ),
+                            ),
+                          ),
+                        )
+                      : const Icon(Icons.restaurant_rounded, color: AppColors.textMuted),
             ),
           ),
           // Google requires each author with the photo, each linking to their page.
