@@ -43,6 +43,10 @@ export const FIELD_MASK = [
   "places.types",
   "places.photos",
   "places.currentOpeningHours.openNow",
+  // Card hours (TASK-UI-5): the same Enterprise tier as openNow, rating and price.
+  "places.currentOpeningHours.nextCloseTime",
+  "places.currentOpeningHours.weekdayDescriptions",
+  "places.utcOffsetMinutes",
 ].join(",");
 
 export const DEFAULT_RADIUS_M = 5000;
@@ -156,6 +160,12 @@ export type RestaurantResult = {
    * intent (price, distance, rating). Never text from the model.
    */
   reasons: string[];
+  /** Google's next closing time (ISO, UTC), when it is ahead and within a week. */
+  closesAt: string | null;
+  /** The place's UTC offset in minutes, so the app shows its local time. */
+  utcOffsetMinutes: number | null;
+  /** Google's hours for today at the place, without the weekday ("11:00 AM – 10:00 PM"). */
+  hoursToday: string | null;
   /** Places types, for curation only; removed before the answer is sent. */
   types?: string[];
   /**
@@ -305,7 +315,7 @@ export function isRestaurant(types: unknown): boolean {
  * the search circle.
  * A missing optional field becomes null, never a made-up value.
  */
-export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[] {
+export function mapPlaces(data: unknown, input: SearchInput, now = Date.now()): RestaurantResult[] {
   const places = (data as { places?: unknown })?.places;
   if (!Array.isArray(places)) return [];
   const results: RestaurantResult[] = [];
@@ -334,12 +344,37 @@ export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[]
       latitude: lat,
       longitude: lng,
       reasons: [],
+      ...hoursOf(p, now),
       // For curation only (e.g. "seafood_restaurant"); not sent to the app.
       types: (p.types as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 12),
       evidence: evidenceOf(p),
     });
   }
   return results;
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Today's hours from Google's own fields only (TASK-UI-5): the next closing
+ * time if it is ahead and within a week, the place's UTC offset, and today's
+ * line of Google's weekly hours (Monday first), picked by the place's own day.
+ */
+export function hoursOf(p: Record<string, any>, now: number): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday"> {
+  const hours = p?.currentOpeningHours;
+  const close = typeof hours?.nextCloseTime === "string" ? Date.parse(hours.nextCloseTime) : NaN;
+  const closesAt = Number.isFinite(close) && close > now && close - now <= WEEK_MS ? new Date(close).toISOString() : null;
+  const offset = p?.utcOffsetMinutes;
+  const utcOffsetMinutes = Number.isInteger(offset) && Math.abs(offset) <= 14 * 60 ? offset as number : null;
+  let hoursToday: string | null = null;
+  const week = hours?.weekdayDescriptions;
+  if (utcOffsetMinutes !== null && Array.isArray(week) && week.length === 7) {
+    const day = (new Date(now + utcOffsetMinutes * 60_000).getUTCDay() + 6) % 7; // Monday = 0
+    const line = week[day];
+    const text = typeof line === "string" ? line.slice(line.indexOf(":") + 1).replace(/\s+/g, " ").trim() : "";
+    if (text.length > 0 && text.length <= 60) hoursToday = text;
+  }
+  return { closesAt, utcOffsetMinutes, hoursToday };
 }
 
 /** Google text of a localized-text field ({ text }), whitespace collapsed, cut to [max]. */

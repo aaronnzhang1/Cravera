@@ -7,6 +7,7 @@ import {
   DEFAULT_RADIUS_M,
   distanceMeters,
   handle,
+  hoursOf,
   mapPlaces,
   MAX_RADIUS_M,
   parseInput,
@@ -15,6 +16,7 @@ import {
   photoAuthors,
   photoMapsUri,
 } from "./logic.ts";
+import { FIELD_MASK } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
 const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
@@ -305,4 +307,41 @@ test("Budget-friendly only inside a requested price range (ADR 0005)", async () 
   assert.deepEqual(reasonsFor(cheap), []); // no range asked
   assert.deepEqual(reasonsFor(cheap, [3, 4]), []); // a relaxed retry found it outside the range
   assert.deepEqual(reasonsFor(cheap, [1, 2]), ["Budget-friendly"]);
+});
+
+// --- card hours (TASK-UI-5) ---
+
+test("hours: Google's next closing time, offset and today's line, by the place's own day", () => {
+  // 2026-06-01 is a Monday. 03:00 UTC is still Sunday 20:00 at UTC-7.
+  const now = Date.parse("2026-06-01T03:00:00Z");
+  const week = ["Monday: 9:00 AM – 9:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: 10:00 AM – 11:00 PM"];
+  const p = { currentOpeningHours: { openNow: true, nextCloseTime: "2026-06-01T06:00:00Z", weekdayDescriptions: week }, utcOffsetMinutes: -420 };
+  assert.deepEqual(hoursOf(p, now), { closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM" });
+  assert.equal(hoursOf({ ...p, utcOffsetMinutes: 0 }, now).hoursToday, "9:00 AM – 9:00 PM", "Monday at UTC");
+});
+
+test("hours: anything malformed, past, too far ahead or too long is left out", () => {
+  const now = Date.parse("2026-06-01T03:00:00Z");
+  const bad = [
+    { currentOpeningHours: { nextCloseTime: "2026-05-31T00:00:00Z", weekdayDescriptions: ["a"] }, utcOffsetMinutes: 0 },
+    { currentOpeningHours: { nextCloseTime: "2026-06-20T00:00:00Z", weekdayDescriptions: Array(7).fill("Monday: " + "x".repeat(61)) }, utcOffsetMinutes: 0 },
+    { currentOpeningHours: { nextCloseTime: "soon", weekdayDescriptions: Array(7).fill("Monday: 9 – 5") }, utcOffsetMinutes: 5000 },
+    {},
+  ];
+  for (const p of bad) {
+    const h = hoursOf(p, now);
+    assert.equal(h.closesAt, null);
+    assert.equal(h.hoursToday, null);
+  }
+  assert.equal(hoursOf(bad[2], now).utcOffsetMinutes, null);
+});
+
+test("hours: the field mask asks for them, and they reach the card data", () => {
+  for (const f of ["places.currentOpeningHours.nextCloseTime", "places.currentOpeningHours.weekdayDescriptions", "places.utcOffsetMinutes"]) {
+    assert.ok(FIELD_MASK.split(",").includes(f), f);
+  }
+  const now = Date.now();
+  const close = new Date(now + 3_600_000).toISOString();
+  const [r] = mapPlaces({ places: [place({ currentOpeningHours: { openNow: true, nextCloseTime: close } })] }, input, now);
+  assert.equal(r.closesAt, close);
 });
