@@ -200,6 +200,8 @@ test("explain without a craving: the prompt asks for no craving, and a take that
     "Locals like it for quick lunches and friendly staff.",
     "The broth is rich and your order arrives quickly.",
     "A cozy spot if you are looking for a quiet lunch.",
+    "The crispy tofu is a perfect match for the tangy slaw.",
+    "Try the rich broth if you crave something comforting.",
   ]) {
     assert.equal((await explain(answering(ok), details(), saved, 5000)).take.source, "ai", ok);
   }
