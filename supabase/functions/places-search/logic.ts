@@ -508,6 +508,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    into two billable calls by excluding what it was shown.
   const excluded = new Set(input.excludePlaceIds);
   const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId) && relative(r));
+  // Whether a place the guest could be shown was left out as already seen
+  // (one that doesn't beat the card for Cheaper/Closer doesn't count).
+  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r));
   const priced = intent.priceLevels.length > 0;
   // Cheaper than the place on screen never relaxes the price: without it,
   // nothing Google returns could be cheaper.
@@ -544,7 +547,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // from the caller), so excluding can never cause the extra call.
   let alt = "none";
   const altQuery = intent.altQueries?.[0];
-  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && answer.results.length < THIN_RESULTS;
+  // Not for Closer: its smaller area is thin by design, and it must not cost
+  // more calls than the search it narrows.
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && within === null && answer.results.length < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
@@ -616,7 +621,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         // ones, so the claim is "no new places", not "nothing nearby fits".
         matched = false;
         judging = "none-fit";
-        if (!input.closestOk || fresh(found).length < found.length) results = [];
+        if (!input.closestOk || seenSome()) results = [];
       }
     }
   }
@@ -641,7 +646,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // 4. Explain, from Places facts only.
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   // Nothing new fit, and the guest has seen others (see the judge step).
-  if (!matched && results.length === 0 && fresh(found).length < found.length) noNewPlaces = true;
+  if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
   const answerBody: Record<string, unknown> = { results, intent };
   if (noNewPlaces) answerBody.noNewPlaces = true;
   if (!matched && results.length > 0) answerBody.matched = false;

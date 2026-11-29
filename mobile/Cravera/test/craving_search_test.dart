@@ -823,7 +823,8 @@ void main() {
       await search.refine('cheaper');
       expect(search.current, isNull);
       expect(search.nothingRelative, isNull, reason: 'an older server proves nothing about cheaper places');
-      expect(search.noNewPlaces, isTrue);
+      expect(search.noNewPlaces, isFalse, reason: 'the guest never saw those places');
+      expect(search.relativeMiss, 'cheaper');
     });
 
     test('an older server that ignores the distance to beat: only nearer places show', () async {

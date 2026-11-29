@@ -330,6 +330,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   String? get nothingRelative => foundNothing ? _nothingRelative : null;
   String? _nothingRelative;
 
+  /// "cheaper" or "closer" when the places an older server sent didn't beat
+  /// the one shown: no claim about what is open, only that none was found.
+  String? get relativeMiss => foundNothing ? _relativeMiss : null;
+  String? _relativeMiss;
+
   /// True while the places shown are only the closest ones, because nothing
   /// open fit the craving (TASK-006).
   bool get closestOnly => _status == SearchStatus.showing && _closestOnly;
@@ -372,6 +377,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     _sentExcluded = exclude;
     _sentThan = than;
     _nothingRelative = null;
+    _relativeMiss = null;
     _query = display;
     _sentQuery = send;
     _sentIntent = previous;
@@ -442,11 +448,17 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Also here, not only on the server: never show a place twice.
       // Cheaper / Closer are checked here too: an older server ignores `than`.
       final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
-      _noNewPlaces = results.isEmpty && (answer.noNewPlaces || answer.results.isNotEmpty);
-      // Only the server's own "nothing cheaper/closer" counts: an older
-      // server's places that don't beat the card prove nothing (they show as
-      // "no new places").
+      // "No new places" only when the server says so or a place we could show
+      // was left out as already seen.
+      _noNewPlaces = results.isEmpty &&
+          (answer.noNewPlaces || answer.results.any((r) => exclude.contains(r.placeId) && beats(r, than)));
+      // Only the server's own "nothing cheaper/closer" is a claim. An older
+      // server's places that don't beat the card prove nothing: a neutral miss.
       _nothingRelative = results.isEmpty ? answer.nothing : null;
+      _relativeMiss = results.isEmpty && answer.nothing == null && !_noNewPlaces && than != null &&
+              answer.results.isNotEmpty
+          ? (than['priceLevel'] != null ? 'cheaper' : 'closer')
+          : null;
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;

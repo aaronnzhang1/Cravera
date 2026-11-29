@@ -909,3 +909,24 @@ test("Closer asks Google only inside the shown place's distance", async () => {
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
   assert.ok(halfHeightM > 1600 && halfHeightM < 1700, String(halfHeightM));
 });
+
+test("Closer never runs the extra search, even when its smaller area is thin", async () => {
+  const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } });
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [near] }))], [geminiAnswer({ ...gymIntent, altQueries: ["protein bowls"] }), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+  await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here }), env, g.fn);
+  assert.equal(g.placesCalls().length, 1);
+});
+
+test("a place tied with the card doesn't hide a closer one when nothing fits exactly", async () => {
+  const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } });
+  const tied = place("tied", { location: { latitude: 37.001, longitude: -122.001 } });
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [near, tied] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })],
+  );
+  // The card's distance is exactly the tied place's.
+  const tiedMeters = (await (await handle(request({ query: "x", ...here }), { ...env, geminiKey: undefined }, fakeGoogle([new Response(JSON.stringify({ places: [tied] }))], []).fn)).json()).results[0].distanceMeters;
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: tiedMeters }, closestOk: true, ...here }), env, g.fn)).json();
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["near"]);
+  assert.equal(body.matched, false);
+});

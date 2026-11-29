@@ -371,6 +371,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? ('No cheaper match is open.', 'Try other words, or search again.')
                 : search.nothingRelative == 'closer'
                     ? ('No closer match is open.', 'Try other words, or search again.')
+                : search.relativeMiss != null
+                    ? ("Couldn't find a ${search.relativeMiss} match.", 'Try other words, or search again.')
                 : search.noNewPlaces
                     ? ('No new places for that.', 'You’ve seen every open match. Try other words.')
                 : search.foundNothing
