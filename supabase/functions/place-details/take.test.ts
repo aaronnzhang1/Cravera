@@ -184,11 +184,23 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   assert.ok(sent[0].includes("gave no craving"), "the no-craving prompt is sent");
   assert.ok(!sent[0].includes("fits the guest's craving"), "the craving prompt is not");
 
-  const claims = await explain(answering("This spot will satisfy your craving."), details(), saved, 5000);
-  assert.equal(claims.take.source, "template", "a claim about a craving nobody gave is dropped");
+  for (const claim of [
+    "This spot will satisfy your craving.",
+    "This spot is exactly what you were looking for.",
+    "It matches your mood with its warm room.",
+    "Just what you wanted on a cold night.",
+    "A perfect fit for you with its rich broth.",
+  ]) {
+    const claims = await explain(answering(claim), details(), saved, 5000);
+    assert.equal(claims.take.source, "template", `a claim about a request nobody made is dropped: ${claim}`);
+  }
+  // Ordinary descriptions still pass.
+  for (const ok of ["Known for a rich broth and a lively room.", "Locals like it for quick lunches and friendly staff."]) {
+    assert.equal((await explain(answering(ok), details(), saved, 5000)).take.source, "ai", ok);
+  }
 
   // With a craving, mentioning it is fine and the usual prompt is sent.
   const withCraving = await explain(answering("This spot will satisfy your craving."), details(), noRange, 5000);
   assert.equal(withCraving.take.source, "ai");
-  assert.ok(sent[2].includes("fits the guest's craving"));
+  assert.ok(sent[sent.length - 1].includes("fits the guest's craving"));
 });

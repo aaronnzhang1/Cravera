@@ -181,8 +181,11 @@ const TAKE_SYSTEM_NO_CRAVING = TAKE_SYSTEM
   .replace("on how this place fits the guest's craving and what you think of it", "on what this place is good for and what you think of it; the guest gave no craving, so never mention one")
   .replace("that best show why it fits the craving", "that best show what it is good for");
 
-/** A take that talks about a craving when none was sent. */
-const MENTIONS_CRAVING = /\bcrav/i;
+/** A take that talks about a craving or request when none was sent: the
+ * common ways to say "this fits what you want". Paraphrases beyond these are
+ * the residual risk ADR 0005 accepts for the take. */
+const MENTIONS_CRAVING =
+  /\bcrav|\blooking for\b|\bwhat you(?:'re| are)? (?:want|wanted|need|needed|asked|had in mind|were after)|\byou (?:asked|wanted|requested)\b|\byour (?:request|search|wish|mood|order)\b|\b(?:match(?:es)?|fits?|suits?|satisf\w*|hits?) (?:your|exactly|just|perfectly)|\bjust what you\b|\bexactly what you\b|\bperfect (?:match|fit|for (?:you|tonight|this))\b/i;
 
 /** Asks Gemini for the take; every part is checked, and any failure falls back. */
 export async function explain(
