@@ -313,6 +313,13 @@ test("a page of only names left out never says 'nothing open nearby'", async () 
   }
 });
 
+test("an older app never hears 'seen every open match' from unjudged extra-search places", async () => {
+  const g = fakeGoogle([places(), places(place("seen"))], []);
+  const res = await handle(search(omakase, { excludePlaceIds: ["seen"], closestOk: undefined }), env, g.fn);
+  assert.equal(g.placesCalls().length, 2);
+  assert.equal(res.status, 502);
+});
+
 test("names to leave out never cause the extra search", async () => {
   const named = many(THIN_RESULTS).map((p, i) => ({ ...p, displayName: { text: i < 3 ? `Fictional Chain ${i}` : p.displayName.text } }));
   const g = fakeGoogle([places(...named)], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);

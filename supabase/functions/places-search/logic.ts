@@ -595,6 +595,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
   let noNewPlaces = results.length === 0 && found.length > 0;
+  // Nothing new, and some of what was seen came only from the extra search,
+  // which nobody judged against this craving: an older app would say "you've
+  // seen every open match". It gets Try again; the current app says only
+  // "no new matches found".
+  if (results.length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId))) {
+    return json(502, { error: "Search failed. Try again." });
+  }
   // Google found open places, but all were names the guest left out: this
   // search saw only that page, so it can't say "nothing open nearby". An app
   // that knows "closest results" also reads "no new matches" right; an older
