@@ -877,13 +877,21 @@ test("nothing cheaper is said as such, with no relaxed retry", async () => {
   assert.equal(body.noNewPlaces, undefined);
 });
 
-test("nothing is cheaper than $: no Places call", async () => {
-  for (const priceLevel of [0, 1]) {
-    const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
-    const body = await (await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel }, ...here }), env, g.fn)).json();
-    assert.equal(g.placesCalls().length, 0);
-    assert.equal(body.nothing, "cheaper");
-  }
+test("nothing is cheaper than free: no Places call", async () => {
+  const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
+  const body = await (await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 0 }, ...here }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 0);
+  assert.equal(body.nothing, "cheaper");
+});
+
+test("Cheaper than $ searches once, unfiltered, and keeps only free places", async () => {
+  const free = place("free", { priceLevel: "PRICE_LEVEL_FREE" });
+  const cheap = place("cheap", { priceLevel: "PRICE_LEVEL_INEXPENSIVE" });
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [cheap, free] }))], [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+  const body = await (await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 1 }, ...here }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 1);
+  assert.equal(g.placesCalls()[0].body.priceLevels, undefined, "no price filter");
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["free"]);
 });
 
 test("Closer than the place on screen keeps only nearer places, even if the judge prefers a farther one", async () => {

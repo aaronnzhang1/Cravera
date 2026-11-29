@@ -485,11 +485,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   let intent: Intent = fallback;
 
   // Cheaper / Closer, relative to the place on screen (TASK-006). Nothing is
-  // cheaper than $ (or free): say so without a Places call. Otherwise Google
-  // is asked only for the lower price levels.
+  // cheaper than free: say so without a Places call. From $, one search
+  // without a price filter (Google's filter has no "free"), and the strict
+  // check below keeps only free places. Otherwise Google is asked only for
+  // the lower paid levels.
   const { priceLevel: belowPrice, distanceMeters: within } = input.than;
   const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
-  if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
+  if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
   if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
   // Closer searches only inside the shown place's distance, so Google's page
