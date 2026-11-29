@@ -8,9 +8,7 @@ import '../screens/sign_up_screen.dart';
 import '../screens/bookmarks_screen.dart';
 import '../screens/friends_screen.dart';
 import '../screens/home_screen.dart';
-import '../screens/navigate_screen.dart';
 import '../screens/profile_screen.dart';
-import '../screens/recs_inbox_screen.dart';
 import 'session.dart';
 import '../widgets/app_shell_scaffold.dart';
 
@@ -23,8 +21,6 @@ class AppRoutes {
   static const appProfile = '/app/profile';
 
   static const appFriends = '/app/friends';
-  static const appRecs = '/app/recs';
-  static const appNavigate = '/app/navigate';
 
   static GoRouter router({required AppSession session}) {
     final rootKey = GlobalKey<NavigatorState>();
@@ -74,14 +70,6 @@ class AppRoutes {
             GoRoute(
               path: appFriends,
               pageBuilder: (context, state) => _tabPage(state, 2, const FriendsScreen()),
-            ),
-            GoRoute(
-              path: appRecs,
-              pageBuilder: (context, state) => _tabPage(state, 4, const RecsInboxScreen()),
-            ),
-            GoRoute(
-              path: appNavigate,
-              pageBuilder: (context, state) => _tabPage(state, 5, const NavigateScreen()),
             ),
           ],
         ),
