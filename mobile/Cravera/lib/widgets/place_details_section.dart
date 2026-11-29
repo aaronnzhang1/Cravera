@@ -490,12 +490,19 @@ class _Thumb extends StatelessWidget {
                     )
                   : media.galleryFailed(photo.name)
                       // A photo that didn't load (for example offline) can be asked for again.
+                      // A short label that fits the tile at any text size; screen
+                      // readers hear the whole sentence.
                       ? Center(
-                          child: TextButton.icon(
-                            onPressed: () => media.loadGalleryPhoto(photo, retry: true),
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Photo didn’t load. Try again'),
-                            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                          child: Semantics(
+                            button: true,
+                            label: 'Photo didn’t load. Try again',
+                            excludeSemantics: true,
+                            child: TextButton.icon(
+                              onPressed: () => media.loadGalleryPhoto(photo, retry: true),
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Try again', maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                            ),
                           ),
                         )
                       : const Icon(Icons.restaurant_rounded, color: AppColors.textMuted),

@@ -392,13 +392,15 @@ void main() {
     });
   }
 
-  for (final broken in [false, true]) {
-    testWidgets('a photo that ${broken ? 'is not a readable image' : 'failed to load'} offers Try again, which shows it', (tester) async {
+  for (final (broken, scale) in [(false, 1.0), (true, 1.0), (false, 2.0)]) {
+    testWidgets('a photo that ${broken ? 'is not a readable image' : 'failed to load'} offers Try again, which shows it (${scale}x text)', (tester) async {
       final api = _Api()
         ..detailsAnswer = (_) => const PlaceDetails(placeId: 'p1', photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])]);
       Uint8List? photo = broken ? Uint8List.fromList(const [1, 2, 3]) : null;
       api.photo = (_) => photo;
-      await _openSaved(tester, rows: _rows, api: api);
+      await _openSaved(tester, rows: _rows, api: api, textScale: scale);
+      await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
+      await _settle(tester);
       await tester.tap(find.text('Test Noodle House'));
       await _settle(tester);
       if (broken) {
@@ -409,19 +411,26 @@ void main() {
           await _settle(tester);
         }
       }
-      expect(find.text('Photo didn’t load. Try again'), findsOneWidget);
+      final retry = find.descendant(of: find.byType(PlacePage), matching: find.widgetWithIcon(TextButton, Icons.refresh_rounded));
+      await tester.scrollUntilVisible(retry, 200, scrollable: _page);
+      await _settle(tester);
+      expect(retry, findsOneWidget);
+      expect(find.bySemanticsLabel('Photo didn’t load. Try again'), findsOneWidget, reason: 'screen readers hear the whole sentence');
+      final tile = find.ancestor(of: retry, matching: find.byType(ClipRRect)).first;
+      final label = find.descendant(of: retry, matching: find.text('Try again'));
+      expect(tester.getRect(tile).contains(tester.getRect(label).bottomRight - const Offset(1, 1)), isTrue, reason: 'the label fits the tile');
       expect(api.photoRequests, hasLength(1));
       await _settle(tester);
       expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
 
       photo = _png;
-      await tester.tap(find.text('Photo didn’t load. Try again'));
+      await tester.tap(retry);
       await _settle(tester);
       expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
       final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);
       await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
       await _settle(tester);
-      expect(find.text('Photo didn’t load. Try again'), findsNothing);
+      expect(retry, findsNothing);
       expect(tester.widget<Image>(image.first).image, isA<MemoryImage>().having((m) => m.bytes, 'bytes', _png), reason: 'the new photo shows');
     });
   }
