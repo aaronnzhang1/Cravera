@@ -207,6 +207,13 @@ test("an app that can't say 'closest matches' never gets the rejected places, no
   }
 });
 
+test("an older app with a place already shown and the rest rejected gets Try again, not 'seen every open match'", async () => {
+  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+  const { altQueries: _a, ...noAlt } = omakase;
+  const res = await handle(search(noAlt, { excludePlaceIds: ["seen"], closestOk: undefined }), env, g.fn);
+  assert.equal(res.status, 502);
+});
+
 test("with Gemini down or malformed, code order answers and nothing is hidden", async () => {
   for (const bad of [new Error("boom"), new Response("{}", { status: 503 }), geminiAnswer({ order: "everything" })]) {
     const g = fakeGoogle([places(place("a"), place("b", { types: ["sushi_restaurant", "restaurant"] }), place("c"), place("d"), place("e"))], [bad]);

@@ -635,11 +635,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         // ones, so the claim is "no new places", not "nothing nearby fits".
         matched = false;
         judging = "none-fit";
-        if (seenSome()) results = [];
         // An older app can't say "closest results" and would read an empty
-        // list as "nothing open nearby", which the judge can't claim (it saw
-        // only what Google returned, maybe at one price): Try again instead.
-        else if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+        // list as "nothing open nearby" (or "you've seen every open match"),
+        // which the judge can't claim (it saw only what Google returned, maybe
+        // at one price, and not the places already shown): Try again instead.
+        if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+        if (seenSome()) results = [];
       }
     }
   }

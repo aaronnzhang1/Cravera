@@ -200,6 +200,16 @@ void main() {
 
   const closest = "We didn't find an exact match. These are the closest results.";
 
+  testWidgets('No through every closest result: "no more results", never "every open match"', (tester) async {
+    await _card(tester, (_) => _full, matched: false);
+    await _tapVisible(tester, find.text('No'));
+    await _settle(tester);
+    await _tapVisible(tester, find.text('No'));
+    await _settle(tester);
+    expect(find.text('No more results from this search.'), findsOneWidget);
+    expect(find.textContaining('every open match'), findsNothing);
+  });
+
   testWidgets('a normal answer shows no closest-matches note', (tester) async {
     await _card(tester, (_) => _full);
     expect(find.text(closest), findsNothing);
