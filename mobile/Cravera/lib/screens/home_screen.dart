@@ -709,7 +709,7 @@ class _ClosestOnlyNote extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              "Nothing open nearby fits that exactly right now. These are the closest.",
+              "Nothing open nearby fits that exactly right now. These are the closest matches.",
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
             ),
           ),

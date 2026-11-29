@@ -131,15 +131,17 @@ test("a prompt injection in a review can at worst reorder or hide: the answer ke
   assert.ok(body.results.every((r: { name: string }) => r.name.startsWith("Test Place")), "names come from Places only");
 });
 
-test("nothing fits: the closest places in code order, marked matched: false", async () => {
+test("nothing fits: the closest matches (cuisine asked for, then nearest), marked matched: false", async () => {
+  const at = (km: number) => ({ location: { latitude: 37 + km / 111, longitude: -122 } });
+  const sushi = { types: ["sushi_restaurant", "restaurant"] };
   const g = fakeGoogle(
-    [places(place("a"), place("b", { types: ["sushi_restaurant", "restaurant"] }), place("c"), place("d"), place("e"))],
+    // Google's order is farthest first.
+    [places(place("far", at(4)), place("sushiFar", { ...sushi, ...at(3) }), place("mid", at(2)), place("sushiNear", { ...sushi, ...at(1.5) }), place("near", at(0.5)))],
     [geminiAnswer({ order: ["c1", "c2", "c3", "c4", "c5"].map((ref) => ({ ref, fit: "none" })) })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
   assert.equal(body.matched, false);
-  assert.equal(body.results.length, 5, "nothing is hidden when nothing fits");
-  assert.equal(body.results[0].placeId, "b", "the cuisine asked for comes first");
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["sushiNear", "sushiFar", "near", "mid", "far"], "nothing hidden; cuisine, then distance");
 });
 
 test("with Gemini down or malformed, code order answers and nothing is hidden", async () => {
@@ -198,6 +200,22 @@ test("places already shown don't count as thin: excluding them never causes the 
   const body = await (await handle(search(omakase, { excludePlaceIds: many(THIN_RESULTS).map((p) => p.id) }), env, g.fn)).json();
   assert.equal(g.placesCalls().length, 1);
   assert.equal(body.noNewPlaces, true);
+});
+
+test("names to leave out never cause the extra search", async () => {
+  const named = many(THIN_RESULTS).map((p, i) => ({ ...p, displayName: { text: i < 3 ? `Fictional Chain ${i}` : p.displayName.text } }));
+  const g = fakeGoogle([places(...named)], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+  const body = await (await handle(search({ ...omakase, excludeNames: ["fictional chain"] }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 1, "5 open places from Google is not thin, whatever is left out");
+  assert.equal(body.results.length, THIN_RESULTS - 3);
+});
+
+test("a refine Gemini couldn't read drops the previous craving's other search texts", async () => {
+  const g = fakeGoogle([places(place("a"))], [new Error("gemini down")]);
+  const body = await (await handle(request({ query: "takeout", ...here, previousIntent: omakase }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 1, "no search with the old altQuery");
+  assert.equal(body.intent.altQueries, undefined);
+  assert.equal(body.intent.textQuery, "omakase sushi takeout");
 });
 
 test("never more than 2 Places calls: no extra search after the relaxed price retry", async () => {

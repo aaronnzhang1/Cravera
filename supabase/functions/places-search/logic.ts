@@ -485,12 +485,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
 
   // One more search (TASK-006), only when the first found few open places
   // and Gemini gave another way to search; never after the relaxed price
-  // retry, so a search makes at most 2 Places calls. Places already shown
-  // don't count as "few", for the same reason exclusions never cause the
-  // price retry.
+  // retry, so a search makes at most 2 Places calls. "Few" counts every
+  // open place Google gave, before names or places to leave out (both come
+  // from the caller), so excluding can never cause the extra call.
   let alt = "none";
   const altQuery = intent.altQueries?.[0];
-  if (altQuery && price !== "relaxed" && found.length < THIN_RESULTS && left() >= MIN_ALT_SEARCH_MS) {
+  if (altQuery && price !== "relaxed" && answer.results.length < THIN_RESULTS && left() >= MIN_ALT_SEARCH_MS) {
     const more = await searchPlaces(
       input,
       { ...intent, textQuery: altQuery },
@@ -545,10 +545,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     }
   }
 
-  // Without a usable judgement (skipped, Gemini failed, or nothing fit), code
-  // orders: the cuisine asked for first, then the price asked for (or the
-  // distance for "near"); Places order within.
-  if (judging !== "ok") results = codeOrder(results, intent);
+  // Without a usable judgement (skipped or Gemini failed), code orders: the
+  // cuisine asked for first, then the price asked for (or the distance for
+  // "near"); Places order within. When nothing fit, the app says "these are
+  // the closest matches": the cuisine asked for, then the nearest.
+  if (!matched) results = closestOrder(results, intent);
+  else if (judging !== "ok") results = codeOrder(results, intent);
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
   console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
@@ -559,6 +561,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (noNewPlaces) answerBody.noNewPlaces = true;
   if (!matched) answerBody.matched = false;
   return json(200, answerBody);
+}
+
+/** Nothing fit: the cuisine the intent names first, then nearest, then best rated. */
+export function closestOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
+  const type = intent.includedType;
+  const hasType = (r: RestaurantResult) => (type && (r.types ?? []).includes(type) ? 0 : 1);
+  return [...results].sort((a, b) =>
+    hasType(a) - hasType(b) || a.distanceMeters - b.distanceMeters || (b.rating ?? 0) - (a.rating ?? 0)
+  );
 }
 
 /** The cuisine the intent names first, then [priceFirst]; stable, so Places order holds within. */
@@ -597,7 +608,10 @@ export function fallbackRefine(previous: Intent, input: SearchInput): Intent {
     return { ...previous, priceLevels };
   }
   if (word === "closer") return { ...previous, distance: "near" };
-  return { ...previous, textQuery: fallbackText(input) };
+  // New words Gemini didn't read: the previous craving's other search texts
+  // no longer describe this search, so they are dropped (TASK-006).
+  const { altQueries: _stale, ...kept } = previous;
+  return { ...kept, textQuery: fallbackText(input) };
 }
 
 /** The search text when Gemini didn't answer: the craving, or the previous text plus the refinement. */
