@@ -263,7 +263,12 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
             title: basics?.name ?? 'Saved place',
             details: details,
             header: [
-              if (basics?.address != null) Text(basics!.address!, style: text.bodyMedium?.copyWith(color: AppColors.textMuted)),
+              // Always in this slot, so the controls below keep their place
+              // (and a note draft) when the address arrives late.
+              if (basics?.address != null)
+                Text(basics!.address!, style: text.bodyMedium?.copyWith(color: AppColors.textMuted))
+              else
+                const SizedBox.shrink(),
               const SizedBox(height: 16),
               _SavedControls(place: current, basics: basics, hub: hub, showMapsLink: details?.mapsUri == null),
               const SizedBox(height: 8),

@@ -334,6 +334,21 @@ void main() {
     expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
   });
 
+  testWidgets('a note draft survives the address arriving late', (tester) async {
+    final api = _Api()
+      ..basicsGate = Completer<void>()
+      ..detailsAnswer = (_) => _details;
+    await _openSaved(tester, rows: const [SavedPlace(placeId: 'p1', note: 'Old note')], api: api);
+    await tester.tap(find.text('Loading…').last); // the row, before its name arrives
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Old note'), 'Unsaved draft');
+    await tester.pump();
+    api.basicsGate!.complete();
+    await _settle(tester);
+    expect(find.text('1 Example St, Testville'), findsWidgets, reason: 'the address arrived');
+    expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
+  });
+
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (session, _, _, _) = await _openSaved(tester, rows: _rows, api: api);
