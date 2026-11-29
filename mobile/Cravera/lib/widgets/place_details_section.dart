@@ -478,7 +478,16 @@ class _Thumb extends StatelessWidget {
               width: _width,
               color: AppColors.surface2,
               child: bytes != null
-                  ? Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink())
+                  ? Image.memory(
+                      bytes,
+                      fit: BoxFit.cover,
+                      // Bytes that aren't a readable image: back to Try again (after
+                      // this frame: it notifies, which can't happen while building).
+                      errorBuilder: (_, _, _) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) => media.galleryPhotoBroken(photo.name));
+                        return const SizedBox.shrink();
+                      },
+                    )
                   : media.galleryFailed(photo.name)
                       // A photo that didn't load (for example offline) can be asked for again.
                       ? Center(

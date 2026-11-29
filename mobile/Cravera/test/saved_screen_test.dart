@@ -2,6 +2,7 @@
 // an account change, and the accessibility guidelines at 1x and 2x text.
 // Fictional data only; no network.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
@@ -49,6 +50,9 @@ const _details = PlaceDetails(
   attributes: {'takeout': true},
   reviews: [PlaceReview(authorName: 'Test Reviewer', rating: 5, text: 'Lovely broth.')],
 );
+
+/// A real, all-black 8 x 8 PNG.
+final _png = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
 
 /// The full page's own list (not the note field's scroller).
 final _page = find.descendant(of: find.byType(PlacePage), matching: find.byType(Scrollable)).first;
@@ -388,25 +392,39 @@ void main() {
     });
   }
 
-  testWidgets('a photo that failed to load on the full page offers Try again, which asks once more', (tester) async {
-    final api = _Api()
-      ..detailsAnswer = (_) => const PlaceDetails(placeId: 'p1', photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])]);
-    Uint8List? photo;
-    api.photo = (_) => photo;
-    await _openSaved(tester, rows: _rows, api: api);
-    await tester.tap(find.text('Test Noodle House'));
-    await _settle(tester);
-    expect(find.text('Photo didn’t load. Try again'), findsOneWidget);
-    expect(api.photoRequests, hasLength(1));
-    await _settle(tester);
-    expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
+  for (final broken in [false, true]) {
+    testWidgets('a photo that ${broken ? 'is not a readable image' : 'failed to load'} offers Try again, which shows it', (tester) async {
+      final api = _Api()
+        ..detailsAnswer = (_) => const PlaceDetails(placeId: 'p1', photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])]);
+      Uint8List? photo = broken ? Uint8List.fromList(const [1, 2, 3]) : null;
+      api.photo = (_) => photo;
+      await _openSaved(tester, rows: _rows, api: api);
+      await tester.tap(find.text('Test Noodle House'));
+      await _settle(tester);
+      if (broken) {
+        // Decoding happens outside the fake clock.
+        final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);
+        if (image.evaluate().isNotEmpty) {
+          await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first), onError: (_, _) {}));
+          await _settle(tester);
+        }
+      }
+      expect(find.text('Photo didn’t load. Try again'), findsOneWidget);
+      expect(api.photoRequests, hasLength(1));
+      await _settle(tester);
+      expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
 
-    photo = Uint8List.fromList(const [1, 2, 3]);
-    await tester.tap(find.text('Photo didn’t load. Try again'));
-    await _settle(tester);
-    expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
-    expect(find.text('Photo didn’t load. Try again'), findsNothing);
-  });
+      photo = _png;
+      await tester.tap(find.text('Photo didn’t load. Try again'));
+      await _settle(tester);
+      expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
+      final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);
+      await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
+      await _settle(tester);
+      expect(find.text('Photo didn’t load. Try again'), findsNothing);
+      expect(tester.widget<Image>(image.first).image, isA<MemoryImage>().having((m) => m.bytes, 'bytes', _png), reason: 'the new photo shows');
+    });
+  }
 
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;

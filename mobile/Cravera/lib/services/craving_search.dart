@@ -303,6 +303,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   /// The gallery photo [name] arrived but can't be shown (not a readable
   /// image): forget its bytes and offer Try again, like a failed download.
+  @override
   void galleryPhotoBroken(String name) {
     if (_galleryFailed.contains(name)) return;
     _gallery.remove(name);

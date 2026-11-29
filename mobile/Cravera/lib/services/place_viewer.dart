@@ -21,6 +21,10 @@ abstract interface class PlacePageMedia implements Listenable {
   /// True when the gallery photo [name] failed to load (offer Try again).
   bool galleryFailed(String name);
 
+  /// The gallery photo [name] arrived but can't be shown (not a readable
+  /// image): forget its bytes and offer Try again, like a failed download.
+  void galleryPhotoBroken(String name);
+
   /// The avatar at [avatarUri], once loaded; null shows an initial.
   Uint8List? avatar(String? avatarUri);
 
@@ -90,6 +94,14 @@ class PlaceViewer extends ChangeNotifier implements PlacePageMedia {
 
   @override
   bool galleryFailed(String name) => _photoFailed.contains(name) && _photos[name] == null;
+
+  @override
+  void galleryPhotoBroken(String name) {
+    if (_closed || _photoFailed.contains(name)) return;
+    _photos.remove(name);
+    _photoFailed.add(name);
+    notifyListeners();
+  }
 
   @override
   void loadGalleryPhoto(DetailPhoto photo, {bool retry = false}) {
