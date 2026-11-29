@@ -492,6 +492,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper" });
   if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer" });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
+  // Closer searches only inside the shown place's distance, so Google's page
+  // holds nearer places (same number of calls); the strict check stays.
+  const area: SearchInput = within === null
+    ? input
+    : { ...input, radiusMeters: Math.max(MIN_RADIUS_M, Math.min(input.radiusMeters, within)) };
   const relative = (r: RestaurantResult) =>
     (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
     (within === null || r.distanceMeters < within);
@@ -509,7 +514,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const mayRelax = priced && belowPrice === null;
   // A priced search leaves time for the relaxed retry it may need.
   const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, mayRelax ? left() - MIN_RETRY_MS : left());
-  let answer = await searchPlaces(input, intent, env.placesKey, fetchFn, firstTimeout, priced);
+  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout, priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";
   // Only Google's own empty answer counts, not places our filters dropped
@@ -517,7 +522,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (mayRelax && answer.googleEmpty) {
     // No time left to try without the price: say "Try again", never "nothing open".
     if (left() < MIN_RETRY_MS) return json(502, { error: "Search failed. Try again." });
-    answer = await searchPlaces(input, intent, env.placesKey, fetchFn, Math.min(UPSTREAM_TIMEOUT_MS, left()), false);
+    answer = await searchPlaces(area, intent, env.placesKey, fetchFn, Math.min(UPSTREAM_TIMEOUT_MS, left()), false);
     // A failed retry can't say "nothing open": let the app offer Try again.
     if (answer === null) return json(502, { error: "Search failed. Try again." });
     price = "relaxed";
@@ -544,7 +549,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
     const more = await searchPlaces(
-      input,
+      area,
       { ...intent, textQuery: altQuery },
       env.placesKey,
       fetchFn,

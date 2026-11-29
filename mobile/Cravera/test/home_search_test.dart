@@ -23,7 +23,7 @@ class _FoundLocation extends LocationService {
   Future<LocationResult> current() async => const LocationResult.found(_nearby);
 }
 
-Restaurant _place(String id, String name) => Restaurant(
+Restaurant _place(String id, String name, {int? priceLevel = 2}) => Restaurant(
       placeId: id,
       name: name,
       cuisine: 'Ramen Restaurant',
@@ -31,6 +31,7 @@ Restaurant _place(String id, String name) => Restaurant(
       latitude: 10.001,
       longitude: 20.001,
       distanceMeters: 150,
+      priceLevel: priceLevel,
     );
 
 Future<void> _settle(WidgetTester tester) async {
@@ -179,6 +180,13 @@ void main() {
     await _settle(tester);
     expect(places.queries, ['ramen', 'cheaper']);
     expect(places.previousIntents.last, {'textQuery': 'ramen'});
+  });
+
+  testWidgets('a place without a price has no Cheaper chip: there is nothing to compare (TASK-006)', (tester) async {
+    await _homeWith(tester, FakePlaces((_) => [_place('a', 'Test Noodle House', priceLevel: null)]));
+    await _searchFor(tester, 'ramen');
+    expect(find.widgetWithText(ActionChip, 'Cheaper'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'Closer'), findsOneWidget);
   });
 
   testWidgets('on a short phone with a home indicator, chips and No / Yes are on screen without scrolling', (tester) async {

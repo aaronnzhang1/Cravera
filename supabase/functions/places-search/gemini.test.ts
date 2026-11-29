@@ -901,3 +901,11 @@ test("a closer place already shown is \"no new places\", not \"nothing closer\""
   assert.equal(body.noNewPlaces, true);
   assert.equal(body.nothing, undefined);
 });
+
+test("Closer asks Google only inside the shown place's distance", async () => {
+  const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
+  await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here, radiusMeters: 5000 }), env, g.fn);
+  const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
+  const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
+  assert.ok(halfHeightM > 1600 && halfHeightM < 1700, String(halfHeightM));
+});

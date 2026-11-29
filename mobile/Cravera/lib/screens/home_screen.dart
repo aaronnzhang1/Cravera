@@ -368,9 +368,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             : failed
                 ? searchErrorText(search.error ?? PlacesSearchError.server)
                 : search.nothingRelative == 'cheaper'
-                    ? ('Nothing cheaper is open for that.', 'That was the lowest price open nearby. Try other words.')
+                    ? ('No cheaper match is open.', 'Try other words, or search again.')
                 : search.nothingRelative == 'closer'
-                    ? ('Nothing closer is open for that.', 'That was the nearest open match. Try other words.')
+                    ? ('No closer match is open.', 'Try other words, or search again.')
                 : search.noNewPlaces
                     ? ('No new places for that.', 'You’ve seen every open match. Try other words.')
                 : search.foundNothing
@@ -880,7 +880,9 @@ class _PickView extends StatelessWidget {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            for (final (label, words) in refines) ...[
+                            // Cheaper compares with this place's price: without one, it can't (TASK-006).
+                            for (final (label, words) in refines)
+                              if (words != 'cheaper' || restaurant.priceLevel != null) ...[
                               ActionChip(label: Text(label), onPressed: () => onRefine(words)),
                               const SizedBox(width: 8),
                             ],

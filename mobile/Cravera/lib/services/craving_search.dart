@@ -442,13 +442,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Also here, not only on the server: never show a place twice.
       // Cheaper / Closer are checked here too: an older server ignores `than`.
       final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
-      final kind = than == null ? null : (than['priceLevel'] != null ? 'cheaper' : 'closer');
-      // Nothing beat the place shown: the server said so, or an older server
-      // sent places that don't (a place already shown is "no new places").
-      final relativeNone = answer.nothing ??
-          (kind != null && answer.results.any((r) => !exclude.contains(r.placeId)) ? kind : null);
       _noNewPlaces = results.isEmpty && (answer.noNewPlaces || answer.results.isNotEmpty);
-      _nothingRelative = results.isEmpty ? relativeNone : null;
+      // Only the server's own "nothing cheaper/closer" counts: an older
+      // server's places that don't beat the card prove nothing (they show as
+      // "no new places").
+      _nothingRelative = results.isEmpty ? answer.nothing : null;
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
