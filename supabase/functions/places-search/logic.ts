@@ -18,7 +18,7 @@ import {
   MAX_REVIEW_SNIPPET,
   MAX_REVIEWS,
   MAX_SUMMARY,
-  normalName,
+  nameKey,
   understand,
   validateIntent,
 } from "./gemini.ts";
@@ -494,7 +494,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Names the guest said not to show ("not Dave's"), dropped in code.
   const unwanted = intent.excludeNames ?? [];
   const wanted = (list: RestaurantResult[]) =>
-    list.filter((r) => !unwanted.some((n) => normalName(r.name).replace(/'/g, "").includes(n.replace(/'/g, ""))));
+    list.filter((r) => {
+      const key = ` ${nameKey(r.name)} `;
+      // Whole words: "dave's" leaves out "Dave's Hot Chicken", not "Davenport Grill".
+      return !unwanted.some((n) => key.includes(` ${n} `));
+    });
   let found = wanted(answer.results);
 
   // One more search (TASK-006), only when the first found few open places
@@ -535,7 +539,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
-  const noNewPlaces = results.length === 0 && found.length > 0;
+  let noNewPlaces = results.length === 0 && found.length > 0;
 
   let judging = "skipped";
   let matched = true;
@@ -572,9 +576,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       } else {
         // Nothing fits: show the closest places in code order, and say so;
         // an app that can't say so gets none (it would show them as matches).
+        // When places already shown were left out, the judge saw only the new
+        // ones, so the claim is "no new places", not "nothing nearby fits".
         matched = false;
         judging = "none-fit";
-        if (!input.closestOk) results = [];
+        if (!input.closestOk || fresh(found).length < found.length) results = [];
       }
     }
   }
@@ -591,9 +597,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
 
   // 4. Explain, from Places facts only.
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  // Nothing new fit, and the guest has seen others (see the judge step).
+  if (!matched && results.length === 0 && fresh(found).length < found.length) noNewPlaces = true;
   const answerBody: Record<string, unknown> = { results, intent };
   if (noNewPlaces) answerBody.noNewPlaces = true;
-  if (!matched && input.closestOk) answerBody.matched = false;
+  if (!matched && results.length > 0) answerBody.matched = false;
   return json(200, answerBody);
 }
 

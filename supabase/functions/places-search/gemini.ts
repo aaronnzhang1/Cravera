@@ -98,7 +98,7 @@ export type Intent = {
   dishes?: string[];
   /** A named place to match ("like Dave's Hot Chicken"), lowercased. */
   reference?: string;
-  /** Place names to leave out ("not Dave's"), lowercased; dropped in code. */
+  /** Place names to leave out ("not Dave's"), as [nameKey]s; dropped in code. */
   excludeNames?: string[];
   /** Other Places search texts, used only when the first search is thin. */
   altQueries?: string[];
@@ -109,9 +109,32 @@ export function fallbackIntent(query: string): Intent {
   return { textQuery: query, includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] };
 }
 
-/** Normalizes a place name for matching: lowercase, straight apostrophes, single spaces. */
+/** Normalizes a phrase: lowercase, straight apostrophes, single spaces. */
 export function normalName(v: string): string {
   return v.trim().replace(/[\u2018\u2019`]/g, "'").replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * A place name as a match key: lowercase letters and digits only, single
+ * spaces ("Carl's Jr." -> "carls jr"). The same rule runs on names to leave
+ * out and on Places names, so punctuation can't make an exclusion miss.
+ */
+export function nameKey(v: string): string {
+  return v.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
+}
+
+/** Place names as match keys: at least 3 and at most [MAX_NAME] characters, at most 4. */
+function nameKeys(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const item of v) {
+    if (typeof item !== "string" || item.length > MAX_NAME * 2) continue;
+    const k = nameKey(item);
+    if (k.length < MIN_EXCLUDE_NAME || k.length > MAX_NAME || out.includes(k)) continue;
+    out.push(k);
+    if (out.length === MAX_PHRASES) break;
+  }
+  return out;
 }
 
 function phrases(v: unknown, maxLength = MAX_PHRASE, minLength = 1): string[] {
@@ -148,7 +171,7 @@ export function validateIntent(raw: unknown): Intent | null {
     : [];
   const dishes = phrases(r.dishes);
   const reference = typeof r.reference === "string" ? phrases([r.reference], MAX_NAME)[0] : undefined;
-  const excludeNames = phrases(r.excludeNames, MAX_NAME, MIN_EXCLUDE_NAME);
+  const excludeNames = nameKeys(r.excludeNames);
   const altQueries = altTexts(r.altQueries, textQuery);
   return {
     textQuery,

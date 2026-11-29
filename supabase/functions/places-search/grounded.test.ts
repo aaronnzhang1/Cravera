@@ -243,6 +243,30 @@ test("places already shown don't count as thin: excluding them never causes the 
   assert.equal(body.noNewPlaces, true);
 });
 
+test("a punctuated name to leave out still matches, as whole words only", async () => {
+  const g = fakeGoogle(
+    [places(
+      place("chain", { displayName: { text: "Fictional Carl\u2019s Jr. #12" } }),
+      place("other", { displayName: { text: "Carlsbad Fictional Grill" } }),
+      ...many(THIN_RESULTS),
+    )],
+    [],
+  );
+  const body = await (await handle(search({ ...omakase, excludeNames: ["Carl's Jr."] }), env, g.fn)).json();
+  const names = body.results.map((r: { name: string }) => r.name);
+  assert.ok(!names.some((n: string) => n.includes("Carl\u2019s Jr.")), "the chain is left out");
+  assert.ok(names.includes("Carlsbad Fictional Grill"), "not a different name that starts the same");
+});
+
+test("a refine where only new places were judged and none fit says 'no new places', not 'nothing fits'", async () => {
+  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+  const { altQueries: _a, ...noAlt } = omakase;
+  const body = await (await handle(search(noAlt, { excludePlaceIds: ["seen"] }), env, g.fn)).json();
+  assert.deepEqual(body.results, []);
+  assert.equal(body.noNewPlaces, true);
+  assert.equal(body.matched, undefined);
+});
+
 test("names to leave out never cause the extra search", async () => {
   const named = many(THIN_RESULTS).map((p, i) => ({ ...p, displayName: { text: i < 3 ? `Fictional Chain ${i}` : p.displayName.text } }));
   const g = fakeGoogle([places(...named)], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
@@ -262,7 +286,7 @@ test("a typed refine Gemini couldn't read, with names left out, is retryable; th
   const g = fakeGoogle([places(...many(THIN_RESULTS))], [new Error("gemini down")]);
   const res = await handle(request({ query: "cheaper", ...here, previousIntent }), env, g.fn);
   assert.equal(res.status, 200, "Cheaper keeps the exclusion and works in code");
-  assert.deepEqual((await res.json()).intent.excludeNames, ["dave's hot chicken"]);
+  assert.deepEqual((await res.json()).intent.excludeNames, ["daves hot chicken"]);
 });
 
 test("a refine Gemini couldn't read drops the previous craving's other search texts", async () => {
@@ -333,7 +357,7 @@ test("names to leave out are dropped in code, whatever Gemini judges", async () 
     )],
     [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
   );
-  const intent = { ...omakase, textQuery: "nashville hot chicken", excludeNames: ["dave's hot chicken"] };
+  const intent = { ...omakase, textQuery: "nashville hot chicken", excludeNames: ["Dave's Hot Chicken"] };
   const body = await (await handle(search(intent), env, g.fn)).json();
   assert.ok(body.results.every((r: { name: string }) => !r.name.startsWith("Dave")), "Dave's is never shown");
   assert.ok(body.results.some((r: { name: string }) => r.name === "Fictional Hot Chicken Shack"));

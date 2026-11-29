@@ -161,7 +161,7 @@ test("intent: TASK-006 fields are validated and left out when empty", () => {
   });
   assert.deepEqual(v?.dishes, ["omakase"]);
   assert.equal(v?.reference, "dave's hot chicken");
-  assert.deepEqual(v?.excludeNames, ["dave's hot chicken"], "too short, links and too long are dropped");
+  assert.deepEqual(v?.excludeNames, ["daves hot chicken", "httpsevilexample"], "names become letter-and-digit keys; too short and too long are dropped");
   assert.deepEqual(v?.altQueries, ["omakase sushi counter", "chef's choice sushi"], "the same as textQuery is dropped, at most 2");
   const empty = validateIntent({ textQuery: "tacos", dishes: [], reference: "", excludeNames: [], altQueries: [] }) as Record<string, unknown>;
   assert.deepEqual(Object.keys(empty).sort(), ["avoids", "distance", "includedType", "priceLevels", "textQuery", "wants"]);
