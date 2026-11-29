@@ -50,7 +50,7 @@ Future<AppSession> _homeWith(WidgetTester tester, FakePlaces places) async {
 }
 
 Future<void> _searchFor(WidgetTester tester, String craving) async {
-  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), craving);
+  await tester.enterText(find.byKey(const Key('craving-input')), craving);
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
 }
@@ -230,12 +230,21 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
   });
 
-  testWidgets('quick picks on Home each show an icon', (tester) async {
+  testWidgets('Home has no preset chips: the input shows a changing example instead', (tester) async {
     await _homeWith(tester, FakePlaces((_) => []));
-    for (final label in ['Cozy ramen nearby', 'Tacos, open late']) {
-      final chip = find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
-      expect(find.descendant(of: chip, matching: find.byType(Icon)), findsOneWidget, reason: label);
+    for (final label in ['Cozy ramen nearby', 'Tacos, open late', 'Something healthy']) {
+      expect(find.text(label), findsNothing, reason: 'no preset chip "$label"');
     }
+    expect(find.text('Try: cozy ramen, not too pricey'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 3600));
+    expect(find.text('Try: tacos, open late'), findsOneWidget, reason: 'the example changes');
+    expect(find.textContaining('Only places open right now'), findsOneWidget);
+  });
+
+  testWidgets('a guest is greeted without a name', (tester) async {
+    await _homeWith(tester, FakePlaces((_) => []));
+    expect(find.textContaining(RegExp(r'^Good (morning|afternoon|evening)$')), findsOneWidget);
+    expect(find.byTooltip('Your profile'), findsOneWidget);
   });
 
   testWidgets('nothing matched reads like a chat with one-tap ideas and the input at the bottom', (tester) async {

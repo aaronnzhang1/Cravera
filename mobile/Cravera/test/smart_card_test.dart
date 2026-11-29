@@ -82,7 +82,7 @@ Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(S
   await tester.pump();
   await tester.tap(find.text('Continue as guest'));
   await _settle(tester);
-  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'ramen');
+  await tester.enterText(find.byKey(const Key('craving-input')), 'ramen');
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
   return places;
