@@ -517,7 +517,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // search it narrows.
   const mayRelax = priced && relativeTo === null;
   // A priced search leaves time for the relaxed retry it may need.
-  const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, mayRelax ? left() - MIN_RETRY_MS : left());
+  // The same reserve with or without Cheaper/Closer, so they never make a
+  // call the plain search wouldn't (the retry itself stays off for them).
+  const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, priced ? left() - MIN_RETRY_MS : left());
   let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout, priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";

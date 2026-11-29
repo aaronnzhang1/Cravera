@@ -945,3 +945,11 @@ test("Cheaper never runs the extra search, even when the lower price is thin", a
   await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 2 }, ...here }), env, g.fn);
   assert.equal(g.placesCalls().length, 1);
 });
+
+test("with under the retry reserve left, a priced Closer makes no Places call, like the plain search", async () => {
+  for (const than of [undefined, { distanceMeters: 1600 }]) {
+    const g = fakeGoogle([new Response("{}")], []);
+    await handle(request({ query: "closer", previousIntent: gymIntent, intent: gymIntent, intentUnderstood: false, than, budgetMs: 2500, ...here }), env, g.fn);
+    assert.equal(g.placesCalls().length, 0, JSON.stringify(than));
+  }
+});

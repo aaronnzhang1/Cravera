@@ -333,6 +333,13 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// "cheaper" or "closer" when the places an older server sent didn't beat
   /// the one shown: no claim about what is open, only that none was found.
   String? get relativeMiss => foundNothing ? _relativeMiss : null;
+
+  /// "cheaper" or "closer" when the places shown answer Cheaper / Closer.
+  String? get comparedTo {
+    final than = _sentThan;
+    if (than == null) return null;
+    return than['priceLevel'] != null ? 'cheaper' : 'closer';
+  }
   String? _relativeMiss;
 
   /// True while the places shown are only the closest ones, because nothing

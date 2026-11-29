@@ -701,7 +701,10 @@ class _UnderstoodChip extends StatelessWidget {
 /// Shown above the place when nothing open fit the craving and the server
 /// sent the closest places instead (TASK-006), so they aren't taken as matches.
 class _ClosestOnlyNote extends StatelessWidget {
-  const _ClosestOnlyNote();
+  /// "cheaper" or "closer" after those refines: the judge saw only the places
+  /// that beat the card, so no claim about everything open nearby.
+  final String? comparedTo;
+  const _ClosestOnlyNote({this.comparedTo});
 
   @override
   Widget build(BuildContext context) {
@@ -714,7 +717,9 @@ class _ClosestOnlyNote extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              "Nothing open nearby fits that exactly right now. These are the closest matches.",
+              comparedTo == null
+                  ? "Nothing open nearby fits that exactly right now. These are the closest matches."
+                  : "This one is $comparedTo, but it may not fit your craving exactly.",
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
             ),
           ),
@@ -812,7 +817,7 @@ class _PickView extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (session.search.closestOnly) ...[
-                            const _ClosestOnlyNote(),
+                            _ClosestOnlyNote(comparedTo: session.search.comparedTo),
                             const SizedBox(height: 12),
                           ],
                           Text(
