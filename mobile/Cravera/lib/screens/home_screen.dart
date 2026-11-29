@@ -2,6 +2,7 @@ import 'dart:async' show Timer;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -19,6 +20,7 @@ import '../widgets/cravera_logo.dart';
 import '../widgets/floating_cards.dart';
 import '../widgets/glass.dart';
 import '../widgets/place_details_section.dart';
+import '../widgets/swipe_decision.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -739,98 +741,108 @@ class _PickView extends StatelessWidget {
         final typing = View.of(context).viewInsets.bottom > 0;
         return Column(
           children: [
+            // Swipe the card: right is "Let's go", left is "Not this" (the
+            // buttons below do the same). Clipped so a tilted card never
+            // covers the footer.
             Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _PhotoArea(
-                      key: ValueKey(restaurant.placeId),
-                      height: photoHeight,
-                      restaurant: restaurant,
-                      photo: photo,
-                      search: session.search,
-                      overlays: [
-                          Positioned(
-                            top: 12,
-                            left: 12,
-                            child: TextButton.icon(
-                              onPressed: onNewCraving,
-                              icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                              label: const Text('New craving'),
-                              style: TextButton.styleFrom(
-                                backgroundColor: AppColors.scrim,
-                                foregroundColor: AppColors.textPrimary,
-                                minimumSize: const Size(48, 44),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 12,
-                            right: 12,
-                            child: _RoundIcon(
-                              icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                              color: saved ? AppColors.accent : AppColors.textPrimary,
-                              tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                              onPressed: () => _toggleSaved(context, session, restaurant),
-                            ),
-                          ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            restaurant.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.headlineMedium,
-                          ),
-                          const SizedBox(height: 10),
-                          // At a glance: rating, kind, price, distance as tidy pills.
-                          _FactPills(restaurant: restaurant),
-                          if (hasAddress) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    restaurant.address!.trim(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+              child: ClipRect(
+                child: SwipeDecision(
+                  key: ValueKey('swipe-${restaurant.placeId}'),
+                  onLeft: onNo,
+                  onRight: onYes,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _PhotoArea(
+                          key: ValueKey(restaurant.placeId),
+                          height: photoHeight,
+                          restaurant: restaurant,
+                          photo: photo,
+                          search: session.search,
+                          overlays: [
+                              Positioned(
+                                top: 12,
+                                left: 12,
+                                child: TextButton.icon(
+                                  onPressed: onNewCraving,
+                                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                                  label: const Text('New craving'),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: AppColors.scrim,
+                                    foregroundColor: AppColors.textPrimary,
+                                    minimumSize: const Size(48, 44),
                                   ),
                                 ),
+                              ),
+                              Positioned(
+                                top: 12,
+                                right: 12,
+                                child: _RoundIcon(
+                                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+                                  color: saved ? AppColors.accent : AppColors.textPrimary,
+                                  tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+                                  onPressed: () => _toggleSaved(context, session, restaurant),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                restaurant.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.headlineMedium,
+                              ),
+                              const SizedBox(height: 10),
+                              // At a glance: rating, kind, price, distance as tidy pills.
+                              _FactPills(restaurant: restaurant),
+                              if (hasAddress) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        restaurant.address!.trim(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ],
-                            ),
-                          ],
-                          // Why this pick: facts the server checked for this craving
-                          // (ADR 0005), else the Places-only reasons from search.
-                          if (why.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [for (final w in why) _WhyChip(label: w)],
-                            ),
-                          ],
-                          // TASK-UI-4: Cravera's take and more, loaded as the place shows.
-                          PlaceDetailsSection(search: session.search, restaurant: restaurant),
-                          // Places data shown outside a Google map needs this credit
-                          // (the official logo, unmodified), at the end of the card.
-                          const _GoogleMapsCredit(),
-                        ],
-                      ),
+                              // Why this pick: facts the server checked for this craving
+                              // (ADR 0005), else the Places-only reasons from search.
+                              if (why.isNotEmpty) ...[
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [for (final w in why) _WhyChip(label: w)],
+                                ),
+                              ],
+                              // TASK-UI-4: Cravera's take and more, loaded as the place shows.
+                              PlaceDetailsSection(search: session.search, restaurant: restaurant),
+                              // Places data shown outside a Google map needs this credit
+                              // (the official logo, unmodified), at the end of the card.
+                              const _GoogleMapsCredit(),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            // Refine chips and No / Yes stay on screen and in thumb reach,
+            // Refine chips and Not this / Let's go stay on screen and in thumb reach,
             // above the home indicator, whatever the screen height or text size.
             SafeArea(
               top: false,
@@ -867,7 +879,14 @@ class _PickView extends StatelessWidget {
                             Expanded(
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 56),
-                                child: OutlinedButton(onPressed: onNo, child: const Text('No')),
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    onNo();
+                                  },
+                                  icon: const Icon(Icons.close_rounded),
+                                  label: const Text('Not this'),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -875,7 +894,14 @@ class _PickView extends StatelessWidget {
                               flex: 2,
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 56),
-                                child: FilledButton(onPressed: onYes, child: const Text('Yes')),
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    HapticFeedback.mediumImpact();
+                                    onYes();
+                                  },
+                                  icon: const Icon(Icons.near_me_rounded),
+                                  label: const Text("Let's go"),
+                                ),
                               ),
                             ),
                           ],

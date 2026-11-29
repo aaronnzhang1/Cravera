@@ -159,7 +159,7 @@ void main() {
     final handle = tester.ensureSemantics();
     await _home(tester);
     await _showPick(tester);
-    await tester.tap(find.text('Yes'));
+    await tester.tap(find.text("Let's go"));
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget);
     await _meetsAll(tester);

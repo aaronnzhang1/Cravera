@@ -124,7 +124,7 @@ void main() {
     final places = await _card(tester, (id) => id == 'a' ? gate.future : null);
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(find.text('Cravera is reading up on this place…'), findsOneWidget);
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('Sample Ramen Bar'), findsOneWidget);
     expect(places.detailRequests, ['a', 'b'], reason: 'each shown place loads its own, once');
@@ -192,7 +192,7 @@ void main() {
     expect(places.detailRequests, ['a', 'a'], reason: 'Try again spends exactly one more');
     expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
 
-    await _tapVisible(tester, find.text('Yes'));
+    await _tapVisible(tester, find.text("Let's go"));
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
   });
