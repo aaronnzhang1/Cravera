@@ -184,10 +184,16 @@ void main() {
 
       await tester.tap(find.text('See full page'));
       await _settle(tester);
-      await _meetsAll(tester);
-      await tester.scrollUntilVisible(find.text('Lovely broth.'), 300, scrollable: _page);
-      await _settle(tester);
-      await _meetsAll(tester);
+      // Every screenful of the page, in overlapping steps, down to the end.
+      final position = tester.state<ScrollableState>(_page).position;
+      for (var step = 0; step < 40; step++) {
+        await _meetsAll(tester);
+        if (position.pixels >= position.maxScrollExtent) break;
+        position.jumpTo((position.pixels + position.viewportDimension * 0.6).clamp(0, position.maxScrollExtent));
+        await _settle(tester);
+      }
+      expect(position.pixels, position.maxScrollExtent, reason: 'checked down to the end');
+      expect(find.text('Lovely broth.'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');
       handle.dispose();
     });
