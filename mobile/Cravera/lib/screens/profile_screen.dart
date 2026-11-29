@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../core/app_colors.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
+import '../core/units.dart';
 import '../services/saved_places_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_service.dart';
@@ -165,7 +166,7 @@ class ProfileScreen extends StatelessWidget {
               _Row(
                 icon: Icons.near_me_rounded,
                 title: 'Search distance',
-                value: profile == null ? null : _km(profile.defaultRadiusMeters),
+                value: profile == null ? null : formatRadius(profile.defaultRadiusMeters),
                 onTap: canEdit ? () => _editRadius(context, session) : null,
                 enabled: canEdit,
               ),
@@ -245,10 +246,7 @@ Future<void> _confirmDelete(BuildContext context, AppSession session) async {
   }
 }
 
-String _km(int meters) {
-  final km = meters / 1000;
-  return '${km == km.roundToDouble() ? km.toStringAsFixed(0) : km.toStringAsFixed(1)} km';
-}
+
 
 String _capitalized(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
@@ -483,9 +481,11 @@ Future<void> _editRadius(BuildContext context, AppSession session) async {
                   style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
                 ),
               ),
-              for (final m in Profile.radiusChoices)
+              // Round numbers in the phone's unit; a saved distance from the
+              // other unit (5 km is 3.1 mi) stays listed so it shows as chosen.
+              for (final m in ({...radiusChoices(), current.defaultRadiusMeters}.toList()..sort()))
                 ListTile(
-                  title: Text(_km(m)),
+                  title: Text(formatRadius(m)),
                   trailing: m == current.defaultRadiusMeters ? const Icon(Icons.check_rounded, color: AppColors.accent) : null,
                   selected: m == current.defaultRadiusMeters,
                   onTap: () => Navigator.of(sheetContext).pop(m),

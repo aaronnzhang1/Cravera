@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app_colors.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
+import '../core/units.dart';
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import '../services/craving_search.dart';
@@ -1220,8 +1221,7 @@ class _OpenNowLineState extends State<_OpenNowLine> with SingleTickerProviderSta
 
   @override
   Widget build(BuildContext context) {
-    final km = (widget.radiusMeters ?? _OpenNowLine.defaultRadiusMeters) / 1000;
-    final distance = '${km == km.roundToDouble() ? km.toStringAsFixed(0) : km.toStringAsFixed(1)} km';
+    final distance = formatRadius(widget.radiusMeters ?? _OpenNowLine.defaultRadiusMeters);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -1959,7 +1959,7 @@ class _FactPills extends StatelessWidget {
       if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
       if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary),
       if (r.distanceMeters != null)
-        (Icons.near_me_outlined, '${(r.distanceMeters! / 1000).toStringAsFixed(1)} km', '${(r.distanceMeters! / 1000).toStringAsFixed(1)} kilometres away', AppColors.sage),
+        (Icons.near_me_outlined, formatDistance(r.distanceMeters!), spokenDistance(r.distanceMeters!), AppColors.sage),
     ];
     if (pills.isEmpty) return const SizedBox.shrink();
     final style = Theme.of(context).textTheme.labelLarge;

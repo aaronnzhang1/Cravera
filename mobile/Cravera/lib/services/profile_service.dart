@@ -36,9 +36,6 @@ class Profile {
     'no shellfish',
   ];
 
-  /// Default search distances the app offers, in meters.
-  static const radiusChoices = [1000, 2000, 5000, 10000];
-
   @override
   bool operator ==(Object other) =>
       other is Profile &&
