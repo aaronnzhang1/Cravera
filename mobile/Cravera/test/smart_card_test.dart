@@ -1,0 +1,195 @@
+// Smart card (TASK-UI-4): the card's details states (loading, loaded,
+// partial, failed), the full page from a search, and the accessibility
+// guidelines at 1x and 2x. Fictional data only; the network and GPS are faked.
+import 'dart:async';
+
+import 'package:cravera/core/session.dart';
+import 'package:cravera/main.dart';
+import 'package:cravera/models/place_details.dart';
+import 'package:cravera/models/restaurant.dart';
+import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/location_service.dart';
+import 'package:cravera/widgets/place_details_section.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'craving_search_test.dart' show FakePlaces;
+
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+
+class _FoundLocation extends LocationService {
+  const _FoundLocation();
+  @override
+  Future<LocationResult> current() async => const LocationResult.found(_nearby);
+}
+
+Restaurant _place(String id, String name) => Restaurant(
+      placeId: id,
+      name: name,
+      cuisine: 'Ramen Restaurant',
+      address: '$id Example St, Testville',
+      priceLevel: 2,
+      rating: 4.5,
+      latitude: 10.001,
+      longitude: 20.001,
+      distanceMeters: 150,
+    );
+
+const _full = PlaceDetails(
+  placeId: 'a',
+  editorialSummary: 'A fictional noodle shop for tests.',
+  reviewSummary: 'People like the broth.',
+  reviewSummaryDisclosure: 'Summarized with Gemini',
+  take: 'A cozy spot for a warm bowl.',
+  takeIsAi: true,
+  attributes: {'takeout': true, 'outdoorSeating': false},
+  websiteUri: 'https://example.com/menu',
+  mapsUri: 'https://maps.google.com/?cid=fake',
+  reviews: [PlaceReview(authorName: 'Test Reviewer', rating: 5, relativeTime: 'a week ago', text: 'Lovely broth.')],
+);
+
+Future<void> _settle(WidgetTester tester) async {
+  // The orb animates forever, so pumpAndSettle never finishes. Step time instead.
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// A guest searches "ramen"; [details] answers each place's details.
+Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(412, 915);
+  addTearDown(tester.view.reset);
+  final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')])..detailsAnswer = details;
+  final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
+  await tester.pumpWidget(MyApp(session: session));
+  await tester.pump();
+  await tester.tap(find.text('Continue as guest'));
+  await _settle(tester);
+  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'ramen');
+  await tester.tap(find.byTooltip('Search'));
+  await _settle(tester);
+  return places;
+}
+
+Future<void> _tapVisible(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pump();
+  await tester.tap(f);
+}
+
+Future<void> _meetsAll(WidgetTester tester) async {
+  await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(textContrastGuideline));
+}
+
+final _page = find.descendant(of: find.byType(PlacePage), matching: find.byType(Scrollable)).first;
+
+void main() {
+  testWidgets('loading: Cravera reads up on the place; No still works meanwhile', (tester) async {
+    final gate = Completer<PlaceDetails?>();
+    final places = await _card(tester, (id) => id == 'a' ? gate.future : null);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+    expect(find.text('Cravera is reading up on this place…'), findsOneWidget);
+    await _tapVisible(tester, find.text('No'));
+    await _settle(tester);
+    expect(find.text('Sample Ramen Bar'), findsOneWidget);
+    expect(places.detailRequests, ['a', 'b'], reason: 'each shown place loads its own, once');
+    gate.complete(_full);
+    await _settle(tester);
+    expect(find.text('A cozy spot for a warm bowl.'), findsNothing, reason: 'a late answer for the previous place stays off this card');
+  });
+
+  testWidgets('loaded: the card shows the take, about, what people say and offers; the full page shows the rest', (tester) async {
+    await _card(tester, (_) => _full);
+    expect(find.text("Cravera's take"), findsOneWidget);
+    expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
+    expect(find.text('AI take, based on Google data and reviews'), findsOneWidget);
+    expect(find.text('A fictional noodle shop for tests.'), findsOneWidget);
+    expect(find.text('People like the broth.'), findsOneWidget);
+    expect(find.text('Summarized with Gemini'), findsOneWidget, reason: "Google's disclosure");
+    expect(find.text('Takeout'), findsOneWidget);
+    expect(find.text('No outdoor seating'), findsNothing, reason: 'the card lists only what it offers');
+
+    await _tapVisible(tester, find.text('See full page'));
+    await _settle(tester);
+    expect(find.byType(PlacePage), findsOneWidget);
+    expect(find.text('Amenities'), findsOneWidget);
+    expect(find.text('No outdoor seating'), findsOneWidget);
+    expect(find.text('Website & menu'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Lovely broth.'), 300, scrollable: _page);
+    expect(find.text('Test Reviewer'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.byType(PlacePage), findsNothing);
+    expect(find.text('Test Noodle House'), findsOneWidget, reason: 'back on the same card');
+  });
+
+  testWidgets('partial: no photos, reviews or take leaves those out, card and page still work', (tester) async {
+    await _card(tester, (id) => PlaceDetails(placeId: id, editorialSummary: 'Only an about line.'));
+    expect(find.text("Cravera's take"), findsNothing);
+    expect(find.text('What people say'), findsNothing);
+    expect(find.text('Only an about line.'), findsOneWidget);
+    await _tapVisible(tester, find.text('See full page'));
+    await _settle(tester);
+    expect(find.text('Reviews'), findsNothing);
+    expect(find.text('Amenities'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a template take is labelled as Google data, not AI', (tester) async {
+    await _card(tester, (id) => PlaceDetails(placeId: id, take: 'A ramen restaurant with takeout.'));
+    expect(find.text('Based on Google data'), findsOneWidget);
+    expect(find.text('AI take, based on Google data and reviews'), findsNothing);
+  });
+
+  testWidgets('failed: the search facts stay, with Try again (one more request); No and Yes keep working', (tester) async {
+    PlaceDetails? answer;
+    final places = await _card(tester, (_) => answer);
+    expect(find.text("Couldn't load more about this place."), findsOneWidget);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+    expect(find.text('a Example St, Testville'), findsOneWidget, reason: 'search facts stay');
+    await _settle(tester);
+    expect(places.detailRequests, ['a'], reason: 'rebuilds share the one request');
+
+    answer = _full;
+    await _tapVisible(tester, find.widgetWithText(TextButton, 'Try again'));
+    await _settle(tester);
+    expect(places.detailRequests, ['a', 'a'], reason: 'Try again spends exactly one more');
+    expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('Yes'));
+    await _settle(tester);
+    expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('the loaded card and its full page meet the accessibility guidelines at ${scale}x text', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _card(tester, (_) => _full);
+      if (scale != 1) {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await _settle(tester);
+      }
+      await _meetsAll(tester);
+      await tester.ensureVisible(find.text('See full page'));
+      await _settle(tester);
+      await _meetsAll(tester);
+      expect(tester.takeException(), isNull, reason: 'nothing overflows on the card');
+
+      await tester.tap(find.text('See full page'));
+      await _settle(tester);
+      await _meetsAll(tester);
+      await tester.scrollUntilVisible(find.text('Lovely broth.'), 300, scrollable: _page);
+      await _settle(tester);
+      await _meetsAll(tester);
+      expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');
+      handle.dispose();
+    });
+  }
+}

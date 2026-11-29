@@ -120,7 +120,10 @@ class TakePanel extends StatelessWidget {
               children: [
                 const Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accent),
                 const SizedBox(width: 6),
-                Text("Cravera's take", style: text.titleSmall?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700)),
+                // Wraps at large text sizes instead of running off the panel.
+                Flexible(
+                  child: Text("Cravera's take", style: text.titleSmall?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700)),
+                ),
               ],
             ),
             const SizedBox(height: 6),
@@ -486,7 +489,10 @@ class _ReviewTile extends StatelessWidget {
               Expanded(child: _LinkText(label: review.authorName, uri: review.authorUri, style: text.titleSmall)),
             ],
           ),
-          Row(
+          // Stars and date wrap onto two lines at large text sizes.
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (rating != null)
                 Semantics(
@@ -495,10 +501,8 @@ class _ReviewTile extends StatelessWidget {
                     child: Text('★' * rating.round() + '☆' * (5 - rating.round()), style: text.bodyMedium?.copyWith(color: AppColors.gold)),
                   ),
                 ),
-              if (review.relativeTime != null) ...[
-                const SizedBox(width: 8),
+              if (review.relativeTime != null)
                 Text(review.relativeTime!, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
-              ],
             ],
           ),
           const SizedBox(height: 4),
