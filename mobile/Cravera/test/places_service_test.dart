@@ -99,6 +99,7 @@ void main() {
       await service.search(query: 'ramen', near: at, intent: intent, timeLeft: const Duration(seconds: 9));
       expect(sent['intent'], intent);
       expect(sent['budgetMs'], 9000);
+      expect(sent['closestOk'], isTrue, reason: 'this app shows "closest matches" (TASK-006)');
     });
   });
 
@@ -124,7 +125,7 @@ void main() {
       expect(sent.method, 'POST');
       expect(sent.url, PlacesService.endpoint);
       expect(sent.headers['apikey'], 'sb_publishable_test');
-      expect(jsonDecode(sent.body), {'query': 'ramen', 'latitude': 37.0, 'longitude': -122.0, 'radiusMeters': 3000});
+      expect(jsonDecode(sent.body), {'query': 'ramen', 'latitude': 37.0, 'longitude': -122.0, 'radiusMeters': 3000, 'closestOk': true});
     });
 
     test('leaves the radius out when none is given, so the server default applies', () async {
@@ -249,6 +250,11 @@ void main() {
       expect(PlacesService.parseNoNewPlaces(jsonEncode({'results': [], 'noNewPlaces': 'yes'})), isFalse);
       expect(PlacesService.parseNoNewPlaces(jsonEncode({'results': []})), isFalse);
       expect(PlacesService.parseNoNewPlaces('not json'), isFalse);
+      // "Only the closest" only when the server says exactly false (TASK-006).
+      expect(PlacesService.parseMatched(jsonEncode({'results': [], 'matched': false})), isFalse);
+      expect(PlacesService.parseMatched(jsonEncode({'results': [], 'matched': 'no'})), isTrue);
+      expect(PlacesService.parseMatched(jsonEncode({'results': []})), isTrue);
+      expect(PlacesService.parseMatched('not json'), isTrue);
     });
 
     test('keeps the server order', () {

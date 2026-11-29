@@ -71,12 +71,13 @@ Future<void> _settle(WidgetTester tester) async {
 final _photo = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
 
 /// A guest searches "ramen"; [details] answers each place's details.
-Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details) async {
+Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details, {bool matched = true}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(412, 915);
   addTearDown(tester.view.reset);
   final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
-    ..detailsAnswer = details;
+    ..detailsAnswer = details
+    ..matched = matched;
   final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
   await tester.pumpWidget(MyApp(session: session));
   await tester.pump();
@@ -196,6 +197,45 @@ void main() {
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
   });
+
+  const closest = "We didn't find an exact match. These are the closest results.";
+
+  testWidgets('No through every closest result: "no more results", never "every open match"', (tester) async {
+    await _card(tester, (_) => _full, matched: false);
+    await _tapVisible(tester, find.text('Not this'));
+    await _settle(tester);
+    await _tapVisible(tester, find.text('Not this'));
+    await _settle(tester);
+    expect(find.text('No more results from this search.'), findsOneWidget);
+    expect(find.textContaining('every open match'), findsNothing);
+  });
+
+  testWidgets('a normal answer shows no closest-matches note', (tester) async {
+    await _card(tester, (_) => _full);
+    expect(find.text(closest), findsNothing);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('nothing fit: every card says these are the closest matches, readable at ${scale}x text (TASK-006)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _card(tester, (_) => _full, matched: false);
+      if (scale != 1) {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await _settle(tester);
+      }
+      expect(find.text(closest), findsOneWidget);
+      final card = find.ancestor(of: find.text('See full page'), matching: find.byType(Scrollable)).first;
+      await _meetsAllWhileScrolling(tester, card);
+      expect(tester.takeException(), isNull, reason: 'nothing overflows');
+      await _tapVisible(tester, find.text('Not this'));
+      await _settle(tester);
+      expect(find.text('Sample Ramen Bar'), findsOneWidget);
+      expect(find.text(closest), findsOneWidget, reason: 'the next place of that answer is only close too');
+      handle.dispose();
+    });
+  }
 
   for (final (scale, bold) in [(1.0, false), (2.0, false), (2.0, true)]) {
     testWidgets('the loaded card and its full page meet the accessibility guidelines at ${scale}x text${bold ? ', Bold Text' : ''}', (tester) async {
