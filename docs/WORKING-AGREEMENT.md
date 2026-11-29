@@ -34,4 +34,4 @@ Keep it under about 25 lines. `/resume` (`.claude/skills/resume/SKILL.md`) reads
 - **Next action:** one concrete step.
 ```
 
-Long-lived content goes elsewhere: acceptance criteria in NEXT-TASK.md, decisions in an ADR, scope in PRODUCT.md, review threads on the PR.
+Long-lived content goes elsewhere: acceptance criteria in NEXT-TASK.md, deferred follow-ups and release gates in BACKLOG.md, decisions in an ADR, scope in PRODUCT.md, review threads on the PR.

@@ -6,7 +6,7 @@ A Flutter app where a guest describes a craving in plain language and gets one n
 
 The maintainer says "resume Cravera" or types `/resume`; [the resume skill](.claude/skills/resume/SKILL.md) runs these steps in order and picks the next item.
 
-1. Read [CURRENT.md](docs/CURRENT.md).
+1. [CURRENT.md](docs/CURRENT.md) is already in context (CLAUDE.md imports it): don't read it again.
 2. Check it against `git status`, `git log --oneline -5`, `gh pr view <n>` for each PR it names, and `gh pr list --state open`. If they disagree, trust Git and GitHub, say so, and fix CURRENT.md in your change.
 3. From `mobile/Cravera`, run `flutter analyze` and `flutter test`. If they fail, fix that before starting new work.
 4. Open other docs only when the task needs them:
@@ -15,6 +15,7 @@ The maintainer says "resume Cravera" or types `/resume`; [the resume skill](.cla
 |---|---|
 | Scope, roadmap, open decisions | [PRODUCT.md](docs/PRODUCT.md) |
 | What the active task must prove | [NEXT-TASK.md](docs/NEXT-TASK.md) |
+| Deferred follow-ups, release gates, platform facts | [BACKLOG.md](docs/BACKLOG.md) |
 | Setting up a machine, running the app | [HOW_TO_RUN.md](HOW_TO_RUN.md) |
 | Review levels, triage, merging | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Secrets and leaks | [SECURITY.md](SECURITY.md) |
@@ -35,7 +36,7 @@ The maintainer says "resume Cravera" or types `/resume`; [the resume skill](.cla
 
 ## Before you stop
 
-Update CURRENT.md ([handoff](docs/WORKING-AGREEMENT.md#hand-off)). The next session must be able to resume from CURRENT.md and Git alone.
+Update CURRENT.md ([handoff](docs/WORKING-AGREEMENT.md#hand-off)): about 25 lines, loaded into every session, so deferred items go to [BACKLOG.md](docs/BACKLOG.md), not here. The next session must be able to resume from CURRENT.md and Git alone.
 
 ## Review guidelines
 
@@ -43,5 +44,5 @@ For Codex reviews. Review adversarially: look for reasons the change should not 
 
 - P1: access-control gaps (client-supplied IDs, missing scoping, not default-deny, missing RLS); data-integrity risks (irreversible migrations, partial failure, non-idempotent retries, stale writes); secrets or personal data in code, tests, logs or the bundled `.env`; LLM output used as restaurant data; a search that can return closed restaurants; a security change without a denial-path test; a CI job rename that breaks required checks; a review level that is missing or understated ([levels](CONTRIBUTING.md#review-levels)).
 - For a committed secret, cite the file and line only, never the value.
-- Review the PR's stated scope. A gap that a later unchecked criterion in NEXT-TASK.md, or an open problem in CURRENT.md, already covers is not a finding; one the PR makes worse is.
+- Review the PR's stated scope. A gap that a later unchecked criterion in NEXT-TASK.md, or an open item in CURRENT.md or BACKLOG.md, already covers is not a finding; one the PR makes worse is.
 - Every finding names the file, line, failure scenario and a concrete fix.
