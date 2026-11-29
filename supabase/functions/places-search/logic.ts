@@ -551,6 +551,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // open place Google gave, before names or places to leave out (both come
   // from the caller), so excluding can never cause the extra call.
   let alt = "none";
+  // Places only the extra search found: shown only once the judge has checked them.
+  const altOnly = new Set<string>();
   // Only for an understood intent: its results always go to the judge. A
   // fallback intent from the app (intentUnderstood false) skips the judge, so
   // its other way to search could add places unrelated to the craving.
@@ -576,7 +578,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     // might have found new ones.)
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
-      found = [...found, ...wanted(more.results).filter((r) => !have.has(r.placeId))];
+      const added = wanted(more.results).filter((r) => !have.has(r.placeId));
+      for (const r of added) altOnly.add(r.placeId);
+      found = [...found, ...added];
     }
   }
 
@@ -591,6 +595,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   let noNewPlaces = results.length === 0 && found.length > 0;
 
   let judging = "skipped";
+  let judged = false;
   let matched = true;
   // 3. Judge, only if Gemini understood the craving and there is time. It
   //    sees Places data (and Google's own summaries and review snippets)
@@ -610,6 +615,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     }));
     const judgement = await judge(gemini, intent, candidates, left() - 500);
     judging = judgement ? "ok" : "fallback";
+    judged = judgement !== null;
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
       const fitting = judgement.filter((j) => j.fit !== "none");
@@ -632,6 +638,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         if (!input.closestOk || seenSome()) results = [];
       }
     }
+  }
+
+  // Without a usable judgement, the extra search's places weren't checked
+  // against the craving (its query is looser): keep only the first search's.
+  // If only the extra search found any, "Try again" rather than an unchecked pick.
+  if (!judged && altOnly.size > 0) {
+    const first = results.filter((r) => !altOnly.has(r.placeId));
+    if (first.length === 0 && results.length > 0) return json(502, { error: "Search failed. Try again." });
+    results = first;
   }
 
   // Without a usable judgement (skipped or Gemini failed), code orders: the

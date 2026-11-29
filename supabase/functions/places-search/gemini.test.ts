@@ -791,6 +791,28 @@ test("a fallback intent from the app can't run the extra search (its results wou
   assert.deepEqual((await res.json()).results, []);
 });
 
+test("judge fails: places only the extra search found aren't shown unchecked (Try again instead)", async () => {
+  const omakase = { ...gymIntent, priceLevels: [], textQuery: "omakase", altQueries: ["sushi bar"] };
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [] })), new Response(JSON.stringify({ places: [place("alt-only")] }))],
+    [geminiAnswer(omakase), new Error("timeout")],
+  );
+  const res = await handle(request({ query: "omakase", ...here }), env, g.fn);
+  assert.equal(g.placesCalls().length, 2);
+  assert.equal(res.status, 502);
+});
+
+test("judge fails: the first search's places stay, the extra search's are dropped", async () => {
+  const omakase = { ...gymIntent, priceLevels: [], textQuery: "omakase", altQueries: ["sushi bar"] };
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [place("first")] })), new Response(JSON.stringify({ places: [place("alt-only")] }))],
+    [geminiAnswer(omakase), new Error("timeout")],
+  );
+  const res = await handle(request({ query: "omakase", ...here }), env, g.fn);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).results.map((r: { placeId: string }) => r.placeId), ["first"]);
+});
+
 test("a malformed understood intent is ignored: the search understands the craving itself", async () => {
   const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a")] }))], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "gym food", ...here, intent: { textQuery: "" } }), env, g.fn);
