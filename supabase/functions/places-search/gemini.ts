@@ -21,6 +21,12 @@ export const GEMINI_API_REVISION = "2026-05-20";
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 /** Longest a single Gemini call may take; the caller may give less. */
 export const GEMINI_TIMEOUT_MS = 3000;
+/**
+ * Reading a craving (TASK-006): the longer prompt took over 3 s about 2 in 5
+ * times live (2026-11-29 01:5x PST), so it gets the understand step's whole
+ * 4 s (logic.ts UNDERSTAND_BUDGET_MS); the caller may still give less.
+ */
+export const UNDERSTAND_TIMEOUT_MS = 4000;
 
 /**
  * Thinking levels by model (Google's thinking guide, 2026-11-26). An unknown
@@ -368,7 +374,7 @@ export async function understand(
     previousIntent: previous,
     localHour,
   });
-  const raw = await callGemini(config, UNDERSTAND_SYSTEM, input, INTENT_SCHEMA, 600, timeoutMs) as Record<string, unknown> | null;
+  const raw = await callGemini(config, UNDERSTAND_SYSTEM, input, INTENT_SCHEMA, 600, timeoutMs, UNDERSTAND_TIMEOUT_MS) as Record<string, unknown> | null;
   if (raw && raw.includedType === "none") raw.includedType = null;
   return validateIntent(raw);
 }
