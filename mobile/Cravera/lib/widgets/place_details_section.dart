@@ -341,7 +341,7 @@ class _PlacePageState extends State<PlacePage> {
         ),
       ],
     );
-    final padding = EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.viewInsetsOf(context).bottom);
+    const padding = EdgeInsets.fromLTRB(20, 0, 20, 32);
     if (details == null) {
       return ListView(
         controller: scroll,

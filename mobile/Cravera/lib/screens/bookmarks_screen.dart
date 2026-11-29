@@ -236,7 +236,11 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
   @override
   Widget build(BuildContext context) {
     final hub = widget.hub;
-    return DraggableScrollableSheet(
+    // The sheet ends above the keyboard, so a focused note field scrolls into
+    // the part of the page that is really visible.
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.92,
       minChildSize: 0.5,
@@ -276,6 +280,7 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
             pending: _viewer.status == PlaceViewStatus.failed ? DetailsFailed(onRetry: _viewer.load) : const DetailsThinking(),
           );
         },
+      ),
       ),
     );
   }

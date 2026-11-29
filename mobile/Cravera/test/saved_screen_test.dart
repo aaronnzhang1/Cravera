@@ -349,6 +349,29 @@ void main() {
     expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
   });
 
+  for (final loaded in [false, true]) {
+    testWidgets('with the keyboard up, the note field stays above it (details ${loaded ? 'loaded' : 'pending'}, short phone, 2x text)', (tester) async {
+      final api = _Api();
+      final gate = Completer<PlaceDetails?>();
+      api.detailsAnswer = (_) => loaded ? _details : gate.future;
+      await _openSaved(tester, rows: _rows, api: api, size: const Size(320, 568), textScale: 2);
+      await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
+      await _settle(tester);
+      await tester.tap(find.text('Test Noodle House'));
+      await _settle(tester);
+      const keyboard = 260.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboard);
+      addTearDown(tester.view.resetViewInsets);
+      final field = find.widgetWithText(TextField, 'Try the spicy miso');
+      await tester.showKeyboard(field);
+      await _settle(tester);
+      final visibleBottom = 568 - keyboard;
+      final input = find.descendant(of: field, matching: find.byType(EditableText));
+      expect(tester.getRect(input).bottom, lessThanOrEqualTo(visibleBottom), reason: 'the text being typed is above the keyboard');
+      if (!gate.isCompleted) gate.complete(null);
+    });
+  }
+
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (session, _, _, _) = await _openSaved(tester, rows: _rows, api: api);
