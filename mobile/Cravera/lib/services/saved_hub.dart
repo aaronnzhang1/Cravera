@@ -62,6 +62,10 @@ class SavedHub extends ChangeNotifier {
   String? _account;
   int _generation = 0;
 
+  /// Changes whenever the account changes (sign-in, sign-out, switch), so a
+  /// screen can tell that what it opened belonged to the previous one.
+  int get generation => _generation;
+
   SavedLoadStatus _status = SavedLoadStatus.idle;
   SavedLoadStatus get status => _status;
 

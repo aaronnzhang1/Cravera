@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -5,9 +7,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app_colors.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
+import '../services/place_viewer.dart';
 import '../services/saved_hub.dart';
 import '../services/saved_places_service.dart';
 import '../widgets/glass.dart';
+import '../widgets/place_details_section.dart';
 import '../widgets/saved_map.dart';
 
 /// Saved (TASK-004): the signed-in person's places, in Want to go and Been,
@@ -161,8 +165,16 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     );
   }
 
+  /// Opens the place's full page (the smart card's), its details loaded now:
+  /// one Place Details request per opening, nothing ahead of time.
   void _openPlace(BuildContext context, SavedPlace place) {
     final hub = AppSessionScope.of(context).saved;
+    // A row or pin built for a previous account can still be tapped before
+    // the screen redraws: only open places the current account has saved.
+    if (!hub.contains(place.placeId)) return;
+    // The account at the tap, captured once: the builder below runs again on
+    // later rebuilds (after a switch, too), and the first frame may come late.
+    final generation = hub.generation;
     showModalBottomSheet<void>(
       context: context,
       // Above the floating nav bar, so its buttons are never covered.
@@ -171,14 +183,107 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: AppColors.background,
-      builder: (context) => ListenableBuilder(
-        listenable: hub,
+      builder: (context) => _SavedPlaceSheet(placeId: place.placeId, hub: hub, generation: generation),
+    );
+  }
+}
+
+/// A saved place's full page, with Saved's own controls (Want to go / Been,
+/// note, remove) at the top. It owns the page's details loader for as long
+/// as it is on screen.
+class _SavedPlaceSheet extends StatefulWidget {
+  final String placeId;
+  final SavedHub hub;
+
+  /// [SavedHub.generation] when the place was tapped.
+  final int generation;
+  const _SavedPlaceSheet({required this.placeId, required this.hub, required this.generation});
+
+  @override
+  State<_SavedPlaceSheet> createState() => _SavedPlaceSheetState();
+}
+
+class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
+  late final PlaceViewer _viewer = PlaceViewer(places: widget.hub.places, placeId: widget.placeId);
+
+  /// The account the sheet was opened for. Once it changes, the sheet (still
+  /// on screen while it animates away) shows nothing of either account.
+  int get _generation => widget.generation;
+  bool _watchingPop = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Stop loading the moment the sheet is popped (Close, swipe, account
+    // change), not when its exit animation ends.
+    if (_watchingPop) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    _watchingPop = true;
+    route.popped.then((_) => _viewer.close());
+    // Load only for the account that tapped, and only if the sheet is still
+    // open (an account change may have popped it before its first frame).
+    if (route.isCurrent && widget.hub.generation == _generation && widget.hub.contains(widget.placeId)) {
+      unawaited(_viewer.load());
+    } else {
+      _viewer.close();
+    }
+  }
+
+  @override
+  void dispose() {
+    _viewer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hub = widget.hub;
+    // The sheet ends above the keyboard, so a focused note field scrolls into
+    // the part of the page that is really visible.
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.92,
+      minChildSize: 0.5,
+      maxChildSize: 0.92,
+      builder: (context, scroll) => ListenableBuilder(
+        listenable: Listenable.merge([hub, _viewer]),
         builder: (context, _) {
+          final text = Theme.of(context).textTheme;
           // The place may have been removed (or the account changed) meanwhile.
-          final current = hub.items.where((p) => p.placeId == place.placeId).firstOrNull;
-          if (current == null) return const SizedBox(height: 120, child: Center(child: Text('This place is no longer saved.')));
-          return _SavedSheet(place: current, basics: hub.basics(current.placeId), hub: hub);
+          final sameAccount = hub.generation == _generation;
+          if (!sameAccount) _viewer.close();
+          final current = sameAccount ? hub.items.where((p) => p.placeId == widget.placeId).firstOrNull : null;
+          if (current == null) {
+            return ListView(
+              controller: scroll,
+              children: const [SizedBox(height: 120, child: Center(child: Text('This place is no longer saved.')))],
+            );
+          }
+          final basics = hub.basics(current.placeId);
+          final details = _viewer.details;
+          return PlacePage(
+            scroll: scroll,
+            media: _viewer,
+            title: basics?.name ?? 'Saved place',
+            details: details,
+            header: [
+              // Always in this slot, so the controls below keep their place
+              // (and a note draft) when the address arrives late.
+              if (basics?.address != null)
+                Text(basics!.address!, style: text.bodyMedium?.copyWith(color: AppColors.textMuted))
+              else
+                const SizedBox.shrink(),
+              const SizedBox(height: 16),
+              _SavedControls(place: current, basics: basics, hub: hub, showMapsLink: details?.mapsUri == null),
+              const SizedBox(height: 8),
+            ],
+            pending: _viewer.status == PlaceViewStatus.failed ? DetailsFailed(onRetry: _viewer.load) : const DetailsThinking(),
+          );
         },
+      ),
       ),
     );
   }
@@ -268,20 +373,29 @@ class _SavedRow extends StatelessWidget {
   }
 }
 
-/// A saved place: move it between Want to go and Been, edit its note, open it
-/// in Google Maps, or remove it. Every change is confirmed by the server
-/// before it shows; a failure says so and keeps the old state.
-class _SavedSheet extends StatefulWidget {
+/// Saved's controls for one place: move it between Want to go and Been,
+/// edit its note, open it in Google Maps, or remove it. Every change is
+/// confirmed by the server before it shows; a failure says so and keeps the
+/// old state.
+class _SavedControls extends StatefulWidget {
   final SavedPlace place;
   final SavedBasics? basics;
   final SavedHub hub;
-  const _SavedSheet({required this.place, required this.basics, required this.hub});
+
+  /// False when the details below already link to Google Maps.
+  final bool showMapsLink;
+  const _SavedControls({required this.place, required this.basics, required this.hub, required this.showMapsLink});
 
   @override
-  State<_SavedSheet> createState() => _SavedSheetState();
+  State<_SavedControls> createState() => _SavedControlsState();
 }
 
-class _SavedSheetState extends State<_SavedSheet> {
+class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveClientMixin {
+  // Kept while scrolled out of the page's lazy list, so a note draft (and a
+  // save in progress) survives scrolling through the details.
+  @override
+  bool get wantKeepAlive => true;
+
   late final TextEditingController _note = TextEditingController(text: widget.place.note ?? '');
   bool _busy = false;
   String? _message;
@@ -293,6 +407,9 @@ class _SavedSheetState extends State<_SavedSheet> {
   }
 
   Future<void> _run(Future<SavedOutcome> Function() call, {bool closeOnOk = false}) async {
+    // The sheet this runs in: after a slow answer it may already be closing,
+    // and then nothing else may be popped in its place.
+    final route = ModalRoute.of(context);
     setState(() {
       _busy = true;
       _message = null;
@@ -300,7 +417,7 @@ class _SavedSheetState extends State<_SavedSheet> {
     final outcome = await call();
     if (!mounted) return;
     if (outcome == SavedOutcome.ok && closeOnOk) {
-      Navigator.of(context).pop();
+      if (route != null && route.isCurrent) Navigator.of(context).pop();
       return;
     }
     setState(() {
@@ -311,65 +428,61 @@ class _SavedSheetState extends State<_SavedSheet> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final text = Theme.of(context).textTheme;
     final p = widget.place;
     final b = widget.basics;
     final maps = Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeQueryComponent(b?.name ?? 'Google')}&query_place_id=${p.placeId}');
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(b?.name ?? 'Saved place', style: text.headlineSmall),
-            if (b?.address != null) Text(b!.address!, style: text.bodyMedium?.copyWith(color: AppColors.textMuted)),
-            const SizedBox(height: 16),
-            SegmentedButton<SavedStatus>(
-              segments: const [
-                ButtonSegment(value: SavedStatus.wantToGo, label: Text('Want to go')),
-                ButtonSegment(value: SavedStatus.been, label: Text('Been')),
-              ],
-              selected: {p.status},
-              onSelectionChanged: _busy ? null : (s) => _run(() => widget.hub.setStatus(p.placeId, s.first)),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _note,
-              enabled: !_busy,
-              maxLength: SavedPlace.maxNoteLength,
-              maxLines: 3,
-              minLines: 1,
-              decoration: const InputDecoration(labelText: 'Your note', hintText: 'What to order, who to bring…'),
-            ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text)),
-                child: const Text('Save note'),
-              ),
-            ),
-            if (_message != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Semantics(liveRegion: true, child: Text(_message!, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary))),
-              ),
-            OutlinedButton.icon(
-              onPressed: () => launchUrl(maps, mode: LaunchMode.externalApplication),
-              icon: const Icon(Icons.map_outlined),
-              label: const Text('Open in Google Maps'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            ),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId), closeOnOk: true),
-              icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
-              label: const Text('Remove from Saved', style: TextStyle(color: AppColors.danger)),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SegmentedButton<SavedStatus>(
+          segments: const [
+            ButtonSegment(value: SavedStatus.wantToGo, label: Text('Want to go')),
+            ButtonSegment(value: SavedStatus.been, label: Text('Been')),
           ],
+          selected: {p.status},
+          onSelectionChanged: _busy ? null : (s) => _run(() => widget.hub.setStatus(p.placeId, s.first)),
         ),
-      ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _note,
+          enabled: !_busy,
+          maxLength: SavedPlace.maxNoteLength,
+          maxLines: 3,
+          minLines: 1,
+          decoration: const InputDecoration(labelText: 'Your note', hintText: 'What to order, who to bring…'),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text)),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: const Text('Save note'),
+          ),
+        ),
+        if (_message != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Semantics(liveRegion: true, child: Text(_message!, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary))),
+          ),
+        if (widget.showMapsLink) ...[
+          OutlinedButton.icon(
+            onPressed: () => launchUrl(maps, mode: LaunchMode.externalApplication),
+            icon: const Icon(Icons.map_outlined),
+            label: const Text('Open in Google Maps'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+          ),
+          const SizedBox(height: 8),
+        ],
+        TextButton.icon(
+          onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId), closeOnOk: true),
+          icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+          label: const Text('Remove from Saved', style: TextStyle(color: AppColors.danger)),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        ),
+      ],
     );
   }
 }

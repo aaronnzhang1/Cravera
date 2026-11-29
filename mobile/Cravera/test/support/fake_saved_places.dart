@@ -13,6 +13,9 @@ class FakeSavedPlaces implements SavedPlacesService {
   /// When set, list() waits for it (to test late answers).
   Completer<void>? listGate;
   bool listFails = false;
+
+  /// When set, remove() waits for it (a slow answer).
+  Completer<void>? removeGate;
   int listCalls = 0;
 
   @override
@@ -42,6 +45,7 @@ class FakeSavedPlaces implements SavedPlacesService {
 
   @override
   Future<SavedOutcome> remove(String placeId) async {
+    await removeGate?.future;
     if (failWith != null) return failWith!;
     rows.removeWhere((r) => r.placeId == placeId);
     return SavedOutcome.ok;

@@ -1,0 +1,469 @@
+// Saved screen (TASK-004): each state, the full page from a row, closing on
+// an account change, and the accessibility guidelines at 1x and 2x text.
+// Fictional data only; no network.
+import 'dart:async';
+
+import 'package:cravera/core/session.dart';
+import 'package:cravera/main.dart';
+import 'package:cravera/models/place_details.dart';
+import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/place_viewer.dart';
+import 'package:cravera/services/saved_hub.dart';
+import 'package:cravera/services/saved_places_service.dart';
+import 'package:cravera/widgets/place_details_section.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'auth_test.dart' show FakeAuth;
+import 'craving_search_test.dart' show FakePlaces;
+import 'support/fake_saved_places.dart';
+
+/// Places answers for Saved: basics from a script, details per place.
+class _Api extends FakePlaces {
+  _Api() : super((_) => []);
+
+  Completer<void>? basicsGate;
+  bool basicsFail = false;
+  int basicsCalls = 0;
+
+  @override
+  Future<List<SavedBasics>?> savedBasics({required String accessToken}) async {
+    basicsCalls++;
+    await basicsGate?.future;
+    if (basicsFail) return null;
+    return const [
+      SavedBasics(placeId: 'p1', name: 'Test Noodle House', address: '1 Example St, Testville', city: 'Testville', latitude: 10, longitude: 20),
+      SavedBasics(placeId: 'p2', name: 'Fictional Taqueria', address: '2 Sample Ave, Testburg', city: 'Testburg'),
+      SavedBasics(placeId: 'gone', missing: true),
+      SavedBasics(placeId: 'broken'),
+    ];
+  }
+}
+
+const _details = PlaceDetails(
+  placeId: 'p1',
+  editorialSummary: 'A fictional noodle shop for tests.',
+  take: 'A cozy spot for a warm bowl.',
+  takeIsAi: true,
+  attributes: {'takeout': true},
+  reviews: [PlaceReview(authorName: 'Test Reviewer', rating: 5, text: 'Lovely broth.')],
+);
+
+/// The full page's own list (not the note field's scroller).
+final _page = find.descendant(of: find.byType(PlacePage), matching: find.byType(Scrollable)).first;
+
+Future<void> _settle(WidgetTester tester) async {
+  // Home's orb animates forever, so pumpAndSettle never finishes.
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// Opens Saved, signed in (with [rows]) or as a guest.
+Future<(AppSession, FakeAuth, _Api, FakeSavedPlaces)> _openSaved(
+  WidgetTester tester, {
+  bool signedIn = true,
+  List<SavedPlace> rows = const [],
+  _Api? api,
+  FakeSavedPlaces? store,
+  Size size = const Size(412, 915),
+  double textScale = 1,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(412, 915);
+  addTearDown(tester.view.reset);
+  final places = api ?? _Api();
+  final saved = store ?? (FakeSavedPlaces()..rows.addAll(rows));
+  final auth = FakeAuth();
+  final session = AppSession(
+    search: CravingSearch(places: places),
+    auth: signedIn ? auth : null,
+    saved: SavedHub(service: saved, places: places, accessToken: () => 'fake-token'),
+  );
+  await tester.pumpWidget(MyApp(session: session));
+  await tester.pump();
+  if (signedIn) {
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), FakeAuth.knownEmail);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), FakeAuth.knownPassword);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+  } else {
+    await tester.tap(find.text('Continue as guest'));
+  }
+  await _settle(tester);
+  await tester.tap(find.text('Saved'));
+  await _settle(tester);
+  if (textScale != 1 || size != const Size(412, 915)) {
+    // After sign-in, which isn't what these tests check.
+    tester.view.physicalSize = size;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _settle(tester);
+  }
+  return (session, auth, places, saved);
+}
+
+const _rows = [
+  SavedPlace(placeId: 'p1', note: 'Try the spicy miso'),
+  SavedPlace(placeId: 'p2'),
+  SavedPlace(placeId: 'gone'),
+  SavedPlace(placeId: 'broken'),
+  SavedPlace(placeId: 'b1', status: SavedStatus.been),
+];
+
+Future<void> _meetsAll(WidgetTester tester) async {
+  await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(textContrastGuideline));
+}
+
+void main() {
+  testWidgets('a guest is asked to create an account', (tester) async {
+    await _openSaved(tester, signedIn: false);
+    expect(find.text('Create an account to save places'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Create account'), findsOneWidget);
+  });
+
+  testWidgets('empty: nothing saved yet', (tester) async {
+    await _openSaved(tester);
+    expect(find.text('Nothing saved yet'), findsOneWidget);
+    await tester.tap(find.textContaining('Been ('));
+    await _settle(tester);
+    expect(find.text('No places marked as been'), findsOneWidget);
+  });
+
+  testWidgets('loading, then loaded: grouped by city, failed rows shown without hiding the rest', (tester) async {
+    final api = _Api()..basicsGate = Completer<void>();
+    await _openSaved(tester, rows: _rows, api: api);
+    expect(find.text('Loading…'), findsWidgets, reason: 'names load fresh');
+
+    api.basicsGate!.complete();
+    await _settle(tester);
+    expect(find.text('Testville'), findsOneWidget);
+    expect(find.text('Testburg'), findsOneWidget);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+    expect(find.text('Try the spicy miso'), findsOneWidget);
+    expect(find.text('Fictional Taqueria'), findsOneWidget);
+    expect(find.text('No longer on Google Maps'), findsOneWidget);
+    expect(find.text("Couldn't load this place"), findsOneWidget);
+    expect(find.text('Want to go (4)'), findsOneWidget);
+    expect(find.text('Been (1)'), findsOneWidget);
+    expect(api.basicsCalls, 1, reason: 'one request per open');
+  });
+
+  testWidgets('when the names fail to load, the rows stay with Try again', (tester) async {
+    final api = _Api()..basicsFail = true;
+    await _openSaved(tester, rows: _rows, api: api);
+    expect(find.text("Couldn't load place names."), findsOneWidget);
+    expect(find.text('Try the spicy miso'), findsOneWidget, reason: 'the person\'s own note still shows');
+    api.basicsFail = false;
+    await tester.tap(find.widgetWithText(TextButton, 'Try again'));
+    await _settle(tester);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+  });
+
+  testWidgets('tapping a row opens the full page: details load then, with Saved\'s controls', (tester) async {
+    final api = _Api();
+    final gate = Completer<PlaceDetails?>();
+    api.detailsAnswer = (_) => gate.future;
+    await _openSaved(tester, rows: _rows, api: api);
+    expect(api.detailRequests, isEmpty, reason: 'nothing loads before a place is opened');
+
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(api.detailRequests, ['p1']);
+    expect(api.detailCravings, [null], reason: 'no craving from Saved');
+    expect(find.text('Cravera is reading up on this place…'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Your note'), findsOneWidget);
+
+    gate.complete(_details);
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsOneWidget);
+    expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
+    expect(find.text('A fictional noodle shop for tests.'), findsOneWidget);
+    expect(find.text('Want to go'), findsWidgets);
+
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsNothing);
+  });
+
+  testWidgets('a failed details load offers Try again; Saved\'s controls still work', (tester) async {
+    final api = _Api();
+    PlaceDetails? answer;
+    api.detailsAnswer = (_) => answer;
+    final (session, _, _, store) = await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.text("Couldn't load more about this place."), findsOneWidget);
+
+    await tester.tap(find.text('Been').last);
+    await _settle(tester);
+    expect(store.rows.firstWhere((r) => r.placeId == 'p1').status, SavedStatus.been);
+    expect(find.text('Saved.'), findsOneWidget);
+
+    answer = _details;
+    await tester.tap(find.widgetWithText(TextButton, 'Try again'));
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsOneWidget);
+    expect(api.detailRequests, ['p1', 'p1']);
+    expect(session.saved.byStatus(SavedStatus.been).map((p) => p.placeId), contains('p1'));
+  });
+
+  testWidgets('removing from the full page closes it and deletes the row', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (_, _, _, store) = await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Remove from Saved'), 200, scrollable: _page);
+    await tester.tap(find.text('Remove from Saved'));
+    await _settle(tester);
+    expect(store.rows.any((r) => r.placeId == 'p1'), isFalse);
+    expect(find.text("Cravera's take"), findsNothing);
+    expect(find.text('Test Noodle House'), findsNothing);
+  });
+
+  testWidgets('another account signing in closes the open page and clears Saved', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.addAll(_rows);
+    final (session, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsOneWidget);
+
+    store.rows.clear(); // the other account has nothing saved
+    auth.switchTo('other-tester@example.test');
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsNothing, reason: 'the previous person\'s page is closed');
+    expect(find.text('Test Noodle House'), findsNothing);
+    expect(session.saved.items, isEmpty);
+  });
+
+  testWidgets('while the page animates away after an account switch, it shows nothing of either account', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.add(const SavedPlace(placeId: 'p1', note: 'Note from A'));
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Note from A'), findsOneWidget);
+
+    // B saved the same place, with their own note; B's list answers at once.
+    store.rows
+      ..clear()
+      ..add(const SavedPlace(placeId: 'p1', note: 'Note from B'));
+    auth.switchTo('other-tester@example.test');
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(find.widgetWithText(TextField, 'Note from A'), findsNothing, reason: 'frame $i: no stale draft');
+      expect(find.byType(PlacePage), findsNothing, reason: 'frame $i: no page content');
+    }
+  });
+
+  testWidgets('an account switch right after the tap loads nothing and shows neither account', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.add(const SavedPlace(placeId: 'p1', note: 'Note from A'));
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House')); // the sheet is pushed, not built yet
+    store.rows
+      ..clear()
+      ..add(const SavedPlace(placeId: 'p1', note: 'Note from B'));
+    auth.switchTo('other-tester@example.test');
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(find.widgetWithText(TextField, 'Note from A'), findsNothing, reason: 'frame $i');
+      expect(find.widgetWithText(TextField, 'Note from B'), findsNothing, reason: 'frame $i');
+    }
+    expect(api.detailRequests, isEmpty, reason: 'no request for a place the new account did not open');
+  });
+
+  testWidgets('a row tapped after an account switch, before Saved redraws, opens and loads nothing', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.addAll(_rows);
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    // The callback as A's screen built it.
+    final tap = tester.widget<InkWell>(find.ancestor(of: find.text('Test Noodle House'), matching: find.byType(InkWell)).first).onTap!;
+    store.rows.clear(); // B has saved nothing
+    auth.switchTo('other-tester@example.test');
+    await tester.pump(Duration.zero);
+    tap();
+    await _settle(tester);
+    expect(find.byType(PlacePage), findsNothing);
+    expect(api.detailRequests, isEmpty);
+  });
+
+  testWidgets('details that answer after Close start no photo or avatar downloads', (tester) async {
+    final api = _Api();
+    final gate = Completer<PlaceDetails?>();
+    api.detailsAnswer = (_) => gate.future;
+    await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 10)); // the exit animation has started
+    gate.complete(const PlaceDetails(
+      placeId: 'p1',
+      photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])],
+      reviews: [PlaceReview(authorName: 'Test Reviewer', authorPhotoUri: 'https://lh3.googleusercontent.com/fake', text: 'Fine.')],
+    ));
+    await _settle(tester);
+    expect(api.photoRequests, isEmpty);
+    expect(api.avatarRequests, isEmpty);
+  });
+
+  testWidgets('a removal that answers after Close closes nothing else', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()
+      ..rows.addAll(_rows)
+      ..removeGate = Completer<void>();
+    await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Remove from Saved'), 200, scrollable: _page);
+    await tester.tap(find.text('Remove from Saved'));
+    await tester.pump();
+    await tester.binding.handlePopRoute(); // Back closes the sheet
+    await tester.pump(const Duration(milliseconds: 10)); // the exit animation has started
+    store.removeGate!.complete();
+    await _settle(tester);
+    expect(find.text('Want to go (3)'), findsOneWidget, reason: 'Saved is still open, without the removed place');
+    expect(find.text('Fictional Taqueria'), findsOneWidget);
+  });
+
+  testWidgets('a note draft survives scrolling through the details', (tester) async {
+    final api = _Api()
+      ..detailsAnswer = (_) => PlaceDetails(
+            placeId: 'p1',
+            reviews: [for (var i = 0; i < 12; i++) PlaceReview(authorName: 'Reviewer $i', text: 'A long fictional review. ' * 8)],
+          );
+    await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Try the spicy miso'), 'Unsaved draft');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Reviewer 11'), 400, scrollable: _page);
+    await _settle(tester);
+    expect(find.text('Your note'), findsNothing, reason: 'the controls are scrolled out of the list');
+    await tester.scrollUntilVisible(find.text('Your note'), -400, scrollable: _page);
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
+  });
+
+  testWidgets('a note draft survives the address arriving late', (tester) async {
+    final api = _Api()
+      ..basicsGate = Completer<void>()
+      ..detailsAnswer = (_) => _details;
+    await _openSaved(tester, rows: const [SavedPlace(placeId: 'p1', note: 'Old note')], api: api);
+    await tester.tap(find.text('Loading…').last); // the row, before its name arrives
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Old note'), 'Unsaved draft');
+    await tester.pump();
+    api.basicsGate!.complete();
+    await _settle(tester);
+    expect(find.text('1 Example St, Testville'), findsWidgets, reason: 'the address arrived');
+    expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
+  });
+
+  for (final loaded in [false, true]) {
+    testWidgets('with the keyboard up, the note field stays above it (details ${loaded ? 'loaded' : 'pending'}, short phone, 2x text)', (tester) async {
+      final api = _Api();
+      final gate = Completer<PlaceDetails?>();
+      api.detailsAnswer = (_) => loaded ? _details : gate.future;
+      await _openSaved(tester, rows: _rows, api: api, size: const Size(320, 568), textScale: 2);
+      await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
+      await _settle(tester);
+      await tester.tap(find.text('Test Noodle House'));
+      await _settle(tester);
+      const keyboard = 260.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboard);
+      addTearDown(tester.view.resetViewInsets);
+      final field = find.widgetWithText(TextField, 'Try the spicy miso');
+      await tester.showKeyboard(field);
+      await _settle(tester);
+      final visibleBottom = 568 - keyboard;
+      final input = find.descendant(of: field, matching: find.byType(EditableText));
+      expect(tester.getRect(input).bottom, lessThanOrEqualTo(visibleBottom), reason: 'the text being typed is above the keyboard');
+      if (!gate.isCompleted) gate.complete(null);
+    });
+  }
+
+  testWidgets('signing out closes the open page and clears Saved', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (session, _, _, _) = await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    session.signOut();
+    await _settle(tester);
+    expect(find.text("Cravera's take"), findsNothing);
+    expect(session.saved.items, isEmpty);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('Saved meets the accessibility guidelines at ${scale}x text', (tester) async {
+      final handle = tester.ensureSemantics();
+      final api = _Api()..detailsAnswer = (_) => _details;
+      await _openSaved(tester, rows: _rows, api: api, size: scale == 1 ? const Size(412, 915) : const Size(320, 568), textScale: scale);
+      await _meetsAll(tester);
+      expect(tester.takeException(), isNull);
+
+      // Mid-screen, clear of the floating nav bar.
+      await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
+      await _settle(tester);
+      await tester.tap(find.text('Test Noodle House'));
+      await _settle(tester);
+      expect(find.widgetWithText(TextField, 'Your note'), findsOneWidget, reason: 'the page opened');
+      await _meetsAll(tester);
+      await tester.drag(_page, const Offset(0, -3000));
+      await _settle(tester);
+      expect(find.text('Lovely broth.'), findsOneWidget, reason: 'scrolled to the reviews');
+      await _meetsAll(tester);
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
+
+    testWidgets('a guest on Saved meets the accessibility guidelines at ${scale}x text', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _openSaved(tester, signedIn: false, size: scale == 1 ? const Size(412, 915) : const Size(320, 568), textScale: scale);
+      await _meetsAll(tester);
+      handle.dispose();
+    });
+  }
+
+  group('PlaceViewer', () {
+    test('loads details once, retries after a failure, and drops answers after close', () async {
+      final api = _Api();
+      PlaceDetails? answer;
+      api.detailsAnswer = (_) => answer;
+      final viewer = PlaceViewer(places: api, placeId: 'p1');
+      await viewer.load();
+      expect(viewer.status, PlaceViewStatus.failed);
+      answer = _details;
+      await viewer.load();
+      expect(viewer.status, PlaceViewStatus.loaded);
+      expect(viewer.details?.take, 'A cozy spot for a warm bowl.');
+
+      final late = Completer<PlaceDetails?>();
+      api.detailsAnswer = (_) => late.future;
+      final closed = PlaceViewer(places: api, placeId: 'p1');
+      unawaited(closed.load());
+      closed.dispose();
+      late.complete(_details);
+      await pumpEventQueue();
+      expect(closed.details, isNull, reason: 'a closed page ignores late answers');
+    });
+
+    test('shows at most five photos, each loaded only when asked', () async {
+      final api = _Api();
+      final photos = [for (var i = 0; i < 8; i++) DetailPhoto(name: 'places/p1/photos/$i', authors: const [])];
+      api.detailsAnswer = (_) => PlaceDetails(placeId: 'p1', photos: photos);
+      final viewer = PlaceViewer(places: api, placeId: 'p1');
+      await viewer.load();
+      expect(viewer.pageGallery, hasLength(PlaceViewer.maxGallery));
+      expect(api.photoRequests, isEmpty);
+      viewer.loadGalleryPhoto(viewer.pageGallery.first);
+      viewer.loadGalleryPhoto(viewer.pageGallery.first);
+      await pumpEventQueue();
+      expect(api.photoRequests, ['places/p1/photos/0'], reason: 'one request per photo');
+    });
+  });
+}
