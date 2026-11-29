@@ -408,6 +408,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // An older server already searched in the understand call: use that.
       final answer = read?.legacy ?? await service.search(
         intent: intentRead,
+        intentUnderstood: read?.understood ?? false,
         timeLeft: left < const Duration(seconds: 1) ? const Duration(seconds: 1) : left,
         query: send,
         near: near,

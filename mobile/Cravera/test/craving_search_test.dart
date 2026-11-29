@@ -45,6 +45,9 @@ class FakePlaces extends PlacesService {
   /// The intent each search sent back from [understand] (null: none).
   final sentIntents = <Map<String, Object?>?>[];
 
+  /// Whether each search said its intent was read by Gemini.
+  final sentUnderstood = <bool>[];
+
   /// The time each search was given (null: the default).
   final timesLeft = <Duration?>[];
 
@@ -81,9 +84,11 @@ class FakePlaces extends PlacesService {
     int? localHour,
     List<String>? excludePlaceIds,
     Map<String, Object?>? intent,
+    bool intentUnderstood = false,
     Duration? timeLeft,
   }) async {
     sentIntents.add(intent);
+    sentUnderstood.add(intentUnderstood);
     timesLeft.add(timeLeft);
     excluded.add(excludePlaceIds);
     queries.add(query);
@@ -457,6 +462,7 @@ void main() {
       expect(search.understanding, isFalse);
       expect(search.understood, ['ramen', 'cozy', 'no seafood', r'$–$$', 'nearby']);
       expect(places.sentIntents.single, ramenIntent, reason: 'the server is not asked to understand twice');
+      expect(places.sentUnderstood.single, isTrue);
       gate.complete([place('a')]);
       await done;
       expect(search.status, SearchStatus.showing);
@@ -474,6 +480,7 @@ void main() {
       read.complete(const UnderstandAnswer(intent: {'textQuery': 'tacos'}, understood: false));
       await done;
       expect(places.sentIntents.single, {'textQuery': 'tacos'});
+      expect(places.sentUnderstood.single, isFalse, reason: 'a fallback: the server skips Gemini');
     });
 
     test('if understanding fails, the search runs as before, without an intent', () async {

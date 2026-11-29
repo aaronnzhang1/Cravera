@@ -346,6 +346,7 @@ class PlacesService {
     int? localHour,
     List<String>? excludePlaceIds,
     Map<String, Object?>? intent,
+    bool intentUnderstood = false,
     Duration? timeLeft,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
@@ -364,6 +365,8 @@ class PlacesService {
         'excludePlaceIds': ?excludePlaceIds,
         // The intent from [understand], so the server doesn't ask Gemini twice.
         'intent': ?intent,
+        // False (a fallback) tells the server not to call Gemini again.
+        if (intent != null) 'intentUnderstood': intentUnderstood,
         // What is left of the app's wait, so the server answers within it.
         'budgetMs': ?timeLeft?.inMilliseconds,
       });

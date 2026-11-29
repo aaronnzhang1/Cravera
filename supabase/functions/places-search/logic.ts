@@ -96,6 +96,12 @@ export type SearchInput = {
    * price, which the caller already controls through [query].
    */
   understoodIntent: Intent | null;
+  /**
+   * Whether Gemini read [understoodIntent] (false: it is the fallback of the
+   * guest's own words). Untrusted, but it can only save work: false skips
+   * Gemini (no second reading, no curation), as the one-call search does.
+   */
+  intentUnderstood: boolean;
 };
 
 export type RestaurantResult = {
@@ -172,7 +178,8 @@ export function parseInput(body: unknown): SearchInput | string {
   const mode = b.mode === "understand" ? "understand" : "search";
   const budgetMs = typeof b.budgetMs === "number" && Number.isFinite(b.budgetMs) && b.budgetMs > 0 ? b.budgetMs : null;
   const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, budgetMs };
+  const intentUnderstood = b.intentUnderstood === true;
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs };
 }
 
 function wrapLongitude(lng: number): number {
@@ -396,10 +403,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // 1. Understand, unless the app already did (and sends that intent back).
   //    Without Gemini, or if it fails, use the raw text; when refining, the
   //    new words always fit and the previous text is shortened.
-  const understood = input.understoodIntent ??
-    (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
+  //    A fallback intent from the app is used as is, without Gemini (as when
+  //    the one-call search falls back).
+  const given = input.understoodIntent;
+  const understood = given
+    ? (input.intentUnderstood ? given : null)
+    : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
   // A refine that falls back keeps the previous (validated) filters.
-  const intent = understood ??
+  const intent = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
 
   // 2. Search: the intent's text, with its price levels when it has any.
