@@ -2,6 +2,8 @@
 // an account change, and the accessibility guidelines at 1x and 2x text.
 // Fictional data only; no network.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
@@ -48,6 +50,9 @@ const _details = PlaceDetails(
   attributes: {'takeout': true},
   reviews: [PlaceReview(authorName: 'Test Reviewer', rating: 5, text: 'Lovely broth.')],
 );
+
+/// A real, all-black 8 x 8 PNG.
+final _png = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
 
 /// The full page's own list (not the note field's scroller).
 final _page = find.descendant(of: find.byType(PlacePage), matching: find.byType(Scrollable)).first;
@@ -384,6 +389,50 @@ void main() {
       final input = find.descendant(of: field, matching: find.byType(EditableText));
       expect(tester.getRect(input).bottom, lessThanOrEqualTo(visibleBottom), reason: 'the text being typed is above the keyboard');
       if (!gate.isCompleted) gate.complete(null);
+    });
+  }
+
+  for (final (broken, scale) in [(false, 1.0), (true, 1.0), (false, 2.0)]) {
+    testWidgets('a photo that ${broken ? 'is not a readable image' : 'failed to load'} offers Try again, which shows it (${scale}x text)', (tester) async {
+      final api = _Api()
+        ..detailsAnswer = (_) => const PlaceDetails(placeId: 'p1', photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])]);
+      Uint8List? photo = broken ? Uint8List.fromList(const [1, 2, 3]) : null;
+      api.photo = (_) => photo;
+      await _openSaved(tester, rows: _rows, api: api, textScale: scale);
+      await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
+      await _settle(tester);
+      await tester.tap(find.text('Test Noodle House'));
+      await _settle(tester);
+      if (broken) {
+        // Decoding happens outside the fake clock.
+        final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);
+        if (image.evaluate().isNotEmpty) {
+          await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first), onError: (_, _) {}));
+          await _settle(tester);
+        }
+      }
+      final retry = find.descendant(of: find.byType(PlacePage), matching: find.widgetWithText(TextButton, 'Try again'));
+      await tester.scrollUntilVisible(retry, 200, scrollable: _page);
+      await _settle(tester);
+      expect(retry, findsOneWidget);
+      expect(find.bySemanticsLabel('Photo didn’t load. Try again'), findsOneWidget, reason: 'screen readers hear the whole sentence');
+      final tile = find.ancestor(of: retry, matching: find.byType(ClipRRect)).first;
+      final label = find.descendant(of: retry, matching: find.text('Try again'));
+      expect(tester.getRect(tile).contains(tester.getRect(label).bottomRight - const Offset(1, 1)), isTrue, reason: 'the label fits the tile');
+      expect(api.photoRequests, hasLength(1));
+      await _settle(tester);
+      expect(api.photoRequests, hasLength(1), reason: 'rebuilds do not ask again');
+
+      photo = _png;
+      // As a screen reader would: the semantic tap action, not a touch.
+      tester.semantics.tap(find.semantics.byLabel('Photo didn’t load. Try again'));
+      await _settle(tester);
+      expect(api.photoRequests, hasLength(2), reason: 'Try again asks exactly once more');
+      final image = find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage);
+      await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
+      await _settle(tester);
+      expect(retry, findsNothing);
+      expect(tester.widget<Image>(image.first).image, isA<MemoryImage>().having((m) => m.bytes, 'bytes', _png), reason: 'the new photo shows');
     });
   }
 
