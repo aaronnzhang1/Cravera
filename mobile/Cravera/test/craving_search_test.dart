@@ -45,13 +45,16 @@ class FakePlaces extends PlacesService {
   /// The intent each search sent back from [understand] (null: none).
   final sentIntents = <Map<String, Object?>?>[];
 
+  /// The time each search was given (null: the default).
+  final timesLeft = <Duration?>[];
+
   /// Answers the "understand" step; null (the default) is a failure, so the
   /// search runs without it, as before.
-  FutureOr<({Map<String, Object?> intent, bool understood})?> Function(String query)? understandAnswer;
+  FutureOr<UnderstandAnswer?> Function(String query)? understandAnswer;
   final understandRequests = <String>[];
 
   @override
-  Future<({Map<String, Object?> intent, bool understood})?> understand({
+  Future<UnderstandAnswer?> understand({
     required String query,
     required SearchLocation near,
     Map<String, Object?>? previousIntent,
@@ -72,8 +75,10 @@ class FakePlaces extends PlacesService {
     int? localHour,
     List<String>? excludePlaceIds,
     Map<String, Object?>? intent,
+    Duration? timeLeft,
   }) async {
     sentIntents.add(intent);
+    timesLeft.add(timeLeft);
     excluded.add(excludePlaceIds);
     queries.add(query);
     locations.add(near);
@@ -438,7 +443,7 @@ void main() {
 
     test('Cravera understands first, shows it while searching, then searches with that intent', () async {
       final gate = Completer<List<Restaurant>>();
-      final places = FakePlaces((_) => gate.future)..understandAnswer = (_) => (intent: ramenIntent, understood: true);
+      final places = FakePlaces((_) => gate.future)..understandAnswer = (_) => UnderstandAnswer(intent: ramenIntent, understood: true);
       final search = CravingSearch(places: places);
       final done = search.start('cozy ramen', here);
       await pumpEventQueue();
@@ -453,14 +458,14 @@ void main() {
     });
 
     test('while understanding, the first step is pending; a fallback shows no labels', () async {
-      final read = Completer<({Map<String, Object?> intent, bool understood})?>();
+      final read = Completer<UnderstandAnswer?>();
       final places = FakePlaces((_) => [place('a')])..understandAnswer = (_) => read.future;
       final search = CravingSearch(places: places);
       final done = search.start('tacos', here);
       await pumpEventQueue();
       expect(search.understanding, isTrue);
       expect(search.understood, isNull);
-      read.complete((intent: const {'textQuery': 'tacos'}, understood: false));
+      read.complete(const UnderstandAnswer(intent: {'textQuery': 'tacos'}, understood: false));
       await done;
       expect(places.sentIntents.single, {'textQuery': 'tacos'});
     });
@@ -472,6 +477,40 @@ void main() {
       expect(search.status, SearchStatus.showing);
       expect(places.understandRequests, ['tacos']);
       expect(places.sentIntents.single, isNull);
+    });
+
+    test('labels show only known wishes and cuisines: no venue names or invented phrases', () {
+      expect(
+        understoodLabels(const {
+          'includedType': 'night_club',
+          'wants': ['like daves hot chicken', 'cozy', 'Late-Night', 'the best in town'],
+          'avoids': ['daves', 'seafood'],
+        }),
+        ['cozy', 'late night', 'no seafood'],
+      );
+    });
+
+    test('an older server that searched in the understand call: its answer is used, no second search', () async {
+      final places = FakePlaces((_) => throw StateError('must not search again'))
+        ..understandAnswer = (_) => UnderstandAnswer(legacy: SearchAnswer([place('a')], intent: ramenIntent));
+      final search = CravingSearch(places: places);
+      await search.start('cozy ramen', here);
+      expect(search.status, SearchStatus.showing);
+      expect(search.current?.placeId, 'a');
+      expect(places.queries, isEmpty);
+    });
+
+    test('the search gets only what is left of one wait, never a fresh full timeout', () async {
+      final places = FakePlaces((_) => [place('a')])
+        ..understandAnswer = (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          return UnderstandAnswer(intent: ramenIntent, understood: true);
+        };
+      final search = CravingSearch(places: places);
+      await search.start('cozy ramen', here);
+      final left = places.timesLeft.single!;
+      expect(left, lessThanOrEqualTo(places.timeout - const Duration(milliseconds: 300)));
+      expect(left, greaterThan(const Duration(seconds: 1)));
     });
 
     test('a refine understands the new words with the previous intent', () async {

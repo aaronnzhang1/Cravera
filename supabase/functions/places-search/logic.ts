@@ -84,6 +84,12 @@ export type SearchInput = {
    */
   mode: "understand" | "search";
   /**
+   * How long the app will still wait for this answer, in milliseconds (its
+   * own deadline after the understand step). Untrusted, so it can only
+   * shorten [REQUEST_BUDGET_MS], never lengthen it.
+   */
+  budgetMs: number | null;
+  /**
    * The intent this search was understood as, from a previous "understand"
    * answer the app passes back, so it isn't asked for twice. Untrusted:
    * validated like [previousIntent]; it only steers the Places text, type and
@@ -164,8 +170,9 @@ export function parseInput(body: unknown): SearchInput | string {
     ? [...new Set(b.excludePlaceIds.filter((id): id is string => typeof id === "string" && PLACE_ID.test(id)))].slice(-MAX_EXCLUDED)
     : [];
   const mode = b.mode === "understand" ? "understand" : "search";
+  const budgetMs = typeof b.budgetMs === "number" && Number.isFinite(b.budgetMs) && b.budgetMs > 0 ? b.budgetMs : null;
   const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent };
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, budgetMs };
 }
 
 function wrapLongitude(lng: number): number {
@@ -365,7 +372,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (typeof input === "string") return json(400, { error: input });
 
   const now = env.now ?? Date.now;
-  const deadline = now() + REQUEST_BUDGET_MS;
+  // The app's remaining wait (minus a second for the network) can only shorten the budget.
+  const budget = input.budgetMs === null ? REQUEST_BUDGET_MS : Math.min(REQUEST_BUDGET_MS, Math.max(0, input.budgetMs - 1000));
+  const deadline = now() + budget;
   const left = () => deadline - now();
   const gemini: GeminiConfig | null = env.geminiKey
     ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
@@ -379,7 +388,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
     console.log("places-search: understand-only", gemini ? (read ? "ok" : "fallback") : "off");
-    return json(200, { intent, understood: read !== null });
+    // `mode` marks this as an understand-only answer (an older server would
+    // have answered with a whole search instead).
+    return json(200, { mode: "understand", intent, understood: read !== null });
   }
 
   // 1. Understand, unless the app already did (and sends that intent back).

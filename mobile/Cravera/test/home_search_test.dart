@@ -85,8 +85,8 @@ void main() {
   testWidgets('while searching, Cravera shows what it understood, before any place', (tester) async {
     final gate = Completer<List<Restaurant>>();
     final places = FakePlaces((_) => gate.future)
-      ..understandAnswer = (_) => (
-            intent: const {'textQuery': 'cozy ramen', 'includedType': 'ramen_restaurant', 'priceLevels': [1, 2], 'distance': 'near', 'wants': ['cozy'], 'avoids': []},
+      ..understandAnswer = (_) => const UnderstandAnswer(
+            intent: {'textQuery': 'cozy ramen', 'includedType': 'ramen_restaurant', 'priceLevels': [1, 2], 'distance': 'near', 'wants': ['cozy'], 'avoids': []},
             understood: true,
           );
     await _homeWith(tester, places);

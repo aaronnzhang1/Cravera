@@ -34,6 +34,15 @@ class PlacesSearchException implements Exception {
   String toString() => 'PlacesSearchException($error)';
 }
 
+/// The "understand" step's answer: the intent (and whether Gemini read it),
+/// or a whole search answer from an older server.
+class UnderstandAnswer {
+  final Map<String, Object?>? intent;
+  final bool understood;
+  final SearchAnswer? legacy;
+  const UnderstandAnswer({this.intent, this.understood = false, this.legacy});
+}
+
 /// One answer from `places-search`: the places, best fit first, and the
 /// search intent the server used.
 class SearchAnswer {
@@ -271,14 +280,16 @@ class PlacesService {
   static const defaultTimeout = Duration(seconds: 15);
   final Duration timeout;
 
-  /// How long the "understand" step may take before the app searches without it.
-  static const understandTimeout = Duration(seconds: 6);
+  /// How long the "understand" step may take before the app searches without
+  /// it. The whole search (understand, then search) keeps to one wait.
+  static const understandTimeout = Duration(seconds: 5);
 
   /// Asks the server only to read the craving (TASK-UI-4), so the app can
   /// show what Cravera understood while it searches. Returns the server's
-  /// intent and whether Gemini read it (false: the guest's own words), or
-  /// null on any failure: the search then runs without it, as before.
-  Future<({Map<String, Object?> intent, bool understood})?> understand({
+  /// intent and whether Gemini read it (false: the guest's own words); a whole
+  /// search answer if an older server ran the search instead (use it, don't
+  /// search twice); or null on any failure: the search then runs without it.
+  Future<UnderstandAnswer?> understand({
     required String query,
     required SearchLocation near,
     Map<String, Object?>? previousIntent,
@@ -301,8 +312,17 @@ class PlacesService {
       final body = utf8.decode(response.bodyBytes);
       final intent = parseIntent(body);
       final decoded = jsonDecode(body);
-      if (intent == null || decoded is! Map<String, dynamic>) return null;
-      return (intent: intent, understood: decoded['understood'] == true);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['mode'] == 'understand') {
+        return intent == null ? null : UnderstandAnswer(intent: intent, understood: decoded['understood'] == true);
+      }
+      // An older server ignores `mode` and searches: that answer is the result.
+      if (decoded['results'] is List) {
+        return UnderstandAnswer(
+          legacy: SearchAnswer(parseResults(body), intent: intent, noNewPlaces: parseNoNewPlaces(body)),
+        );
+      }
+      return null;
     } on Exception {
       return null;
     }
@@ -320,6 +340,7 @@ class PlacesService {
     int? localHour,
     List<String>? excludePlaceIds,
     Map<String, Object?>? intent,
+    Duration? timeLeft,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
     // A 3xx answer is treated as a server failure below. (Browsers ignore
@@ -337,10 +358,12 @@ class PlacesService {
         'excludePlaceIds': ?excludePlaceIds,
         // The intent from [understand], so the server doesn't ask Gemini twice.
         'intent': ?intent,
+        // What is left of the app's wait, so the server answers within it.
+        'budgetMs': ?timeLeft?.inMilliseconds,
       });
     final http.Response response;
     try {
-      response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      response = await _client.send(request).then(http.Response.fromStream).timeout(timeLeft ?? timeout);
     } on TimeoutException {
       throw const PlacesSearchException(PlacesSearchError.network);
     } on http.ClientException {

@@ -699,7 +699,7 @@ test("understand mode: one Gemini call, no Places call, the validated intent bac
   const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
   const res = await handle(request({ query: "gym food", ...here, mode: "understand" }), env, g.fn);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { intent: gymIntent, understood: true });
+  assert.deepEqual(await res.json(), { mode: "understand", intent: gymIntent, understood: true });
   assert.equal(g.placesCalls().length, 0);
   assert.equal(g.geminiCalls().length, 1);
 });
@@ -708,6 +708,7 @@ test("understand mode falls back to the guest's words (no Places call), and keep
   const down = fakeGoogle([], [new Response("", { status: 503 })]);
   const res = await handle(request({ query: "tacos", ...here, mode: "understand" }), env, down.fn);
   assert.deepEqual(await res.json(), {
+    mode: "understand",
     intent: { textQuery: "tacos", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] },
     understood: false,
   });
@@ -754,4 +755,24 @@ test("a malformed understood intent is ignored: the search understands the cravi
   const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a")] }))], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "gym food", ...here, intent: { textQuery: "" } }), env, g.fn);
   assert.equal(g.placesCalls()[0].body.textQuery, "healthy protein bowls");
+});
+
+test("the app's remaining wait can only shorten the budget", async () => {
+  let t = 0;
+  const clock = { ...env, now: () => t };
+  const unpriced = { ...gymIntent, priceLevels: [] };
+  const run = async (budgetMs: number) => {
+    const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2" }] })]);
+    t = 0;
+    const res = await handle(request({ query: "gym food", ...here, intent: unpriced, budgetMs }), clock, async (url, init) => {
+      if (url === PLACES_URL) t += 1500; // Places takes 1.5 s
+      return g.fn(url, init);
+    });
+    assert.equal(res.status, 200);
+    return g.geminiCalls().length;
+  };
+  assert.equal(await run(3000), 0, "2 s of budget: no time left to curate after Places");
+  assert.equal(await run(60_000), 1, "a large value is capped at the server's own budget, which leaves time to curate");
+  const parsed = parseInput({ query: "x", ...here, budgetMs: -5 });
+  assert.ok(typeof parsed !== "string" && parsed.budgetMs === null, "a bad value is ignored");
 });

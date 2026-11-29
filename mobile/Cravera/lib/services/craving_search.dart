@@ -385,15 +385,20 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       return;
     }
     // 1. What Cravera understood, shown while it searches (TASK-UI-4). Any
-    //    failure: search without it, as before.
+    //    failure: search without it, as before. Both steps keep to one wait.
+    final waited = Stopwatch()..start();
     final read = await service.understand(query: send, near: near, previousIntent: previous, localHour: _now().hour);
     if (request != _request) return;
     _understanding = false;
-    _understood = read != null && read.understood ? understoodLabels(read.intent) : const [];
+    final intentRead = read?.intent;
+    _understood = intentRead != null && read!.understood ? understoodLabels(intentRead) : const [];
     notifyListeners();
+    final left = service.timeout - waited.elapsed;
     try {
-      final answer = await service.search(
-        intent: read?.intent,
+      // An older server already searched in the understand call: use that.
+      final answer = read?.legacy ?? await service.search(
+        intent: intentRead,
+        timeLeft: left < const Duration(seconds: 1) ? const Duration(seconds: 1) : left,
         query: send,
         near: near,
         radiusMeters: radiusMeters,
@@ -537,22 +542,56 @@ class DetailsLoad {
   const DetailsLoad(this.status, [this.details]);
 }
 
+/// Wishes Cravera may show as understood (app-owned wording). Anything else
+/// the model wrote (a venue name, an invented phrase) is never shown.
+const _knownWants = {
+  'cozy', 'quick', 'healthy', 'high protein', 'spicy', 'vegetarian', 'vegan', 'gluten free', 'quiet',
+  'romantic', 'late night', 'takeout', 'family friendly', 'outdoor seating', 'comfort food', 'light',
+  'hearty', 'warm', 'fresh', 'casual', 'upscale', 'date night', 'good for groups', 'breakfast', 'brunch',
+  'lunch', 'dinner', 'dessert', 'coffee', 'drinks', 'kid friendly', 'lively', 'noodles', 'soup',
+  'grilled', 'fried', 'sweet', 'savory', 'dine in',
+};
+
+/// Things to avoid Cravera may show ("no seafood"); others are never shown.
+const _knownAvoids = {
+  'seafood', 'shellfish', 'fish', 'meat', 'pork', 'beef', 'chicken', 'dairy', 'gluten', 'nuts', 'peanuts',
+  'spicy', 'fried food', 'alcohol', 'eggs', 'soy', 'sushi', 'fast food', 'chains', 'crowds', 'noise',
+};
+
+/// Cuisines Cravera may show, from the server's allow-listed Places types.
+const _knownTypes = {
+  'american_restaurant': 'american', 'barbecue_restaurant': 'barbecue', 'brazilian_restaurant': 'brazilian',
+  'breakfast_restaurant': 'breakfast', 'brunch_restaurant': 'brunch', 'chinese_restaurant': 'chinese',
+  'fast_food_restaurant': 'fast food', 'french_restaurant': 'french', 'greek_restaurant': 'greek',
+  'hamburger_restaurant': 'burgers', 'indian_restaurant': 'indian', 'indonesian_restaurant': 'indonesian',
+  'italian_restaurant': 'italian', 'japanese_restaurant': 'japanese', 'korean_restaurant': 'korean',
+  'lebanese_restaurant': 'lebanese', 'mediterranean_restaurant': 'mediterranean', 'mexican_restaurant': 'mexican',
+  'middle_eastern_restaurant': 'middle eastern', 'pizza_restaurant': 'pizza', 'ramen_restaurant': 'ramen',
+  'seafood_restaurant': 'seafood', 'spanish_restaurant': 'spanish', 'sushi_restaurant': 'sushi',
+  'thai_restaurant': 'thai', 'turkish_restaurant': 'turkish', 'vegan_restaurant': 'vegan',
+  'vegetarian_restaurant': 'vegetarian', 'vietnamese_restaurant': 'vietnamese',
+};
+
 /// Short labels for what the server understood: cuisine, wishes, what to
-/// avoid, price and distance. Never the search text (the server keeps that
-/// for Places only) and never place data: only the validated intent fields.
+/// avoid, price and distance, each only from a fixed list in the app (so a
+/// misreading can't show a venue name or invented phrase). Never the search
+/// text and never place data.
 List<String> understoodLabels(Map<String, Object?> intent) {
   final labels = <String>[];
-  final type = intent['includedType'];
-  if (type is String && type.endsWith('_restaurant')) {
-    labels.add(type.substring(0, type.length - '_restaurant'.length).replaceAll('_', ' '));
-  }
+  final type = _knownTypes[intent['includedType']];
+  if (type != null) labels.add(type);
   for (final w in intent['wants'] is List ? intent['wants'] as List : const []) {
-    if (w is String && w.isNotEmpty) labels.add(w);
+    final known = w is String ? w.trim().toLowerCase().replaceAll('-', ' ') : null;
+    if (known != null && _knownWants.contains(known) && !labels.contains(known)) labels.add(known);
   }
   for (final a in intent['avoids'] is List ? intent['avoids'] as List : const []) {
-    if (a is String && a.isNotEmpty) labels.add('no $a');
+    final known = a is String ? a.trim().toLowerCase().replaceAll('-', ' ') : null;
+    if (known != null && _knownAvoids.contains(known)) labels.add('no $known');
   }
-  final levels = [for (final l in intent['priceLevels'] is List ? intent['priceLevels'] as List : const []) if (l is int && l >= 1 && l <= 4) l]..sort();
+  final levels = [
+    for (final l in intent['priceLevels'] is List ? intent['priceLevels'] as List : const [])
+      if (l is int && l >= 1 && l <= 4) l,
+  ]..sort();
   if (levels.isNotEmpty) {
     labels.add(levels.first == levels.last ? r'$' * levels.first : '${r'$' * levels.first}–${r'$' * levels.last}');
   }
