@@ -166,3 +166,48 @@ test("reviews reach Gemini whole, and only those that fit", async () => {
   assert.deepEqual(out.map((o) => o.number), [1, 3]); // review 2 doesn't fit whole, so it's left out
   assert.equal(out[0].text, long);
 });
+
+test("explain without a craving: the prompt asks for no craving, and a take that mentions one falls back", async () => {
+  const sent: string[] = [];
+  const answering = (take: string) => ({
+    key: "fake-gemini",
+    model: "gemini-3.5-flash-lite",
+    fetchFn: async (_url: string, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ""));
+      return geminiAnswer({ take, facts: [], reviewOrder: [] });
+    },
+  });
+  const saved = { craving: null, priceLevels: [] };
+
+  const clean = await explain(answering("A cozy ramen spot with a rich broth."), details(), saved, 5000);
+  assert.deepEqual(clean.take, { text: "A cozy ramen spot with a rich broth.", source: "ai" });
+  assert.ok(sent[0].includes("gave no craving"), "the no-craving prompt is sent");
+  assert.ok(!sent[0].includes("fits the guest's craving"), "the craving prompt is not");
+
+  for (const claim of [
+    "This spot will satisfy your craving.",
+    "This spot is exactly what you were looking for.",
+    "It matches your mood with its warm room.",
+    "Just what you wanted on a cold night.",
+    "A perfect fit for you with its rich broth.",
+  ]) {
+    const claims = await explain(answering(claim), details(), saved, 5000);
+    assert.equal(claims.take.source, "template", `a claim about a request nobody made is dropped: ${claim}`);
+  }
+  // Ordinary descriptions still pass.
+  for (const ok of [
+    "Known for a rich broth and a lively room.",
+    "Locals like it for quick lunches and friendly staff.",
+    "The broth is rich and your order arrives quickly.",
+    "A cozy spot if you are looking for a quiet lunch.",
+    "The crispy tofu is a perfect match for the tangy slaw.",
+    "Try the rich broth if you crave something comforting.",
+  ]) {
+    assert.equal((await explain(answering(ok), details(), saved, 5000)).take.source, "ai", ok);
+  }
+
+  // With a craving, mentioning it is fine and the usual prompt is sent.
+  const withCraving = await explain(answering("This spot will satisfy your craving."), details(), noRange, 5000);
+  assert.equal(withCraving.take.source, "ai");
+  assert.ok(sent[sent.length - 1].includes("fits the guest's craving"));
+});
