@@ -193,14 +193,18 @@ test("nothing fits: the closest matches (cuisine asked for, then nearest), marke
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["sushiNear", "sushiFar", "near", "mid", "far"], "nothing hidden; cuisine, then distance");
 });
 
-test("an app that can't say 'closest matches' never gets the rejected places", async () => {
-  const g = fakeGoogle(
-    [places(...many(THIN_RESULTS))],
-    [geminiAnswer({ order: many(THIN_RESULTS).map((_, i) => ({ ref: `c${i + 1}`, fit: "none" })) })],
-  );
-  const body = await (await handle(search(omakase, { closestOk: undefined }), env, g.fn)).json();
-  assert.deepEqual(body.results, [], "nothing open matched, as an older app understands it");
-  assert.equal(body.matched, undefined);
+test("an app that can't say 'closest matches' never gets the rejected places, nor a false 'nothing open'", async () => {
+  // With and without a price filter: a price-filtered search can't rule out other prices.
+  for (const priceLevels of [[], [4]]) {
+    const g = fakeGoogle(
+      [places(...many(THIN_RESULTS, { priceLevel: "PRICE_LEVEL_VERY_EXPENSIVE" }))],
+      [geminiAnswer({ order: many(THIN_RESULTS).map((_, i) => ({ ref: `c${i + 1}`, fit: "none" })) })],
+    );
+    const res = await handle(search({ ...omakase, priceLevels }, { closestOk: undefined }), env, g.fn);
+    assert.equal(res.status, 502, "Try again, not an empty list an older app reads as 'nothing open nearby'");
+    assert.ok(!JSON.stringify(await res.json()).includes("Test Place"));
+    assert.equal(g.placesCalls().length, 1);
+  }
 });
 
 test("with Gemini down or malformed, code order answers and nothing is hidden", async () => {
