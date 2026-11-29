@@ -166,3 +166,29 @@ test("reviews reach Gemini whole, and only those that fit", async () => {
   assert.deepEqual(out.map((o) => o.number), [1, 3]); // review 2 doesn't fit whole, so it's left out
   assert.equal(out[0].text, long);
 });
+
+test("explain without a craving: the prompt asks for no craving, and a take that mentions one falls back", async () => {
+  const sent: string[] = [];
+  const answering = (take: string) => ({
+    key: "fake-gemini",
+    model: "gemini-3.5-flash-lite",
+    fetchFn: async (_url: string, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ""));
+      return geminiAnswer({ take, facts: [], reviewOrder: [] });
+    },
+  });
+  const saved = { craving: null, priceLevels: [] };
+
+  const clean = await explain(answering("A cozy ramen spot with a rich broth."), details(), saved, 5000);
+  assert.deepEqual(clean.take, { text: "A cozy ramen spot with a rich broth.", source: "ai" });
+  assert.ok(sent[0].includes("gave no craving"), "the no-craving prompt is sent");
+  assert.ok(!sent[0].includes("fits the guest's craving"), "the craving prompt is not");
+
+  const claims = await explain(answering("This spot will satisfy your craving."), details(), saved, 5000);
+  assert.equal(claims.take.source, "template", "a claim about a craving nobody gave is dropped");
+
+  // With a craving, mentioning it is fine and the usual prompt is sent.
+  const withCraving = await explain(answering("This spot will satisfy your craving."), details(), noRange, 5000);
+  assert.equal(withCraving.take.source, "ai");
+  assert.ok(sent[2].includes("fits the guest's craving"));
+});
