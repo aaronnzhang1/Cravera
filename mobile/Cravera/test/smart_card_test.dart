@@ -49,7 +49,10 @@ const _full = PlaceDetails(
   photos: [
     DetailPhoto(
       name: 'places/a/photos/p1',
-      authors: [PhotoAuthor(name: 'A Very Long Fictional Photographer Name For Testing', uri: 'https://maps.google.com/maps/contrib/fake')],
+      authors: [
+        PhotoAuthor(name: 'A Very Long Fictional Photographer Name For Testing', uri: 'https://maps.google.com/maps/contrib/fake'),
+        PhotoAuthor(name: 'A Second Fictional Photographer With An Even Longer Name', uri: 'https://maps.google.com/maps/contrib/fake2'),
+      ],
     ),
   ],
   mapsUri: 'https://maps.google.com/?cid=fake',
@@ -143,9 +146,9 @@ void main() {
     await _tapVisible(tester, find.text('See full page'));
     await _settle(tester);
     expect(find.byType(PlacePage), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('No outdoor seating'), 200, scrollable: _page);
     expect(find.text('Amenities'), findsOneWidget);
-    expect(find.text('No outdoor seating'), findsOneWidget);
-    expect(find.text('Website & menu'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Website & menu'), 200, scrollable: _page);
     await tester.scrollUntilVisible(find.text('Lovely broth.'), 300, scrollable: _page);
     expect(find.text('Test Reviewer'), findsOneWidget);
 
@@ -217,11 +220,12 @@ void main() {
       expect(image, findsWidgets);
       await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
       await _settle(tester);
-      expect(
-        find.descendant(of: find.byType(PlacePage), matching: find.textContaining('A Very Long Fictional Photographer')),
-        findsOneWidget,
-        reason: "the photo's credit shows",
-      );
+      for (final name in ['Photo: A Very Long Fictional Photographer Name For Testing', 'A Second Fictional Photographer With An Even Longer Name']) {
+        final credit = find.descendant(of: find.byType(PlacePage), matching: find.text(name));
+        expect(credit, findsOneWidget, reason: 'every author is credited, in full');
+        final gallery = find.ancestor(of: credit, matching: find.byType(ListView)).first;
+        expect(tester.getRect(credit).bottom, lessThanOrEqualTo(tester.getRect(gallery).bottom), reason: 'not clipped by the gallery');
+      }
       await _meetsAllWhileScrolling(tester, _page);
       expect(find.text('Lovely broth.'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');

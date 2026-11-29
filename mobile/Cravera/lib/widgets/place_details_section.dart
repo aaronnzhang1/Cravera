@@ -369,7 +369,7 @@ class _PlacePageState extends State<PlacePage> {
           const SizedBox(height: 8),
           SizedBox(
             // The photo plus room for its credit at the current text size.
-            height: _Thumb.height(context),
+            height: _Thumb.height(context, gallery),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               // Only photos scrolled into view load: nothing ahead of time.
@@ -430,24 +430,42 @@ class _Thumb extends StatelessWidget {
   final PlacePageMedia media;
   const _Thumb({required this.photo, required this.media});
 
+  static const _width = 220.0;
   static const _photoHeight = 150.0;
-  static const _creditLines = 3;
 
-  /// The photo and up to three lines of credit (Google requires it), at
-  /// least one 48 dp tap target, at the current text size.
-  static double height(BuildContext context) {
+  /// One credit line per author (Google requires each with the photo), the
+  /// first prefixed with "Photo:".
+  static List<String> _credits(DetailPhoto photo) =>
+      [for (final (i, a) in photo.authors.indexed) i == 0 ? 'Photo: ${a.name}' : a.name];
+
+  /// The gallery's height: the photo plus the tallest photo's complete
+  /// credits, wrapped at the current text size, each at least a 48 dp tap
+  /// target. Measured, never capped, so no author is ever cut off.
+  static double height(BuildContext context, List<DetailPhoto> photos) {
     final style = Theme.of(context).textTheme.labelMedium;
-    final line = MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 12) * (style?.height ?? 1.5);
-    return _photoHeight + (line * _creditLines < 48 ? 48 : line * _creditLines) + 8;
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    var tallest = 0.0;
+    for (final photo in photos) {
+      var credits = 0.0;
+      for (final line in _credits(photo)) {
+        final painter = TextPainter(text: TextSpan(text: line, style: style), textDirection: direction, textScaler: scaler)
+          ..layout(maxWidth: _width);
+        credits += painter.height < 48 ? 48 : painter.height;
+        painter.dispose();
+      }
+      if (credits > tallest) tallest = credits;
+    }
+    return _photoHeight + tallest + 8;
   }
 
   @override
   Widget build(BuildContext context) {
     media.loadGalleryPhoto(photo);
     final bytes = media.galleryPhoto(photo.name);
-    final author = photo.authors.isEmpty ? null : photo.authors.first;
+    final credits = _credits(photo);
     return SizedBox(
-      width: 220,
+      width: _width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -455,16 +473,16 @@ class _Thumb extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             child: Container(
               height: _photoHeight,
-              width: 220,
+              width: _width,
               color: AppColors.surface2,
               child: bytes == null
                   ? const Icon(Icons.restaurant_rounded, color: AppColors.textMuted)
                   : Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
             ),
           ),
-          // Google requires the author with the photo.
-          if (bytes != null && author != null)
-            _LinkText(label: 'Photo: ${photo.authors.map((a) => a.name).join(', ')}', uri: author.uri, maxLines: _creditLines),
+          // Google requires each author with the photo, each linking to their page.
+          if (bytes != null)
+            for (final (i, author) in photo.authors.indexed) _LinkText(label: credits[i], uri: author.uri),
         ],
       ),
     );
@@ -533,10 +551,7 @@ class _LinkText extends StatelessWidget {
   final String label;
   final String? uri;
   final TextStyle? style;
-
-  /// When set, longer text ends in an ellipsis (to fit a fixed-height slot).
-  final int? maxLines;
-  const _LinkText({required this.label, required this.uri, this.style, this.maxLines});
+  const _LinkText({required this.label, required this.uri, this.style});
 
   @override
   Widget build(BuildContext context) {
@@ -547,12 +562,7 @@ class _LinkText extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         widthFactor: 1,
-        child: Text(
-          label,
-          maxLines: maxLines,
-          overflow: maxLines == null ? null : TextOverflow.ellipsis,
-          style: base?.copyWith(decoration: link == null ? null : TextDecoration.underline),
-        ),
+        child: Text(label, style: base?.copyWith(decoration: link == null ? null : TextDecoration.underline)),
       ),
     );
     if (link == null) return body;
