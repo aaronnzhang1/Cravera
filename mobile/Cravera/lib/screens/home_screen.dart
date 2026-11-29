@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_colors.dart';
+import '../core/opening_hours.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
 import '../core/units.dart';
@@ -801,6 +802,8 @@ class _PickView extends StatelessWidget {
                               const SizedBox(height: 10),
                               // At a glance: rating, kind, price, distance as tidy pills.
                               _FactPills(restaurant: restaurant),
+                              const SizedBox(height: 8),
+                              _HoursRow(restaurant: restaurant),
                               if (hasAddress) ...[
                                 const SizedBox(height: 8),
                                 Row(
@@ -1969,6 +1972,49 @@ class _AuthorAvatar extends StatelessWidget {
 /// The official Google Maps logo (unmodified, non-outlined on the plain
 /// background), as Google's Places policies prefer: 18 dp tall (16–19), with
 /// at least 10 dp clear space above and 5 dp below, labelled for screen readers.
+/// Today's hours, from Google only: "Open until 11 PM", or "Closes soon"
+/// in the last 45 minutes, with Google's line for today when it gave one.
+class _HoursRow extends StatelessWidget {
+  final Restaurant restaurant;
+  const _HoursRow({required this.restaurant});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = restaurant;
+    final line = hoursLine(
+      now: DateTime.now(),
+      closesAt: r.closesAt,
+      utcOffsetMinutes: r.utcOffsetMinutes,
+      today: r.hoursToday,
+      use24h: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (line == null) return const SizedBox.shrink();
+    final color = line.closesSoon ? AppColors.tomato : AppColors.sage;
+    final style = Theme.of(context).textTheme.bodySmall;
+    final today = line.today;
+    return Semantics(
+      label: today == null ? line.label : '${line.label}. Today: $today',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          Icon(line.closesSoon ? Icons.schedule_rounded : Icons.circle, size: line.closesSoon ? 16 : 9, color: color),
+          const SizedBox(width: 6),
+          Text(line.label, style: style?.copyWith(color: color, fontWeight: FontWeight.w600)),
+          if (today != null)
+            Expanded(
+              child: Text(
+                '  ·  Today $today',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style?.copyWith(color: AppColors.textMuted),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Rating, kind, price and distance as small pills, so the facts read at a glance.
 class _FactPills extends StatelessWidget {
   final Restaurant restaurant;

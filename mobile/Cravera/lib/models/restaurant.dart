@@ -33,6 +33,16 @@ class Restaurant {
   /// they are never text from the AI model.
   final List<String> reasons;
 
+  /// Google's next closing time for the place (UTC), if Google gave one.
+  final DateTime? closesAt;
+
+  /// The place's own UTC offset in minutes, so hours show in its local time.
+  final int? utcOffsetMinutes;
+
+  /// Google's opening hours for today at the place, without the weekday
+  /// (for example "11:00 AM – 10:00 PM" or "Open 24 hours").
+  final String? hoursToday;
+
   const Restaurant({
     required this.placeId,
     required this.name,
@@ -50,6 +60,9 @@ class Restaurant {
     this.latitude,
     this.longitude,
     this.reasons = const [],
+    this.closesAt,
+    this.utcOffsetMinutes,
+    this.hoursToday,
   });
 
   /// Who to credit for the photo: [photoAuthors], or the single

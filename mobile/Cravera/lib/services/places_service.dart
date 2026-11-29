@@ -439,6 +439,9 @@ class PlacesService {
         latitude: latitude,
         longitude: longitude,
         reasons: _reasons(item['reasons']),
+        closesAt: _time(item['closesAt']),
+        utcOffsetMinutes: _offset(item['utcOffsetMinutes']),
+        hoursToday: _shortText(item['hoursToday']),
       ));
     }
     // Rows that all fail mean the response changed shape: that is a server
@@ -507,6 +510,21 @@ class PlacesService {
     final s = _string(v);
     final uri = s == null ? null : Uri.tryParse(s);
     return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty ? s : null;
+  }
+
+  /// A UTC timestamp (ISO 8601), or null.
+  static DateTime? _time(Object? v) => v is String ? DateTime.tryParse(v)?.toUtc() : null;
+
+  /// A real-world UTC offset (UTC-14:00 to UTC+14:00), or null.
+  static int? _offset(Object? v) {
+    final m = _int(v);
+    return m != null && m.abs() <= 14 * 60 ? m : null;
+  }
+
+  /// A short single line of display text (at most 60 characters), or null.
+  static String? _shortText(Object? v) {
+    final s = _string(v)?.trim();
+    return s != null && s.length <= 60 && !s.contains('\n') ? s : null;
   }
 
   static String? _string(Object? v) => v is String && v.trim().isNotEmpty ? v : null;
