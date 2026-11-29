@@ -135,7 +135,7 @@ test("kept places carry the judge's fit label, never its reasons or Google's tex
   assert.deepEqual(body.results.map((r: { fit: string }) => r.fit), ["strong", "partial"]);
 });
 
-test("review snippets are cut short and at most 3 per place", async () => {
+test("review snippets are cut short and at most 2 per place", async () => {
   const long = "word ".repeat(200);
   const g = fakeGoogle(
     [places(...many(THIN_RESULTS, { reviews: [1, 2, 3, 4, 5].map(() => ({ text: { text: long } })) }))],
@@ -143,8 +143,8 @@ test("review snippets are cut short and at most 3 per place", async () => {
   );
   await handle(search(omakase), env, g.fn);
   const sent = JSON.parse(String(g.geminiCalls()[0].body.input)).candidates[0];
-  assert.equal(sent.reviews.length, 3);
-  assert.ok(sent.reviews.every((r: string) => r.length <= 300));
+  assert.equal(sent.reviews.length, 2);
+  assert.ok(sent.reviews.every((r: string) => r.length <= 200));
 });
 
 test("the judge can hide places it marks none, and reorder", async () => {

@@ -46,6 +46,8 @@ Tick a box only after checking it with real data (the live function or the runni
 
 - **Baseline, before the change** (live `places-search` = `main`, 2026-11-29 01:44 PST, San Francisco; night, so few places open): **7/12**. Failed: omakase (top pick Coco EdoMae sushi, not judged), like-daves (Krispy Krunchy Chicken, not judged), cozy-ramen (The Public Izakaya in the top 3), vegan-brunch (HINODEYA Ramen first), dim-sum (Cocobang, Korean, in the top 3). Passed: thai, not-daves, cheap-tacos, pho, pizza-slice, korean-bbq, gym (top pick Mel's Drive-In; 7-Eleven at 2 and 3).
 
+- **First run after deploying 268e7ff** (2026-11-29 02:24 PST, night): **5/12**, not a fair result: Gemini timed out on most calls (logs: the reading step fell back on 8 of 12 one-call searches at its 3 s limit; the judge ran 3 times, ok once, twice past its 5 s limit). Gemini was slow for the old code too (02:20, 3 of 7 reading calls timed out). Judged answers: pizza-slice and gym came back `strong`. Long cravings that fell back to raw words found 0 open places (like-daves, not-daves, vegan-brunch, dim-sum). Follow-up commit: the TASK-006 intent fields are optional in the schema and the judge gets 2 review snippets of 200 characters, to shorten Gemini's work. Re-run in the daytime.
+
 ## Costs (check before building)
 
 - Adding `reviews`/`reviewSummary` moves Text Search to Google's **Enterprise + Atmosphere** SKU (search already uses Enterprise). The free amount is about 1,000 a month per SKU (pricing list read 2026-11-27; recheck). The daily quota of 50 stays the hard cap.

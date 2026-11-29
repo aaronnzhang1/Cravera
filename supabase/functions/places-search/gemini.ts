@@ -335,7 +335,9 @@ const INTENT_SCHEMA = {
     excludeNames: { type: "array", items: { type: "string" } },
     altQueries: { type: "array", items: { type: "string" } },
   },
-  required: ["textQuery", "includedType", "priceLevels", "distance", "wants", "avoids", "dishes", "reference", "excludeNames", "altQueries"],
+  // The TASK-006 fields are optional, so Gemini writes less when they don't
+  // apply (live, 2026-11-29: the longer answer timed out often).
+  required: ["textQuery", "includedType", "priceLevels", "distance", "wants", "avoids"],
 };
 
 const UNDERSTAND_SYSTEM = `You turn a restaurant craving into a search intent for Google Places Text Search.
@@ -347,10 +349,11 @@ Return JSON only:
 - distance: "near" if they want it quick or close, else "any".
 - wants: up to 4 short qualities they asked for, in their words, e.g. "high protein", "quick", "quiet".
 - avoids: up to 4 short things to avoid, e.g. "seafood".
-- dishes: up to 4 specific dishes or dining styles named or clearly meant, e.g. "omakase", "nashville hot chicken", "pad see ew"; [] if none.
-- reference: the name of a specific restaurant or chain the guest wants something LIKE, e.g. "Dave's Hot Chicken"; "" if none. Put what that place serves into textQuery and dishes, not its name.
-- excludeNames: names of specific restaurants or chains the guest does NOT want, e.g. "like Dave's but not Dave's" gives ["Dave's Hot Chicken"]; [] if none. Never a cuisine or a food (that goes in avoids).
-- altQueries: up to 2 other short Places search texts that would find the same kind of place, using the words restaurants use, e.g. for omakase: "omakase sushi counter", "chef's choice sushi"; [] if textQuery already says it plainly.
+Only when they apply (leave them out otherwise):
+- dishes: up to 4 specific dishes or dining styles named or clearly meant, e.g. "omakase", "nashville hot chicken", "pad see ew".
+- reference: the name of a specific restaurant or chain the guest wants something LIKE, e.g. "Dave's Hot Chicken". Put what that place serves into textQuery and dishes, not its name.
+- excludeNames: names of specific restaurants or chains the guest does NOT want, e.g. "like Dave's but not Dave's" gives ["Dave's Hot Chicken"]. Never a cuisine or a food (that goes in avoids).
+- altQueries: up to 2 other short Places search texts that would find the same kind of place, using the words restaurants use, e.g. for omakase: "omakase sushi counter", "chef's choice sushi"; leave out if textQuery already says it plainly.
 Use what you know about food: omakase is a chef's-choice sushi meal, usually Japanese or sushi places and priced high; ramen is Japanese noodle soup; pho is Vietnamese. Set includedType when the dish clearly belongs to one cuisine.
 Examples (craving -> key fields):
 - "omakase" -> textQuery "omakase sushi", includedType "sushi_restaurant", dishes ["omakase"], altQueries ["omakase sushi counter", "chef's choice sushi"]
@@ -412,9 +415,9 @@ Within the same fit: if distance is "near", prefer closer ones; when priceLevels
 /** Judge step (TASK-006). Longer than the other calls: it reads more text. */
 export const JUDGE_TIMEOUT_MS = 5000;
 /** How much Google text per candidate goes to Gemini. */
-export const MAX_SUMMARY = 300;
-export const MAX_REVIEW_SNIPPET = 300;
-export const MAX_REVIEWS = 3;
+export const MAX_SUMMARY = 200;
+export const MAX_REVIEW_SNIPPET = 200;
+export const MAX_REVIEWS = 2;
 
 /** Judge step. Returns a validated judgement, or null to keep code order. */
 export async function judge(
