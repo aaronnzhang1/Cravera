@@ -127,3 +127,30 @@ test("the deadline covers the database read too: a slow read leaves less time fo
   assert.ok(took < 600, `answered in ${took} ms`);
   assert.deepEqual(places, [{ placeId: "stuck", error: "unavailable" }]);
 });
+
+test("logs never carry a place ID, the caller's token or the Places key", async () => {
+  const lines: string[] = [];
+  const original = { log: console.log, error: console.error, warn: console.warn, info: console.info };
+  for (const k of ["log", "error", "warn", "info"] as const) console[k] = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+  try {
+    // Every failure path that logs: Google errors, a thrown request, a failed rows read.
+    const b = backend([{ place_id: "secretplace1" }, { place_id: "down" }]);
+    await handle(request(), env, b.fn);
+    await handle(request(), env, async (url: string, init: RequestInit) => {
+      if (url.includes("/rest/v1/")) return b.fn(url, init);
+      throw new TypeError("network down for secretplace1");
+    });
+    await handle(request(), env, backend({}, { rowsStatus: 500 }).fn);
+    await handle(request(), env, async () => {
+      throw new TypeError("rows down");
+    });
+  } finally {
+    Object.assign(console, original);
+  }
+  assert.ok(lines.length > 0, "the failure paths did log");
+  for (const line of lines) {
+    for (const secret of ["secretplace1", "down", TOKEN, "fake-places-key"]) {
+      assert.ok(!line.includes(secret), `log line carries ${secret}: ${line}`);
+    }
+  }
+});
