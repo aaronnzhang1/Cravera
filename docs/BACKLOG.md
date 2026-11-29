@@ -1,0 +1,50 @@
+# Backlog
+
+Open follow-ups, release gates and known platform facts. Not loaded every session: read it when a task touches one of these areas. Add an item when a review finding is deferred; remove it in the change that fixes it. The full history of each item is in Git (`docs/CURRENT.md` before 2026-11-29's trim).
+
+## Release gates (before any build leaves the maintainer)
+
+- **Rate limits:** `places-search`, `place-photo` and `place-details` have none; anyone with the publishable key can call them. Stop over-limit requests before any Google or Gemini call, and show it working.
+- **Google quotas:** SearchText, GetPlace and GetPhotoMedia have daily quotas. The maintainer raised them to 250/day for testing (2026-11-29); about 30/day keeps the Enterprise SKUs inside the free 1,000 a month. Lower them before release.
+- **Gemini paid tier** (ADR 0005): the free tier lets Google use what's sent (craving, candidate names, review text). Switch, then verify the deployed functions use it.
+- **Email:** Supabase's built-in mailer only sends to team addresses. Set up custom SMTP (or a Send Email hook), then test sign-up → confirm → sign-in with a non-team address. The confirmation link ends at `http://localhost:3000`: use an app deep link or a static "You're confirmed" page.
+- **Privacy:** Google sees the search box centre (the guest's location). Snap it to a coarse grid and pad it; keep exact coordinates for the radius filter.
+- **Android build:** `share_plus` 13.3.1 wants Android Gradle Plugin ≥ 8.12.1; the app pins 8.11.1. Bump it (and check the Gradle wrapper) in its own change before a release build.
+
+## iPhone (needs the Mac)
+
+- iOS Maps key file, then: TASK-004's last criterion (Saved on iPhone), TASK-UI-4 item 4, and the v0.1.0 re-check (craving → open place, No/refine incl. Cheaper, Yes → directions). Then the maintainer tags v0.1.0.
+- `ios/Runner/Info.plist` allows landscape on iPhone: check whether intended.
+
+## Search
+
+- Golden run 2026-11-29: pizza, dim sum and Korean BBQ came back without a `fit` (judge skipped or timed out). Check the `places-search` logs in the Supabase dashboard.
+- When Gemini fails on a refine, the fallback (`logic.ts` `fallbackText`) can keep a landmark the guest replaced (PR #32, round 4).
+- Only Google's first page (20 places) is fetched.
+- Accepted residuals: a priced search Google answers empty costs 2 Places calls (until the rate-limit gate); an old `places-search` with a new app can search twice (#49); Cravera's take can paraphrase past the word checks (ADR 0005).
+
+## Data integrity
+
+- `profiles` (#35, round 3) and `saved_places` notes (TASK-004 part 1, round 4): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates.
+- Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
+
+## App and UI (TASK-UI-5's every-screen pass)
+
+- After "New craving", Home's field keeps the old search text, so new typing lands inside it.
+- Sign-up has no Back/Cancel; the guest prompt promises ratings that don't exist yet.
+- At 2x text, the faint drifting cards pass behind some text.
+- Compact chat (short screen, keyboard up): a reply taller than the view is scrolled to its end, hiding its first line (#27).
+- The card body can wait ~9 s on Cravera's take: show the details first.
+- A card left open past the 15-minute window stays visible until a redraw (Yes/No/resume re-check it). Fix: an expiry timer in `CravingSearch`.
+- Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
+- Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco).
+
+## Platform facts
+
+- Local Postgres (supabase/postgres 17.6.1.111): calling a function whose execute is revoked crashes the server inside `supautils`. Tests use `has_function_privilege` instead; never try it on the hosted project.
+- If sign-up returns 500, check Logs → Auth first (once it was Auth's own migrations; a project restart fixed it).
+- The Supabase logs CLI doesn't work for counting calls; use the Google Cloud console's API metrics.
+- Edge Function tests run locally, not in CI: `node --test supabase/functions/<name>/*.test.ts` (Node 24 on the PC; Node 22 on the Mac needs `--experimental-strip-types`).
+- Web builds ignore `followRedirects = false`; web isn't a target.
+- PC: `adb` and `emulator` live under `%LOCALAPPDATA%\Android\Sdk` (not on PATH); in Git Bash set `MSYS_NO_PATHCONV=1` for `adb shell` paths. Supabase CLI at `~/bin/supabase.exe`.
+- Branch `feat/usage-limit-handover` is kept on purpose (closed PR, maintainer 2026-11-27).
