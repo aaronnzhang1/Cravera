@@ -276,6 +276,21 @@ void main() {
     expect(api.detailRequests, isEmpty, reason: 'no request for a place the new account did not open');
   });
 
+  testWidgets('a row tapped after an account switch, before Saved redraws, opens and loads nothing', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.addAll(_rows);
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    // The callback as A's screen built it.
+    final tap = tester.widget<InkWell>(find.ancestor(of: find.text('Test Noodle House'), matching: find.byType(InkWell)).first).onTap!;
+    store.rows.clear(); // B has saved nothing
+    auth.switchTo('other-tester@example.test');
+    await tester.pump(Duration.zero);
+    tap();
+    await _settle(tester);
+    expect(find.byType(PlacePage), findsNothing);
+    expect(api.detailRequests, isEmpty);
+  });
+
   testWidgets('details that answer after Close start no photo or avatar downloads', (tester) async {
     final api = _Api();
     final gate = Completer<PlaceDetails?>();

@@ -169,6 +169,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   /// one Place Details request per opening, nothing ahead of time.
   void _openPlace(BuildContext context, SavedPlace place) {
     final hub = AppSessionScope.of(context).saved;
+    // A row or pin built for a previous account can still be tapped before
+    // the screen redraws: only open places the current account has saved.
+    if (!hub.contains(place.placeId)) return;
     // The account at the tap, captured once: the builder below runs again on
     // later rebuilds (after a switch, too), and the first frame may come late.
     final generation = hub.generation;
@@ -220,7 +223,7 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
     route.popped.then((_) => _viewer.close());
     // Load only for the account that tapped, and only if the sheet is still
     // open (an account change may have popped it before its first frame).
-    if (route.isCurrent && widget.hub.generation == _generation) {
+    if (route.isCurrent && widget.hub.generation == _generation && widget.hub.contains(widget.placeId)) {
       unawaited(_viewer.load());
     } else {
       _viewer.close();
