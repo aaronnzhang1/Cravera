@@ -52,6 +52,8 @@ class FakePlaces extends PlacesService {
   /// search runs without it, as before.
   FutureOr<UnderstandAnswer?> Function(String query)? understandAnswer;
   final understandRequests = <String>[];
+  final understandRadii = <int?>[];
+  final understandExcluded = <List<String>?>[];
 
   @override
   Future<UnderstandAnswer?> understand({
@@ -59,8 +61,12 @@ class FakePlaces extends PlacesService {
     required SearchLocation near,
     Map<String, Object?>? previousIntent,
     int? localHour,
+    int? radiusMeters,
+    List<String>? excludePlaceIds,
   }) async {
     understandRequests.add(query);
+    understandRadii.add(radiusMeters);
+    understandExcluded.add(excludePlaceIds);
     return understandAnswer?.call(query);
   }
   final locations = <SearchLocation>[];
@@ -498,6 +504,16 @@ void main() {
       expect(search.status, SearchStatus.showing);
       expect(search.current?.placeId, 'a');
       expect(places.queries, isEmpty);
+    });
+
+    test("the understand call carries the search's radius and exclusions (an older server searches on it)", () async {
+      final places = FakePlaces((_) => [place('a'), place('b')])..intent = ramenIntent;
+      final search = CravingSearch(places: places)..radiusMeters = 1000;
+      await search.start('cozy ramen', here);
+      search.next();
+      await search.refine('cheaper');
+      expect(places.understandRadii, [1000, 1000]);
+      expect(places.understandExcluded.last, ['a', 'b']);
     });
 
     test('the search gets only what is left of one wait, never a fresh full timeout', () async {

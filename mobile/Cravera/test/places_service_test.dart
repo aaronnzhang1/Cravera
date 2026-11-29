@@ -55,8 +55,10 @@ void main() {
         sent = jsonDecode(request.body) as Map<String, dynamic>;
         return http.Response(jsonEncode({'mode': 'understand', 'intent': intent, 'understood': true}), 200);
       }));
-      final answer = await service.understand(query: 'ramen', near: at);
+      final answer = await service.understand(query: 'ramen', near: at, radiusMeters: 1000, excludePlaceIds: ['x']);
       expect(sent['mode'], 'understand');
+      expect(sent['radiusMeters'], 1000, reason: 'an older server searching on this call uses the right radius');
+      expect(sent['excludePlaceIds'], ['x']);
       expect(answer?.understood, isTrue);
       expect(answer?.intent?['textQuery'], 'ramen');
       expect(answer?.legacy, isNull);

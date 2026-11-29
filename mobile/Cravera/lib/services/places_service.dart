@@ -294,7 +294,11 @@ class PlacesService {
     required SearchLocation near,
     Map<String, Object?>? previousIntent,
     int? localHour,
+    int? radiusMeters,
+    List<String>? excludePlaceIds,
   }) async {
+    // The same fields a search sends, so that if an older server runs a whole
+    // search on this call, its answer is the right one to show.
     final request = http.Request('POST', endpoint)
       ..followRedirects = false
       ..headers.addAll({'Content-Type': 'application/json', 'apikey': publishableKey})
@@ -303,8 +307,10 @@ class PlacesService {
         'query': query,
         'latitude': near.latitude,
         'longitude': near.longitude,
+        'radiusMeters': ?radiusMeters,
         'previousIntent': ?previousIntent,
         'localHour': ?localHour,
+        'excludePlaceIds': ?excludePlaceIds,
       });
     try {
       final response = await _client.send(request).then(http.Response.fromStream).timeout(understandTimeout);

@@ -387,7 +387,17 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     // 1. What Cravera understood, shown while it searches (TASK-UI-4). Any
     //    failure: search without it, as before. Both steps keep to one wait.
     final waited = Stopwatch()..start();
-    final read = await service.understand(query: send, near: near, previousIntent: previous, localHour: _now().hour);
+    final excludeSent = exclude.isEmpty
+        ? null
+        : (exclude.length > maxExcluded ? exclude.sublist(exclude.length - maxExcluded) : exclude);
+    final read = await service.understand(
+      query: send,
+      near: near,
+      previousIntent: previous,
+      localHour: _now().hour,
+      radiusMeters: radiusMeters,
+      excludePlaceIds: excludeSent,
+    );
     if (request != _request) return;
     _understanding = false;
     final intentRead = read?.intent;
