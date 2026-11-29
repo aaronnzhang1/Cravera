@@ -361,20 +361,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final text = Theme.of(context).textTheme;
     final failed = search.status == SearchStatus.failed;
     final expired = search.status == SearchStatus.expired || !search.isFresh;
+    // Cheaper / Closer found nothing that beats the card. Only what this
+    // search found (one page of Google's places), never "none is open".
+    final relative = search.nothingRelative ?? search.relativeMiss;
     final (title, detail) = expired
         ? ('These results are out of date.', 'Places may have closed since. Search again to see what is open now.')
         : search.queryTooLong
             ? ('That craving is too long.', 'Keep it under ${CravingSearch.maxQueryLength} characters and search again.')
             : failed
                 ? searchErrorText(search.error ?? PlacesSearchError.server)
-                : search.nothingRelative == 'cheaper'
-                    ? ('No cheaper match is open.', 'Try other words, or search again.')
-                : search.nothingRelative == 'closer'
-                    ? ('No closer match is open.', 'Try other words, or search again.')
-                : search.relativeMiss != null
-                    ? ("Couldn't find a ${search.relativeMiss} match.", 'Try other words, or search again.')
+                : relative != null
+                    ? ("Couldn't find a $relative match.", 'Try other words, or search again.')
                 : search.noNewPlaces
-                    ? ('No new places for that.', 'You’ve seen every open match. Try other words.')
+                    ? ('No new matches found.', 'Try other words.')
                 : search.foundNothing
                     ? (search.messages.length > 1
                         ? ('Nothing open matched that nearby.', 'Try different words, or add more detail.')

@@ -938,3 +938,10 @@ test("Closer never relaxes the price: one Places call", async () => {
   assert.equal(body.nothing, "closer");
   assert.equal(body.compared, true);
 });
+
+test("Cheaper never runs the extra search, even when the lower price is thin", async () => {
+  const cheap = place("cheap", { priceLevel: "PRICE_LEVEL_INEXPENSIVE" });
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [cheap] }))], [geminiAnswer({ ...gymIntent, altQueries: ["protein bowls"] }), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+  await handle(request({ query: "cheaper", previousIntent: gymIntent, than: { priceLevel: 2 }, ...here }), env, g.fn);
+  assert.equal(g.placesCalls().length, 1);
+});

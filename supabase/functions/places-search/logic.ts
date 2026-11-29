@@ -548,9 +548,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // from the caller), so excluding can never cause the extra call.
   let alt = "none";
   const altQuery = intent.altQueries?.[0];
-  // Not for Closer: its smaller area is thin by design, and it must not cost
-  // more calls than the search it narrows.
-  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && within === null && answer.results.length < THIN_RESULTS;
+  // Not for Cheaper / Closer: their narrower search is thin by design, and it
+  // must not cost more calls than the search it narrows.
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
