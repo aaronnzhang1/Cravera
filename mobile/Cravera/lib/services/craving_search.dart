@@ -440,9 +440,15 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       );
       if (request != _request) return; // a newer search or a reset won
       // Also here, not only on the server: never show a place twice.
-      final results = [for (final r in answer.results) if (!exclude.contains(r.placeId)) r];
+      // Cheaper / Closer are checked here too: an older server ignores `than`.
+      final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
+      final kind = than == null ? null : (than['priceLevel'] != null ? 'cheaper' : 'closer');
+      // Nothing beat the place shown: the server said so, or an older server
+      // sent places that don't (a place already shown is "no new places").
+      final relativeNone = answer.nothing ??
+          (kind != null && answer.results.any((r) => !exclude.contains(r.placeId)) ? kind : null);
       _noNewPlaces = results.isEmpty && (answer.noNewPlaces || answer.results.isNotEmpty);
-      _nothingRelative = results.isEmpty ? answer.nothing : null;
+      _nothingRelative = results.isEmpty ? relativeNone : null;
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
@@ -457,6 +463,17 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     notifyListeners();
     _loadPhoto();
     openDetails(); // TASK-UI-4: each place shown loads its details by itself
+  }
+
+  /// Whether [r] is strictly cheaper (known price) or nearer than [than] asks;
+  /// true without [than].
+  static bool beats(Restaurant r, Map<String, Object?>? than) {
+    if (than == null) return true;
+    final price = than['priceLevel'];
+    final distance = than['distanceMeters'];
+    if (price is int && (r.priceLevel == null || r.priceLevel! >= price)) return false;
+    if (distance is int && (r.distanceMeters == null || r.distanceMeters! >= distance)) return false;
+    return true;
   }
 
   /// True while Cravera is reading the craving (the first loading step).

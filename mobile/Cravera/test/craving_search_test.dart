@@ -778,7 +778,7 @@ void main() {
 
     test('Cheaper sends the shown price, Closer the shown distance; other words send neither', () async {
       var n = 0; // a new place each answer: places already shown are never shown again
-      final places = FakePlaces((q) => [priced('p${n++}', price: 2, meters: 1600)])..intent = {'textQuery': 'thai'};
+      final places = FakePlaces((q) => [priced('p${n}', price: n++ == 0 ? 2 : 1, meters: 1600)])..intent = {'textQuery': 'thai'};
       final search = CravingSearch(places: places);
       await search.start('thai', here);
       await search.refine('Cheaper');
@@ -807,6 +807,39 @@ void main() {
       expect(search.nothingRelative, 'cheaper');
       await search.retry();
       expect(places.thans.last, {'priceLevel': 2});
+    });
+
+    test('an older server that ignores the price to beat: places that are not cheaper are never shown', () async {
+      var first = true;
+      final places = FakePlaces((q) {
+        if (first) {
+          first = false;
+          return [priced('a', price: 2, meters: 1600)];
+        }
+        return [priced('same', price: 2, meters: 500), priced('unknown', meters: 400)];
+      })..intent = {'textQuery': 'thai'};
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      await search.refine('cheaper');
+      expect(search.current, isNull);
+      expect(search.nothingRelative, 'cheaper');
+    });
+
+    test('an older server that ignores the distance to beat: only nearer places show', () async {
+      var first = true;
+      final places = FakePlaces((q) {
+        if (first) {
+          first = false;
+          return [priced('a', price: 2, meters: 1600)];
+        }
+        return [priced('far', meters: 1700), priced('near', meters: 300)];
+      })..intent = {'textQuery': 'thai'};
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      await search.refine('closer');
+      expect(search.current?.placeId, 'near');
+      search.next();
+      expect(search.current, isNull, reason: 'the farther place is never shown');
     });
   });
 }

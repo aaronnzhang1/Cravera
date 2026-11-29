@@ -220,7 +220,8 @@ export function parseInput(body: unknown): SearchInput | string {
   const t = typeof b.than === "object" && b.than !== null ? b.than as Record<string, unknown> : {};
   const than = {
     priceLevel: Number.isInteger(t.priceLevel) && (t.priceLevel as number) >= 0 && (t.priceLevel as number) <= 4 ? t.priceLevel as number : null,
-    distanceMeters: typeof t.distanceMeters === "number" && Number.isFinite(t.distanceMeters) && t.distanceMeters > 0 ? t.distanceMeters : null,
+    // 0 is valid: distances are rounded to whole meters, and nothing is nearer than 0.
+    distanceMeters: typeof t.distanceMeters === "number" && Number.isFinite(t.distanceMeters) && t.distanceMeters >= 0 ? t.distanceMeters : null,
   };
   return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs, closestOk, than };
 }
@@ -489,6 +490,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const { priceLevel: belowPrice, distanceMeters: within } = input.than;
   const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
   if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper" });
+  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer" });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
   const relative = (r: RestaurantResult) =>
     (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
@@ -624,8 +626,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
   console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
 
-  // Nothing cheaper / closer: say that, not "no new places" or "nothing open".
-  if (relativeTo && results.length === 0) return json(200, { results: [], intent, nothing: relativeTo });
+  // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
+  // closer place was found but already shown, it's "no new places" instead.
+  if (relativeTo && results.length === 0) {
+    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r));
+    return json(200, betterSeen ? { results: [], intent, noNewPlaces: true } : { results: [], intent, nothing: relativeTo });
+  }
 
   // 4. Explain, from Places facts only.
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));

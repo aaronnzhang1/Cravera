@@ -884,3 +884,20 @@ test("a malformed `than` is ignored", () => {
     assert.deepEqual(input.than, { priceLevel: null, distanceMeters: null });
   }
 });
+
+test("a place 0 m away: nothing is closer, no Places call", async () => {
+  const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 0 }, ...here }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 0);
+  assert.equal(body.nothing, "closer");
+});
+
+test("a closer place already shown is \"no new places\", not \"nothing closer\"", async () => {
+  const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } });
+  const far = place("far", { location: { latitude: 37.02, longitude: -122.001 } });
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [near, far] }))], [geminiAnswer(gymIntent)]);
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, excludePlaceIds: ["near"], ...here }), env, g.fn)).json();
+  assert.deepEqual(body.results, []);
+  assert.equal(body.noNewPlaces, true);
+  assert.equal(body.nothing, undefined);
+});
