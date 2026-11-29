@@ -370,7 +370,12 @@ class _SavedControls extends StatefulWidget {
   State<_SavedControls> createState() => _SavedControlsState();
 }
 
-class _SavedControlsState extends State<_SavedControls> {
+class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveClientMixin {
+  // Kept while scrolled out of the page's lazy list, so a note draft (and a
+  // save in progress) survives scrolling through the details.
+  @override
+  bool get wantKeepAlive => true;
+
   late final TextEditingController _note = TextEditingController(text: widget.place.note ?? '');
   bool _busy = false;
   String? _message;
@@ -382,6 +387,9 @@ class _SavedControlsState extends State<_SavedControls> {
   }
 
   Future<void> _run(Future<SavedOutcome> Function() call, {bool closeOnOk = false}) async {
+    // The sheet this runs in: after a slow answer it may already be closing,
+    // and then nothing else may be popped in its place.
+    final route = ModalRoute.of(context);
     setState(() {
       _busy = true;
       _message = null;
@@ -389,7 +397,7 @@ class _SavedControlsState extends State<_SavedControls> {
     final outcome = await call();
     if (!mounted) return;
     if (outcome == SavedOutcome.ok && closeOnOk) {
-      Navigator.of(context).pop();
+      if (route != null && route.isCurrent) Navigator.of(context).pop();
       return;
     }
     setState(() {
@@ -400,6 +408,7 @@ class _SavedControlsState extends State<_SavedControls> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final text = Theme.of(context).textTheme;
     final p = widget.place;
     final b = widget.basics;

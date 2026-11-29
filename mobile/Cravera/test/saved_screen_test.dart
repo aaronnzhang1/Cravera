@@ -278,6 +278,45 @@ void main() {
     expect(api.avatarRequests, isEmpty);
   });
 
+  testWidgets('a removal that answers after Close closes nothing else', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()
+      ..rows.addAll(_rows)
+      ..removeGate = Completer<void>();
+    await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Remove from Saved'), 200, scrollable: _page);
+    await tester.tap(find.text('Remove from Saved'));
+    await tester.pump();
+    await tester.binding.handlePopRoute(); // Back closes the sheet
+    await tester.pump(const Duration(milliseconds: 10)); // the exit animation has started
+    store.removeGate!.complete();
+    await _settle(tester);
+    expect(find.text('Want to go (3)'), findsOneWidget, reason: 'Saved is still open, without the removed place');
+    expect(find.text('Fictional Taqueria'), findsOneWidget);
+  });
+
+  testWidgets('a note draft survives scrolling through the details', (tester) async {
+    final api = _Api()
+      ..detailsAnswer = (_) => PlaceDetails(
+            placeId: 'p1',
+            reviews: [for (var i = 0; i < 12; i++) PlaceReview(authorName: 'Reviewer $i', text: 'A long fictional review. ' * 8)],
+          );
+    await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Try the spicy miso'), 'Unsaved draft');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Reviewer 11'), 400, scrollable: _page);
+    await _settle(tester);
+    expect(find.text('Your note'), findsNothing, reason: 'the controls are scrolled out of the list');
+    await tester.scrollUntilVisible(find.text('Your note'), -400, scrollable: _page);
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
+  });
+
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (session, _, _, _) = await _openSaved(tester, rows: _rows, api: api);
