@@ -560,7 +560,8 @@ class _LinkText extends StatelessWidget {
     final base = style ?? Theme.of(context).textTheme.labelMedium;
     final link = uri == null ? null : Uri.tryParse(uri!);
     final body = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      // At least 48 x 48 dp, even for a short name such as a co-author's.
+      constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
       child: Align(
         alignment: Alignment.centerLeft,
         widthFactor: 1,

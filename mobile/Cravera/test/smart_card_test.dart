@@ -52,6 +52,7 @@ const _full = PlaceDetails(
       authors: [
         PhotoAuthor(name: 'A Very Long Fictional Photographer Name For Testing', uri: 'https://maps.google.com/maps/contrib/fake'),
         PhotoAuthor(name: 'A Second Fictional Photographer With An Even Longer Name', uri: 'https://maps.google.com/maps/contrib/fake2'),
+        PhotoAuthor(name: 'Li', uri: 'https://maps.google.com/maps/contrib/fake3'),
       ],
     ),
   ],
@@ -224,12 +225,14 @@ void main() {
       expect(image, findsWidgets);
       await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
       await _settle(tester);
-      for (final name in ['Photo: A Very Long Fictional Photographer Name For Testing', 'A Second Fictional Photographer With An Even Longer Name']) {
+      for (final name in ['Photo: A Very Long Fictional Photographer Name For Testing', 'A Second Fictional Photographer With An Even Longer Name', 'Li']) {
         final credit = find.descendant(of: find.byType(PlacePage), matching: find.text(name));
         expect(credit, findsOneWidget, reason: 'every author is credited, in full');
         final gallery = find.ancestor(of: credit, matching: find.byType(ListView)).first;
         expect(tester.getRect(credit).bottom, lessThanOrEqualTo(tester.getRect(gallery).bottom), reason: 'not clipped by the gallery');
       }
+      final shortLink = find.ancestor(of: find.descendant(of: find.byType(PlacePage), matching: find.text('Li')), matching: find.byType(InkWell)).first;
+      expect(tester.getSize(shortLink).width, greaterThanOrEqualTo(48), reason: 'a short name is still a 48 dp tap target');
       await _meetsAllWhileScrolling(tester, _page);
       expect(find.text('Lovely broth.'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');
