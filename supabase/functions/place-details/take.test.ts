@@ -195,7 +195,12 @@ test("explain without a craving: the prompt asks for no craving, and a take that
     assert.equal(claims.take.source, "template", `a claim about a request nobody made is dropped: ${claim}`);
   }
   // Ordinary descriptions still pass.
-  for (const ok of ["Known for a rich broth and a lively room.", "Locals like it for quick lunches and friendly staff."]) {
+  for (const ok of [
+    "Known for a rich broth and a lively room.",
+    "Locals like it for quick lunches and friendly staff.",
+    "The broth is rich and your order arrives quickly.",
+    "A cozy spot if you are looking for a quiet lunch.",
+  ]) {
     assert.equal((await explain(answering(ok), details(), saved, 5000)).take.source, "ai", ok);
   }
 

@@ -185,7 +185,7 @@ const TAKE_SYSTEM_NO_CRAVING = TAKE_SYSTEM
  * common ways to say "this fits what you want". Paraphrases beyond these are
  * the residual risk ADR 0005 accepts for the take. */
 const MENTIONS_CRAVING =
-  /\bcrav|\blooking for\b|\bwhat you(?:'re| are)? (?:want|wanted|need|needed|asked|had in mind|were after)|\byou (?:asked|wanted|requested)\b|\byour (?:request|search|wish|mood|order)\b|\b(?:match(?:es)?|fits?|suits?|satisf\w*|hits?) (?:your|exactly|just|perfectly)|\bjust what you\b|\bexactly what you\b|\bperfect (?:match|fit|for (?:you|tonight|this))\b/i;
+  /\bcrav|\b(?:just |exactly )?what you(?:'re| are| were)? (?:looking for|want|wanted|need|needed|asked for|had in mind|were after)\b|\byou (?:asked for|wanted|requested)\b|\byour (?:request|wish)\b|\b(?:match(?:es)?|fits?|suits?) your\b|\bperfect (?:match|fit)\b/i;
 
 /** Asks Gemini for the take; every part is checked, and any failure falls back. */
 export async function explain(
