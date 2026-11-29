@@ -2,6 +2,8 @@
 // partial, failed), the full page from a search, and the accessibility
 // guidelines at 1x and 2x. Fictional data only; the network and GPS are faked.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
@@ -44,6 +46,12 @@ const _full = PlaceDetails(
   takeIsAi: true,
   attributes: {'takeout': true, 'outdoorSeating': false},
   websiteUri: 'https://example.com/menu',
+  photos: [
+    DetailPhoto(
+      name: 'places/a/photos/p1',
+      authors: [PhotoAuthor(name: 'A Very Long Fictional Photographer Name For Testing', uri: 'https://maps.google.com/maps/contrib/fake')],
+    ),
+  ],
   mapsUri: 'https://maps.google.com/?cid=fake',
   reviews: [PlaceReview(authorName: 'Test Reviewer', rating: 5, relativeTime: 'a week ago', text: 'Lovely broth.')],
 );
@@ -55,12 +63,16 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// A real, all-black 8 x 8 PNG, so gallery photos decode for real.
+final _photo = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
+
 /// A guest searches "ramen"; [details] answers each place's details.
 Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(412, 915);
   addTearDown(tester.view.reset);
-  final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')])..detailsAnswer = details;
+  final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
+    ..detailsAnswer = details;
   final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
   await tester.pumpWidget(MyApp(session: session));
   await tester.pump();
@@ -200,6 +212,16 @@ void main() {
 
       await tester.tap(find.text('See full page'));
       await _settle(tester);
+      // Decode the gallery photo for real, so its credit shows.
+      final image = find.descendant(of: find.byType(PlacePage), matching: find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage));
+      expect(image, findsWidgets);
+      await tester.runAsync(() => precacheImage(tester.widget<Image>(image.first).image, tester.element(image.first)));
+      await _settle(tester);
+      expect(
+        find.descendant(of: find.byType(PlacePage), matching: find.textContaining('A Very Long Fictional Photographer')),
+        findsOneWidget,
+        reason: "the photo's credit shows",
+      );
       await _meetsAllWhileScrolling(tester, _page);
       expect(find.text('Lovely broth.'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');

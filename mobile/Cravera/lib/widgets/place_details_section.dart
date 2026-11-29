@@ -368,7 +368,8 @@ class _PlacePageState extends State<PlacePage> {
         if (gallery.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 204,
+            // The photo plus room for its credit at the current text size.
+            height: _Thumb.height(context),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               // Only photos scrolled into view load: nothing ahead of time.
@@ -429,6 +430,17 @@ class _Thumb extends StatelessWidget {
   final PlacePageMedia media;
   const _Thumb({required this.photo, required this.media});
 
+  static const _photoHeight = 150.0;
+  static const _creditLines = 3;
+
+  /// The photo and up to three lines of credit (Google requires it), at
+  /// least one 48 dp tap target, at the current text size.
+  static double height(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelMedium;
+    final line = MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 12) * (style?.height ?? 1.5);
+    return _photoHeight + (line * _creditLines < 48 ? 48 : line * _creditLines) + 8;
+  }
+
   @override
   Widget build(BuildContext context) {
     media.loadGalleryPhoto(photo);
@@ -442,7 +454,7 @@ class _Thumb extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              height: 150,
+              height: _photoHeight,
               width: 220,
               color: AppColors.surface2,
               child: bytes == null
@@ -452,7 +464,7 @@ class _Thumb extends StatelessWidget {
           ),
           // Google requires the author with the photo.
           if (bytes != null && author != null)
-            _LinkText(label: 'Photo: ${photo.authors.map((a) => a.name).join(', ')}', uri: author.uri),
+            _LinkText(label: 'Photo: ${photo.authors.map((a) => a.name).join(', ')}', uri: author.uri, maxLines: _creditLines),
         ],
       ),
     );
@@ -521,7 +533,10 @@ class _LinkText extends StatelessWidget {
   final String label;
   final String? uri;
   final TextStyle? style;
-  const _LinkText({required this.label, required this.uri, this.style});
+
+  /// When set, longer text ends in an ellipsis (to fit a fixed-height slot).
+  final int? maxLines;
+  const _LinkText({required this.label, required this.uri, this.style, this.maxLines});
 
   @override
   Widget build(BuildContext context) {
@@ -532,7 +547,12 @@ class _LinkText extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         widthFactor: 1,
-        child: Text(label, style: base?.copyWith(decoration: link == null ? null : TextDecoration.underline)),
+        child: Text(
+          label,
+          maxLines: maxLines,
+          overflow: maxLines == null ? null : TextOverflow.ellipsis,
+          style: base?.copyWith(decoration: link == null ? null : TextDecoration.underline),
+        ),
       ),
     );
     if (link == null) return body;
