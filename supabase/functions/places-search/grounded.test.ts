@@ -129,20 +129,32 @@ test("review snippets are cut short and at most 3 per place", async () => {
   assert.ok(sent.reviews.every((r: string) => r.length <= 300));
 });
 
-test("the judge can hide places it marks none, and reorder, but never add one", async () => {
+test("the judge can hide places it marks none, and reorder", async () => {
   const g = fakeGoogle(
     [places(place("a"), place("b"), place("c"), place("d"), place("e"))],
-    [geminiAnswer({ order: [{ ref: "c3", fit: "strong" }, { ref: "c99", fit: "strong" }, { ref: "ChIJinvented", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c2", fit: "none" }, { ref: "c4", fit: "none" }, { ref: "c5", fit: "none" }] })],
+    [geminiAnswer({ order: [{ ref: "c3", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c2", fit: "none" }, { ref: "c4", fit: "none" }, { ref: "c5", fit: "none" }] })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["c", "a"]);
   assert.equal(body.matched, undefined, "something fit");
 });
 
+test("an incomplete or padded judgement hides nothing: every place shows in code order", async () => {
+  for (const order of [
+    [{ ref: "c1", fit: "none" }], // the others not judged
+    [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "none" }, { ref: "c3", fit: "none" }, { ref: "c4", fit: "none" }, { ref: "c5", fit: "none" }, { ref: "ChIJinvented", fit: "strong" }],
+  ]) {
+    const g = fakeGoogle([places(place("a"), place("b"), place("c"), place("d"), place("e"))], [geminiAnswer({ order })]);
+    const body = await (await handle(search(omakase), env, g.fn)).json();
+    assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["a", "b", "c", "d", "e"], JSON.stringify(order));
+    assert.ok(body.results.every((r: { fit?: string }) => r.fit === undefined), "not judged");
+  }
+});
+
 test("a prompt injection in a review can at worst reorder or hide: the answer keeps its fixed shape", async () => {
   const g = fakeGoogle(
     [places(...many(THIN_RESULTS, { reviews: [{ text: { text: REVIEW } }] }))],
-    [geminiAnswer({ order: [{ ref: "c2", fit: "strong", name: "Invented Place", address: "1 Fake St" }], say: "hello" })],
+    [geminiAnswer({ order: [{ ref: "c2", fit: "strong", name: "Invented Place", address: "1 Fake St" }, ...["c1", "c3", "c4", "c5"].map((ref) => ({ ref, fit: "partial" }))], say: "hello" })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
   assert.deepEqual(Object.keys(body).sort(), ["intent", "results"]);
@@ -193,7 +205,7 @@ test("a slow judge is cut off inside the budget and code order answers", async (
 test("thin results and another search text: one more search, merged without repeats", async () => {
   const g = fakeGoogle(
     [places(place("a"), place("b")), places(place("b"), place("c"))],
-    [geminiAnswer({ order: [{ ref: "c3", fit: "strong" }] })],
+    [geminiAnswer({ order: [{ ref: "c3", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c2", fit: "partial" }] })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
   const calls = g.placesCalls();
@@ -250,6 +262,12 @@ test("a failed extra search after an empty first search is a retryable error, no
     const res = await handle(search(omakase), env, g.fn);
     assert.equal(res.status, 502);
   }
+});
+
+test("a failed extra search when the first found only places already shown is retryable, not 'no new places'", async () => {
+  const g = fakeGoogle([places(place("seen")), new Response("{}", { status: 500 })], []);
+  const res = await handle(search(omakase, { excludePlaceIds: ["seen"] }), env, g.fn);
+  assert.equal(res.status, 502);
 });
 
 test("a failed extra search keeps what the first one found", async () => {

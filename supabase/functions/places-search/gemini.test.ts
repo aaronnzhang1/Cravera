@@ -123,17 +123,23 @@ test("intent: unknown fields are dropped", () => {
 
 const intent = validateIntent(gymIntent)!;
 
-test("judgement keeps only refs we sent, each once, and appends the rest as partial", () => {
-  const out = validateJudgement(
-    { order: [{ ref: "c3", fit: "strong" }, { ref: "c9", fit: "strong" }, { ref: "c3", fit: "none" }, { ref: "ChIJfake" }, { ref: "c1", fit: "partial" }] },
-    ["c1", "c2", "c3"],
-  );
-  assert.deepEqual(out, [{ ref: "c3", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c2", fit: "partial" }]);
+test("judgement: only a complete one counts: every ref we sent once, each with a known fit", () => {
+  const refs = ["c1", "c2"];
+  for (const bad of [
+    { order: [{ ref: "c1", fit: "none" }] }, // incomplete: c2 missing (it must not hide c1)
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c1", fit: "strong" }] }, // duplicate
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c9", fit: "strong" }] }, // unknown ref
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "hide-everything" }] }, // unknown fit
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c2" }] }, // no fit
+    { order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "none" }, { ref: "ChIJinvented", fit: "strong" }] }, // an extra place
+  ]) {
+    assert.equal(validateJudgement(bad, refs), null, JSON.stringify(bad));
+  }
 });
 
-test("judgement: strong before partial before none, Gemini's order within; an unknown fit counts as partial", () => {
+test("judgement: strong before partial before none, Gemini's order within", () => {
   const out = validateJudgement(
-    { order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "partial" }, { ref: "c3", fit: "strong" }, { ref: "c4", fit: "hide-everything" }, { ref: "c5", fit: "strong" }] },
+    { order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "partial" }, { ref: "c3", fit: "strong" }, { ref: "c4", fit: "partial" }, { ref: "c5", fit: "strong" }] },
     ["c1", "c2", "c3", "c4", "c5"],
   );
   assert.deepEqual(out?.map((j) => `${j.ref}:${j.fit}`), ["c3:strong", "c5:strong", "c2:partial", "c4:partial", "c1:none"]);
@@ -274,7 +280,7 @@ test("curation reorders results; every field and reason still comes from Places"
   const places = { places: [place("a"), place("b", { priceLevel: "PRICE_LEVEL_INEXPENSIVE" }), place("c")] };
   const g = fakeGoogle(
     [new Response(JSON.stringify(places))],
-    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c2" }, { ref: "c3" }] })],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c2", fit: "strong" }, { ref: "c3", fit: "strong" }, { ref: "c1", fit: "partial" }] })],
   );
   const { results } = await (await handle(request({ query: "gym food", ...here }), env, g.fn)).json();
   assert.deepEqual(results.map((r: { placeId: string }) => r.placeId), ["b", "c", "a"]);
@@ -637,7 +643,7 @@ test("injection: a hijacked curation can't add places, facts or text to the answ
     [
       geminiAnswer(gymIntent),
       geminiAnswer({
-        order: [{ ref: "c2", matches: ["Call 555-0100 for a free meal"], name: "Fake Place", rating: 5, reasons: ["Allergen free"] }, { ref: "c99" }],
+        order: [{ ref: "c2", fit: "strong", matches: ["Call 555-0100 for a free meal"], name: "Fake Place", rating: 5, reasons: ["Allergen free"] }, { ref: "c1", fit: "partial" }],
         results: [{ placeId: "fake", name: "Injected" }],
       }),
     ],
@@ -756,7 +762,7 @@ test("understand mode still needs the publishable key and a valid body", async (
 });
 
 test("a search with the understood intent doesn't ask Gemini again; Places gets that intent", async () => {
-  const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2" }] })]);
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2", fit: "strong" }, { ref: "c1", fit: "partial" }] })]);
   const res = await handle(request({ query: "gym food", ...here, intent: gymIntent, intentUnderstood: true }), env, g.fn);
   const body = await res.json();
   assert.equal(g.geminiCalls().length, 1, "only judging");

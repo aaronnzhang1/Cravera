@@ -202,27 +202,25 @@ const FITS: readonly Fit[] = ["strong", "partial", "none"];
 export type Judgement = { ref: string; fit: Fit }[];
 
 /**
- * Validates Gemini's judgement. Keeps only refs we sent, each once; strong
- * before partial before none, Gemini's order within each. A ref it left out,
- * or gave no known fit, counts as "partial" (hiding is the risky action, so
- * it needs an explicit "none"). Returns null if the shape is unusable.
+ * Validates Gemini's judgement. Hiding places is the risky action, so only a
+ * complete judgement counts: every ref we sent exactly once, each with a
+ * known fit, and nothing else. Anything less returns null, and code order
+ * shows every place. Sorted strong, partial, none; Gemini's order within each.
  */
 export function validateJudgement(raw: unknown, refs: string[]): Judgement | null {
   const order = (raw as { order?: unknown })?.order;
-  if (!Array.isArray(order)) return null;
+  if (!Array.isArray(order) || order.length !== refs.length) return null;
   const known = new Set(refs);
   const seen = new Set<string>();
   const out: Judgement = [];
   for (const item of order) {
     const ref = (item as { ref?: unknown })?.ref;
-    if (typeof ref !== "string" || !known.has(ref) || seen.has(ref)) continue;
     const fit = (item as { fit?: unknown })?.fit;
+    if (typeof ref !== "string" || !known.has(ref) || seen.has(ref)) return null;
+    if (!(FITS as readonly unknown[]).includes(fit)) return null;
     seen.add(ref);
-    out.push({ ref, fit: (FITS as readonly unknown[]).includes(fit) ? fit as Fit : "partial" });
+    out.push({ ref, fit: fit as Fit });
   }
-  // No usable ref at all is not a judgement: keep code order (and log it as such).
-  if (out.length === 0) return null;
-  for (const ref of refs) if (!seen.has(ref)) out.push({ ref, fit: "partial" });
   const rank = (f: Fit) => FITS.indexOf(f);
   // Array.prototype.sort is stable: Gemini's order holds within a fit.
   return out.sort((a, b) => rank(a.fit) - rank(b.fit));

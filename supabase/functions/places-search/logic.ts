@@ -505,7 +505,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     alt = more ? "ok" : "failed";
     // A failed extra search keeps what the first one found; with nothing
     // found, it can't say "nothing open": let the app offer Try again.
-    if (!more && found.length === 0) return json(502, { error: "Search failed. Try again." });
+    // (Nothing found includes "only places already shown": the extra search
+    // might have found new ones.)
+    if (!more && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
       found = [...found, ...wanted(more.results).filter((r) => !have.has(r.placeId))];
