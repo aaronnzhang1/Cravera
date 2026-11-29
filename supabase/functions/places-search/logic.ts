@@ -4,24 +4,35 @@
 //
 // Rules (AGENTS.md): every restaurant field comes from Google Places, the
 // search is always open-now, and the Places key never leaves the server.
-// Gemini (gemini.ts) only shapes the search text and the order; open-now, the
-// radius and the restaurant check are set here, after it, in code.
+// Gemini (gemini.ts) only shapes the search text, and judges which places fit
+// (it can hide or reorder places we found, never add one); open-now, the
+// radius, the restaurant check and names to leave out are set here, in code.
 
 import {
   type Candidate,
-  curate,
   DEFAULT_GEMINI_MODEL,
   fallbackIntent,
   type GeminiConfig,
   type Intent,
+  judge,
+  MAX_REVIEW_SNIPPET,
+  MAX_REVIEWS,
+  MAX_SUMMARY,
+  nameKey,
   understand,
+  UNDERSTAND_TIMEOUT_MS,
   validateIntent,
 } from "./gemini.ts";
 
 export const PLACES_URL = "https://places.googleapis.com/v1/places:searchText";
 
-// Only the fields the card needs. Fewer fields = cheaper, and nothing extra leaks.
+// Only the fields the card and the judge step need. Fewer fields = cheaper, and
+// nothing extra leaks. The summaries and reviews (TASK-006; Enterprise +
+// Atmosphere SKU) only go to Gemini, never into the answer or the logs.
 export const FIELD_MASK = [
+  "places.editorialSummary",
+  "places.reviewSummary",
+  "places.reviews",
   "places.id",
   "places.displayName",
   "places.formattedAddress",
@@ -51,6 +62,10 @@ const UPSTREAM_TIMEOUT_MS = 8000;
  */
 export const REQUEST_BUDGET_MS = 11_000;
 const MIN_CURATE_MS = 1500;
+/** Fewer open places than this, and the intent has another search text: one more search (TASK-006). */
+export const THIN_RESULTS = 5;
+/** Time the extra search must leave for judging. */
+const MIN_ALT_SEARCH_MS = 1500 + MIN_CURATE_MS;
 /**
  * The "understand" step on its own (TASK-UI-4): shown while the search runs,
  * so it answers fast or falls back to the guest's own words.
@@ -90,6 +105,12 @@ export type SearchInput = {
    */
   budgetMs: number | null;
   /**
+   * The app can show "these are the closest matches" (TASK-006). Without it
+   * (an older app), places the judge rejected are never sent: that app would
+   * show them as matches.
+   */
+  closestOk: boolean;
+  /**
    * The intent this search was understood as, from a previous "understand"
    * answer the app passes back, so it isn't asked for twice. Untrusted:
    * validated like [previousIntent]; it only steers the Places text, type and
@@ -102,6 +123,14 @@ export type SearchInput = {
    * Gemini (no second reading, no curation), as the one-call search does.
    */
   intentUnderstood: boolean;
+  /**
+   * Cheaper / Closer from the app (TASK-006): the price level and distance of
+   * the place on screen. Only places strictly cheaper (with a known price) or
+   * strictly nearer are returned; none is "nothing cheaper / closer", never a
+   * place that isn't. Untrusted, but it can only narrow the answer and never
+   * adds a Places call (Cheaper skips the relaxed retry).
+   */
+  than: { priceLevel: number | null; distanceMeters: number | null };
 };
 
 export type RestaurantResult = {
@@ -129,6 +158,13 @@ export type RestaurantResult = {
   reasons: string[];
   /** Places types, for curation only; removed before the answer is sent. */
   types?: string[];
+  /**
+   * Google's summary and review snippets, for the judge step only (TASK-006);
+   * removed before the answer is sent and never logged.
+   */
+  evidence?: { summary: string | null; reviews: string[] };
+  /** Gemini's fit when the judge step ran and kept this place (TASK-006); a label only. */
+  fit?: "strong" | "partial";
 };
 
 export type Env = {
@@ -179,7 +215,15 @@ export function parseInput(body: unknown): SearchInput | string {
   const budgetMs = typeof b.budgetMs === "number" && Number.isFinite(b.budgetMs) && b.budgetMs > 0 ? b.budgetMs : null;
   const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
   const intentUnderstood = b.intentUnderstood === true;
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs };
+  const closestOk = b.closestOk === true;
+  // Hints too: a bad value is ignored.
+  const t = typeof b.than === "object" && b.than !== null ? b.than as Record<string, unknown> : {};
+  const than = {
+    priceLevel: Number.isInteger(t.priceLevel) && (t.priceLevel as number) >= 0 && (t.priceLevel as number) <= 4 ? t.priceLevel as number : null,
+    // 0 is valid: distances are rounded to whole meters, and nothing is nearer than 0.
+    distanceMeters: typeof t.distanceMeters === "number" && Number.isFinite(t.distanceMeters) && t.distanceMeters >= 0 ? t.distanceMeters : null,
+  };
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs, closestOk, than };
 }
 
 function wrapLongitude(lng: number): number {
@@ -292,9 +336,32 @@ export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[]
       reasons: [],
       // For curation only (e.g. "seafood_restaurant"); not sent to the app.
       types: (p.types as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 12),
+      evidence: evidenceOf(p),
     });
   }
   return results;
+}
+
+/** Google text of a localized-text field ({ text }), whitespace collapsed, cut to [max]. */
+function snippet(value: unknown, max: number): string | null {
+  const t = (value as { text?: unknown })?.text;
+  if (typeof t !== "string") return null;
+  const s = t.replace(/\s+/g, " ").trim();
+  return s ? s.slice(0, max) : null;
+}
+
+/** What Google says about a place, for the judge step only. */
+export function evidenceOf(p: Record<string, unknown>): { summary: string | null; reviews: string[] } {
+  // editorialSummary is { text }; reviewSummary nests it: { text: { text } }.
+  const summary = snippet(p.editorialSummary, MAX_SUMMARY) ??
+    snippet((p.reviewSummary as { text?: unknown })?.text, MAX_SUMMARY);
+  const reviews = Array.isArray(p.reviews)
+    ? p.reviews
+      .map((r) => snippet((r as { text?: unknown })?.text, MAX_REVIEW_SNIPPET) ?? snippet((r as { originalText?: unknown })?.originalText, MAX_REVIEW_SNIPPET))
+      .filter((r): r is string => r !== null)
+      .slice(0, MAX_REVIEWS)
+    : [];
+  return { summary, reviews };
 }
 
 export type PhotoAuthor = { name: string; uri: string | null; avatarUri: string | null };
@@ -391,10 +458,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Places call; falls back to the guest's words like the full search does.
   if (input.mode === "understand") {
     const quick = Math.min(left(), UNDERSTAND_BUDGET_MS);
-    const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick) : null;
+    const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick, UNDERSTAND_TIMEOUT_MS) : null;
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
     console.log("places-search: understand-only", gemini ? (read ? "ok" : "fallback") : "off");
+    // A refine that can't be read safely without Gemini (see fallbackRefine).
+    if (intent === null) return json(502, { error: "Search failed. Try again." });
     // `mode` marks this as an understand-only answer (an older server would
     // have answered with a whole search instead).
     return json(200, { mode: "understand", intent, understood: read !== null });
@@ -410,8 +479,31 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     ? (input.intentUnderstood ? given : null)
     : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
   // A refine that falls back keeps the previous (validated) filters.
-  const intent = understood ?? given ??
+  const fallback = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
+  if (fallback === null) return json(502, { error: "Search failed. Try again." });
+  let intent: Intent = fallback;
+
+  // Cheaper / Closer, relative to the place on screen (TASK-006). Nothing is
+  // cheaper than free: say so without a Places call. From $, one search
+  // without a price filter (Google's filter has no "free"), and the strict
+  // check below keeps only free places. Otherwise Google is asked only for
+  // the lower paid levels.
+  const { priceLevel: belowPrice, distanceMeters: within } = input.than;
+  const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
+  if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
+  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
+  if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
+  // Closer searches only inside the shown place's distance, so Google's page
+  // holds nearer places (same number of calls); the strict check stays.
+  const area: SearchInput = within === null
+    ? input
+    // Not floored at MIN_RADIUS_M (that is for the app's radius): a card 100 m
+    // away searches 100 m, so its page can't fill with places 100-500 m away.
+    : { ...input, radiusMeters: Math.min(input.radiusMeters, within) };
+  const relative = (r: RestaurantResult) =>
+    (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
+    (within === null || r.distanceMeters < within);
 
   // 2. Search: the intent's text, with its price levels when it has any.
   //    Places already shown in this session are left out. Only when Google
@@ -419,34 +511,116 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    exclusions never cause a retry, so a caller can't turn one search
   //    into two billable calls by excluding what it was shown.
   const excluded = new Set(input.excludePlaceIds);
-  const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId));
+  const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId) && relative(r));
+  // Whether a place the guest could be shown was left out as already seen
+  // (one that doesn't beat the card for Cheaper/Closer doesn't count).
+  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r));
   const priced = intent.priceLevels.length > 0;
+  // Cheaper / Closer never relax the price: for Cheaper nothing Google then
+  // returns could be cheaper, and Closer must not cost more calls than the
+  // search it narrows.
+  const mayRelax = priced && relativeTo === null;
   // A priced search leaves time for the relaxed retry it may need.
+  // The same reserve with or without Cheaper/Closer, so they never make a
+  // call the plain search wouldn't (the retry itself stays off for them).
   const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, priced ? left() - MIN_RETRY_MS : left());
-  let answer = await searchPlaces(input, intent, env.placesKey, fetchFn, firstTimeout, priced);
+  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout, priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";
   // Only Google's own empty answer counts, not places our filters dropped
   // (closed, outside the circle): the caller controls those too.
-  if (priced && answer.googleEmpty) {
+  if (mayRelax && answer.googleEmpty) {
     // No time left to try without the price: say "Try again", never "nothing open".
     if (left() < MIN_RETRY_MS) return json(502, { error: "Search failed. Try again." });
-    answer = await searchPlaces(input, intent, env.placesKey, fetchFn, Math.min(UPSTREAM_TIMEOUT_MS, left()), false);
+    answer = await searchPlaces(area, intent, env.placesKey, fetchFn, Math.min(UPSTREAM_TIMEOUT_MS, left()), false);
     // A failed retry can't say "nothing open": let the app offer Try again.
     if (answer === null) return json(502, { error: "Search failed. Try again." });
     price = "relaxed";
   }
-  const found = answer.results;
+  // Names the guest said not to show ("not Dave's"), dropped in code.
+  const unwanted = intent.excludeNames ?? [];
+  const wanted = (list: RestaurantResult[]) =>
+    list.filter((r) => {
+      const key = ` ${nameKey(r.name)} `;
+      // Whole words: "dave's" leaves out "Dave's Hot Chicken", not "Davenport Grill".
+      return !unwanted.some((n) => key.includes(` ${n} `));
+    });
+  let found = wanted(answer.results);
+
+  // One more search (TASK-006), only when the first found few open places
+  // and Gemini gave another way to search; never after the relaxed price
+  // retry, so a search makes at most 2 Places calls. "Few" counts every
+  // open place Google gave, before names or places to leave out (both come
+  // from the caller), so excluding can never cause the extra call.
+  let alt = "none";
+  // Places only the extra search found: shown only once the judge has checked them.
+  const altOnly = new Set<string>();
+  let altGoogle = 0;
+  // Only for an understood intent: its results always go to the judge. A
+  // fallback intent from the app (intentUnderstood false) skips the judge, so
+  // its other way to search could add places unrelated to the craving.
+  const altQuery = understood ? intent.altQueries?.[0] : undefined;
+  // Not for Cheaper / Closer: their narrower search is thin by design, and it
+  // must not cost more calls than the search it narrows.
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length < THIN_RESULTS;
+  // Needed but no time left: counts as failed below (the search is incomplete).
+  if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
+  if (wantsAlt && altQuery && alt === "none") {
+    const more = await searchPlaces(
+      area,
+      { ...intent, textQuery: altQuery },
+      env.placesKey,
+      fetchFn,
+      Math.min(UPSTREAM_TIMEOUT_MS, left() - MIN_CURATE_MS),
+      price === "filter",
+    );
+    alt = more ? "ok" : "failed";
+    // A failed extra search keeps what the first one found; with nothing
+    // found, it can't say "nothing open": let the app offer Try again.
+    // (Nothing found includes "only places already shown": the extra search
+    // might have found new ones.)
+    if (more) {
+      const have = new Set(found.map((r) => r.placeId));
+      altGoogle = more.results.length;
+      const added = wanted(more.results).filter((r) => !have.has(r.placeId));
+      for (const r of added) altOnly.add(r.placeId);
+      found = [...found, ...added];
+    }
+  }
+
+  // A needed extra search that failed or had no time: with nothing new to
+  // show, it can't say "nothing open" (or "no new places"): let the app
+  // offer Try again. (Nothing new includes "only places already shown".)
+  const incomplete = alt === "failed" || alt === "no-time";
+  if (incomplete && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
-  const noNewPlaces = results.length === 0 && found.length > 0;
+  let noNewPlaces = results.length === 0 && found.length > 0;
+  // Nothing new, and some of what was seen came only from the extra search,
+  // which nobody judged against this craving: an older app would say "you've
+  // seen every open match". It gets Try again; the current app says only
+  // "no new matches found".
+  if (results.length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId))) {
+    return json(502, { error: "Search failed. Try again." });
+  }
+  // Google found open places, but all were names the guest left out: this
+  // search saw only that page, so it can't say "nothing open nearby". An app
+  // that knows "closest results" also reads "no new matches" right; an older
+  // one gets Try again. (Cheaper / Closer say "couldn't find" either way.)
+  if (results.length === 0 && found.length === 0 && answer.results.length + altGoogle > 0 && relativeTo === null) {
+    if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+    noNewPlaces = true;
+  }
 
-  let curation = "skipped";
-  // 3. Curate, only if Gemini understood the craving and there is time. It
-  //    sees only Places data under refs we choose and returns an order; if
-  //    it fails, Places order stays.
-  if (gemini && understood && results.length > 1 && left() >= MIN_CURATE_MS) {
+  let judging = "skipped";
+  let judged = false;
+  let matched = true;
+  // 3. Judge, only if Gemini understood the craving and there is time. It
+  //    sees Places data (and Google's own summaries and review snippets)
+  //    under refs we choose, and returns a fit and an order. It can hide a
+  //    place ("none") or reorder, never add one; if it fails, code order stays.
+  if (gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS) {
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,
@@ -455,25 +629,95 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       rating: r.rating,
       distanceMeters: r.distanceMeters,
       types: r.types ?? [],
+      summary: r.evidence?.summary ?? null,
+      reviews: r.evidence?.reviews ?? [],
     }));
-    const order = await curate(gemini, intent, candidates, left() - 500);
-    curation = order ? "ok" : "fallback";
-    if (order) {
-      const byRef = new Map(candidates.map((c, i) => [c.ref, results![i]]));
-      results = order.map((ref) => byRef.get(ref)!);
+    const judgement = await judge(gemini, intent, candidates, left() - 500);
+    judging = judgement ? "ok" : "fallback";
+    judged = judgement !== null;
+    if (judgement) {
+      const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
+      const fitting = judgement.filter((j) => j.fit !== "none");
+      if (fitting.length === 0 && incomplete) {
+        // Nothing here fits, but the extra search that might have found a
+        // fit failed: "Try again", not "nothing open fits".
+        return json(502, { error: "Search failed. Try again." });
+      }
+      if (fitting.length > 0) {
+        // The fit label (never Google's text) goes with each place, so the
+        // golden set can check it; the app doesn't show it.
+        results = fitting.map((j) => ({ ...byRef.get(j.ref)!, fit: j.fit }));
+      } else {
+        // Nothing fits: show the closest places in code order, and say so;
+        // an app that can't say so gets none (it would show them as matches).
+        // When places already shown were left out, the judge saw only the new
+        // ones, so the claim is "no new places", not "nothing nearby fits".
+        matched = false;
+        judging = "none-fit";
+        // An older app can't say "closest results" and would read an empty
+        // list as "nothing open nearby" (or "you've seen every open match"),
+        // which the judge can't claim (it saw only what Google returned, maybe
+        // at one price, and not the places already shown): Try again instead.
+        if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+        if (seenSome()) results = [];
+      }
     }
   }
 
-  // Without curation (skipped, or Gemini failed, e.g. 503 when overloaded),
-  // the price the guest asked for still steers the order (never filters).
-  if (curation !== "ok") results = priceFirst(results, intent.priceLevels, intent.distance === "near");
+  // Without a usable judgement, the extra search's places weren't checked
+  // against the craving (its query is looser): keep only the first search's.
+  // If only the extra search found any, "Try again" rather than an unchecked pick.
+  if (!judged && altOnly.size > 0) {
+    const first = results.filter((r) => !altOnly.has(r.placeId));
+    if (first.length === 0 && results.length > 0) return json(502, { error: "Search failed. Try again." });
+    results = first;
+  }
 
-  // Outcomes only (no craving, intent or places), to see how Gemini is doing.
-  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "excluded", excluded.size, "curate", curation, "results", results.length);
+  // Without a usable judgement (skipped or Gemini failed), code orders: the
+  // cuisine asked for first, then the price asked for (or the distance for
+  // "near"); Places order within. When nothing fit, the app says "these are
+  // the closest matches": the cuisine asked for, then the nearest.
+  if (!matched) results = closestOrder(results, intent);
+  else if (judging !== "ok") results = codeOrder(results, intent);
+
+  // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
+
+  // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
+  // closer place was found but already shown, it's "no new places" instead.
+  if (relativeTo && results.length === 0) {
+    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r));
+    // `compared` tells the app this server checked the card (an older one ignores `than`).
+    return json(200, betterSeen ? { results: [], intent, noNewPlaces: true, compared: true } : { results: [], intent, nothing: relativeTo, compared: true });
+  }
 
   // 4. Explain, from Places facts only.
-  results = results.map(({ types: _types, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
-  return json(200, noNewPlaces ? { results, intent, noNewPlaces } : { results, intent });
+  results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  // Nothing new fit, and the guest has seen others (see the judge step).
+  if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
+  const answerBody: Record<string, unknown> = { results, intent };
+  if (relativeTo) answerBody.compared = true;
+  if (noNewPlaces) answerBody.noNewPlaces = true;
+  if (!matched && results.length > 0) answerBody.matched = false;
+  return json(200, answerBody);
+}
+
+/** Nothing fit: the cuisine the intent names first, then nearest, then best rated. */
+export function closestOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
+  const type = intent.includedType;
+  const hasType = (r: RestaurantResult) => (type && (r.types ?? []).includes(type) ? 0 : 1);
+  return [...results].sort((a, b) =>
+    hasType(a) - hasType(b) || a.distanceMeters - b.distanceMeters || (b.rating ?? 0) - (a.rating ?? 0)
+  );
+}
+
+/** The cuisine the intent names first, then [priceFirst]; stable, so Places order holds within. */
+export function codeOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
+  const ordered = priceFirst(results, intent.priceLevels, intent.distance === "near");
+  const type = intent.includedType;
+  if (!type) return ordered;
+  const hasType = (r: RestaurantResult) => (r.types ?? []).includes(type) ? 0 : 1;
+  return [...ordered].sort((a, b) => hasType(a) - hasType(b));
 }
 
 /**
@@ -495,7 +739,7 @@ export function priceFirst(results: RestaurantResult[], priceLevels: number[], n
  * own chips applied in code ("cheaper" moves below the previous lowest
  * price, "closer" means near), so they still work while Gemini is down.
  */
-export function fallbackRefine(previous: Intent, input: SearchInput): Intent {
+export function fallbackRefine(previous: Intent, input: SearchInput): Intent | null {
   const word = input.query.trim().toLowerCase();
   if (word === "cheaper") {
     const lowest = previous.priceLevels.length > 0 ? Math.min(...previous.priceLevels) : null;
@@ -503,7 +747,14 @@ export function fallbackRefine(previous: Intent, input: SearchInput): Intent {
     return { ...previous, priceLevels };
   }
   if (word === "closer") return { ...previous, distance: "near" };
-  return { ...previous, textQuery: fallbackText(input) };
+  // New words Gemini didn't read could undo a name the guest left out ("Dave's
+  // is fine after all"): without Gemini, that can't be told apart, so
+  // "Try again" (null) rather than keep or drop the exclusion (TASK-006).
+  if ((previous.excludeNames ?? []).length > 0) return null;
+  // The previous craving's other search texts no longer describe this
+  // search, so they are dropped.
+  const { altQueries: _stale, ...kept } = previous;
+  return { ...kept, textQuery: fallbackText(input) };
 }
 
 /** The search text when Gemini didn't answer: the craving, or the previous text plus the refinement. */

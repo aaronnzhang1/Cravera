@@ -57,7 +57,20 @@ class SearchAnswer {
   /// search session (TASK-005): "no new places", not "nothing open".
   final bool noNewPlaces;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false});
+  /// False when nothing open fit the craving and [results] are only the
+  /// closest places (TASK-006): the app says so instead of passing them off
+  /// as matches.
+  final bool matched;
+
+  /// "cheaper" or "closer" when the guest asked for a place cheaper or closer
+  /// than the one on screen and none is open (TASK-006); otherwise null.
+  final String? nothing;
+
+  /// True when the server compared its places with the card for Cheaper /
+  /// Closer (an older server ignores the request and doesn't say this).
+  final bool compared;
+
+  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -325,7 +338,12 @@ class PlacesService {
       // An older server ignores `mode` and searches: that answer is the result.
       if (decoded['results'] is List) {
         return UnderstandAnswer(
-          legacy: SearchAnswer(parseResults(body), intent: intent, noNewPlaces: parseNoNewPlaces(body)),
+          legacy: SearchAnswer(
+            parseResults(body),
+            intent: intent,
+            noNewPlaces: parseNoNewPlaces(body),
+            matched: parseMatched(body),
+          ),
         );
       }
       return null;
@@ -348,6 +366,7 @@ class PlacesService {
     Map<String, Object?>? intent,
     bool intentUnderstood = false,
     Duration? timeLeft,
+    Map<String, Object?>? than,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
     // A 3xx answer is treated as a server failure below. (Browsers ignore
@@ -369,6 +388,10 @@ class PlacesService {
         if (intent != null) 'intentUnderstood': intentUnderstood,
         // What is left of the app's wait, so the server answers within it.
         'budgetMs': ?timeLeft?.inMilliseconds,
+        // This app shows "these are the closest matches" (TASK-006).
+        'closestOk': true,
+        // Cheaper / Closer than the place on screen (TASK-006).
+        'than': ?than,
       });
     final http.Response response;
     try {
@@ -391,6 +414,9 @@ class PlacesService {
           parseResults(body),
           intent: parseIntent(body),
           noNewPlaces: parseNoNewPlaces(body),
+          matched: parseMatched(body),
+          nothing: parseNothing(body),
+          compared: parseCompared(body),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -448,6 +474,39 @@ class PlacesService {
   }
 
   /// The `intent` object of a response body, or null.
+  /// False only when the server says nothing fit and these are the closest
+  /// places (TASK-006); an older server never says so.
+  static bool parseMatched(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
+    } on FormatException {
+      return true;
+    }
+  }
+
+  /// True when the server says it compared its places with the card.
+  static bool parseCompared(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> && decoded['compared'] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// "cheaper" or "closer" when the server says nothing cheaper or closer is open.
+  static String? parseNothing(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final nothing = decoded['nothing'];
+      return nothing == 'cheaper' || nothing == 'closer' ? nothing as String : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// True only when the server says every open match was already shown.
   static bool parseNoNewPlaces(String body) {
     try {

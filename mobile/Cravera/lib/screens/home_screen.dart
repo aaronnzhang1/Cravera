@@ -361,19 +361,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final text = Theme.of(context).textTheme;
     final failed = search.status == SearchStatus.failed;
     final expired = search.status == SearchStatus.expired || !search.isFresh;
+    // Cheaper / Closer found nothing that beats the card. Only what this
+    // search found (one page of Google's places), never "none is open".
+    final relative = search.nothingRelative ?? search.relativeMiss;
     final (title, detail) = expired
         ? ('These results are out of date.', 'Places may have closed since. Search again to see what is open now.')
         : search.queryTooLong
             ? ('That craving is too long.', 'Keep it under ${CravingSearch.maxQueryLength} characters and search again.')
             : failed
                 ? searchErrorText(search.error ?? PlacesSearchError.server)
+                : relative != null
+                    ? ("Couldn't find a $relative match.", 'Try other words, or search again.')
                 : search.noNewPlaces
-                    ? ('No new places for that.', 'You’ve seen every open match. Try other words.')
+                    ? ('No new matches found.', 'Try other words.')
                 : search.foundNothing
                     ? (search.messages.length > 1
                         ? ('Nothing open matched that nearby.', 'Try different words, or add more detail.')
                         : ('Nothing open matched “${search.query}” nearby.', 'Try different words, or add more detail.'))
-                    : ("That's every open match for “${search.query}” nearby.", 'Add something to narrow or change it.');
+                // Only what this search showed: it saw one page of Google's
+                // places (maybe at one price, maybe without its extra search),
+                // so never "every open match".
+                    : ('No more results from this search.', 'Add something to narrow or change it.');
     // Retrying only helps when the request itself was fine.
     final canRetry = expired || (failed && search.error != PlacesSearchError.rejected);
     // Out of matches (none, or all rejected): the concierge suggests ways on.
@@ -693,6 +701,37 @@ class _UnderstoodChip extends StatelessWidget {
 /// The pick, full screen: the photo as a hero, then the facts, refine chips
 /// and big No / Yes buttons in thumb reach. Every fact shown comes from
 /// Places; the reasons are built by the server from Places facts.
+/// Shown above the place when nothing open fit the craving and the server
+/// sent the closest places instead (TASK-006), so they aren't taken as matches.
+class _ClosestOnlyNote extends StatelessWidget {
+  /// "cheaper" or "closer" after those refines: the judge saw only the places
+  /// that beat the card, so no claim about everything open nearby.
+  final String? comparedTo;
+  const _ClosestOnlyNote({this.comparedTo});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.textMuted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              comparedTo == null
+                  ? "We didn't find an exact match. These are the closest results."
+                  : "This one is $comparedTo, but it may not fit your craving exactly.",
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PickView extends StatelessWidget {
   final Restaurant restaurant;
   final Uint8List? photo;
@@ -780,6 +819,10 @@ class _PickView extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (session.search.closestOnly) ...[
+                            _ClosestOnlyNote(comparedTo: session.search.comparedTo),
+                            const SizedBox(height: 12),
+                          ],
                           Text(
                             restaurant.name,
                             maxLines: 2,
@@ -846,7 +889,9 @@ class _PickView extends StatelessWidget {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            for (final (label, words) in refines) ...[
+                            // Cheaper compares with this place's price: without one, it can't (TASK-006).
+                            for (final (label, words) in refines)
+                              if (words != 'cheaper' || restaurant.priceLevel != null) ...[
                               ActionChip(label: Text(label), onPressed: () => onRefine(words)),
                               const SizedBox(width: 8),
                             ],
