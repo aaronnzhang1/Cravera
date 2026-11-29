@@ -542,6 +542,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
       const fitting = judgement.filter((j) => j.fit !== "none");
+      if (fitting.length === 0 && alt === "failed") {
+        // Nothing here fits, but the extra search that might have found a
+        // fit failed: "Try again", not "nothing open fits".
+        return json(502, { error: "Search failed. Try again." });
+      }
       if (fitting.length > 0) {
         // The fit label (never Google's text) goes with each place, so the
         // golden set can check it; the app doesn't show it.

@@ -270,6 +270,12 @@ test("a failed extra search when the first found only places already shown is re
   assert.equal(res.status, 502);
 });
 
+test("a failed extra search and nothing left that fits is retryable, not 'nothing fits'", async () => {
+  const g = fakeGoogle([places(place("a")), new Response("{}", { status: 500 })], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+  const res = await handle(search(omakase), env, g.fn);
+  assert.equal(res.status, 502);
+});
+
 test("a failed extra search keeps what the first one found", async () => {
   const g = fakeGoogle([places(place("a")), new Response("{}", { status: 500 })], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
   const res = await handle(search(omakase), env, g.fn);

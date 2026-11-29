@@ -17,6 +17,29 @@ const golden = JSON.parse(readFileSync(join(here, "golden.json"), "utf8"));
 const only = process.argv.slice(2);
 const cravings = golden.cravings.filter((c) => only.length === 0 || only.includes(c.id));
 
+/** Google's own text about a place, from place-details (what the full page shows). */
+async function googleText(placeId) {
+  const res = await fetch(`${env.SUPABASE_URL}/functions/v1/place-details`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: env.SUPABASE_PUBLISHABLE_KEY },
+    body: JSON.stringify({ placeId }),
+  });
+  if (!res.ok) return null;
+  const d = await res.json();
+  return [d.editorialSummary, d.reviewSummary?.text, ...(d.reviews ?? []).map((r) => r.text)].filter(Boolean).join(" \n ");
+}
+
+/** The evidence check, independent of the judge. */
+async function checkEvidence(c, body) {
+  if (!c.evidence) return null;
+  for (const r of (body.results ?? []).slice(0, c.top)) {
+    const text = await googleText(r.placeId);
+    if (text === null) return `no details for ${r.name}`;
+    if (!new RegExp(c.evidence, "i").test(text)) return `Google's text for ${r.name} doesn't mention ${c.evidence}`;
+  }
+  return null;
+}
+
 function check(c, body) {
   const results = body.results ?? [];
   if (results.length === 0) return "no results";
@@ -42,7 +65,7 @@ for (const c of cravings) {
     body: JSON.stringify({ query: c.query, ...golden.location, localHour: new Date().getHours() }),
   });
   const body = res.ok ? await res.json() : { results: [] };
-  const why = res.ok ? check(c, body) : `status ${res.status}`;
+  const why = res.ok ? (check(c, body) ?? await checkEvidence(c, body)) : `status ${res.status}`;
   if (!why) passed++;
   console.log(`${why ? "FAIL" : "PASS"} ${c.id}${why ? ` (${why})` : ""}${body.matched === false ? " [closest only]" : ""}`);
   for (const r of (body.results ?? []).slice(0, 3)) {
