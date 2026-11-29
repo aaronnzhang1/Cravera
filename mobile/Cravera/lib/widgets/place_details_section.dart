@@ -120,7 +120,10 @@ class TakePanel extends StatelessWidget {
               children: [
                 const Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accent),
                 const SizedBox(width: 6),
-                Text("Cravera's take", style: text.titleSmall?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700)),
+                // Wraps at large text sizes instead of running off the panel.
+                Flexible(
+                  child: Text("Cravera's take", style: text.titleSmall?.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700)),
+                ),
               ],
             ),
             const SizedBox(height: 6),
@@ -128,7 +131,9 @@ class TakePanel extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               isAi ? 'AI take, based on Google data and reviews' : 'Based on Google data',
-              style: text.labelSmall?.copyWith(color: AppColors.textMuted),
+              // Secondary, not muted: muted text on the tinted panel measured
+              // 4.39:1, under the 4.5:1 minimum for small text.
+              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],
         ),
@@ -363,7 +368,8 @@ class _PlacePageState extends State<PlacePage> {
         if (gallery.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 204,
+            // The photo plus room for its credit at the current text size.
+            height: _Thumb.height(context, gallery),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               // Only photos scrolled into view load: nothing ahead of time.
@@ -424,30 +430,61 @@ class _Thumb extends StatelessWidget {
   final PlacePageMedia media;
   const _Thumb({required this.photo, required this.media});
 
+  static const _width = 220.0;
+  static const _photoHeight = 150.0;
+
+  /// One credit line per author (Google requires each with the photo), the
+  /// first prefixed with "Photo:".
+  static List<String> _credits(DetailPhoto photo) =>
+      [for (final (i, a) in photo.authors.indexed) i == 0 ? 'Photo: ${a.name}' : a.name];
+
+  /// The gallery's height: the photo plus the tallest photo's complete
+  /// credits, wrapped at the current text size, each at least a 48 dp tap
+  /// target. Measured, never capped, so no author is ever cut off.
+  static double height(BuildContext context, List<DetailPhoto> photos) {
+    // The style the credit is drawn in (_LinkText), bold when the system asks.
+    var style = DefaultTextStyle.of(context).style.merge(Theme.of(context).textTheme.labelMedium);
+    if (MediaQuery.boldTextOf(context)) style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    var tallest = 0.0;
+    for (final photo in photos) {
+      var credits = 0.0;
+      for (final line in _credits(photo)) {
+        final painter = TextPainter(text: TextSpan(text: line, style: style), textDirection: direction, textScaler: scaler)
+          ..layout(maxWidth: _width);
+        credits += painter.height < 48 ? 48 : painter.height;
+        painter.dispose();
+      }
+      if (credits > tallest) tallest = credits;
+    }
+    return _photoHeight + tallest + 8;
+  }
+
   @override
   Widget build(BuildContext context) {
     media.loadGalleryPhoto(photo);
     final bytes = media.galleryPhoto(photo.name);
-    final author = photo.authors.isEmpty ? null : photo.authors.first;
+    final credits = _credits(photo);
     return SizedBox(
-      width: 220,
+      width: _width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              height: 150,
-              width: 220,
+              height: _photoHeight,
+              width: _width,
               color: AppColors.surface2,
               child: bytes == null
                   ? const Icon(Icons.restaurant_rounded, color: AppColors.textMuted)
                   : Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
             ),
           ),
-          // Google requires the author with the photo.
-          if (bytes != null && author != null)
-            _LinkText(label: 'Photo: ${photo.authors.map((a) => a.name).join(', ')}', uri: author.uri),
+          // Google requires each author with the photo, each linking to their page.
+          if (bytes != null)
+            for (final (i, author) in photo.authors.indexed) _LinkText(label: credits[i], uri: author.uri),
         ],
       ),
     );
@@ -486,7 +523,10 @@ class _ReviewTile extends StatelessWidget {
               Expanded(child: _LinkText(label: review.authorName, uri: review.authorUri, style: text.titleSmall)),
             ],
           ),
-          Row(
+          // Stars and date wrap onto two lines at large text sizes.
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (rating != null)
                 Semantics(
@@ -495,10 +535,8 @@ class _ReviewTile extends StatelessWidget {
                     child: Text('★' * rating.round() + '☆' * (5 - rating.round()), style: text.bodyMedium?.copyWith(color: AppColors.gold)),
                   ),
                 ),
-              if (review.relativeTime != null) ...[
-                const SizedBox(width: 8),
+              if (review.relativeTime != null)
                 Text(review.relativeTime!, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
-              ],
             ],
           ),
           const SizedBox(height: 4),
@@ -522,7 +560,8 @@ class _LinkText extends StatelessWidget {
     final base = style ?? Theme.of(context).textTheme.labelMedium;
     final link = uri == null ? null : Uri.tryParse(uri!);
     final body = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      // At least 48 x 48 dp, even for a short name such as a co-author's.
+      constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
       child: Align(
         alignment: Alignment.centerLeft,
         widthFactor: 1,
