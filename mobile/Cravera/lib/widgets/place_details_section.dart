@@ -442,7 +442,9 @@ class _Thumb extends StatelessWidget {
   /// credits, wrapped at the current text size, each at least a 48 dp tap
   /// target. Measured, never capped, so no author is ever cut off.
   static double height(BuildContext context, List<DetailPhoto> photos) {
-    final style = Theme.of(context).textTheme.labelMedium;
+    // The style the credit is drawn in (_LinkText), bold when the system asks.
+    var style = DefaultTextStyle.of(context).style.merge(Theme.of(context).textTheme.labelMedium);
+    if (MediaQuery.boldTextOf(context)) style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     var tallest = 0.0;

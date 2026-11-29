@@ -196,9 +196,13 @@ void main() {
     expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
   });
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets('the loaded card and its full page meet the accessibility guidelines at ${scale}x text', (tester) async {
+  for (final (scale, bold) in [(1.0, false), (2.0, false), (2.0, true)]) {
+    testWidgets('the loaded card and its full page meet the accessibility guidelines at ${scale}x text${bold ? ', Bold Text' : ''}', (tester) async {
       final handle = tester.ensureSemantics();
+      if (bold) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(boldText: true);
+        addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      }
       await _card(tester, (_) => _full);
       if (scale != 1) {
         tester.view.physicalSize = const Size(320, 568);
