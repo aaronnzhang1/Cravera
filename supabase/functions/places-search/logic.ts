@@ -148,6 +148,8 @@ export type RestaurantResult = {
    * removed before the answer is sent and never logged.
    */
   evidence?: { summary: string | null; reviews: string[] };
+  /** Gemini's fit when the judge step ran and kept this place (TASK-006); a label only. */
+  fit?: "strong" | "partial";
 };
 
 export type Env = {
@@ -327,8 +329,9 @@ function snippet(value: unknown, max: number): string | null {
 
 /** What Google says about a place, for the judge step only. */
 export function evidenceOf(p: Record<string, unknown>): { summary: string | null; reviews: string[] } {
+  // editorialSummary is { text }; reviewSummary nests it: { text: { text } }.
   const summary = snippet(p.editorialSummary, MAX_SUMMARY) ??
-    snippet((p.reviewSummary as { text?: unknown })?.text !== undefined ? p.reviewSummary : null, MAX_SUMMARY);
+    snippet((p.reviewSummary as { text?: unknown })?.text, MAX_SUMMARY);
   const reviews = Array.isArray(p.reviews)
     ? p.reviews
       .map((r) => snippet((r as { text?: unknown })?.text, MAX_REVIEW_SNIPPET) ?? snippet((r as { originalText?: unknown })?.originalText, MAX_REVIEW_SNIPPET))
@@ -500,7 +503,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       price === "filter",
     );
     alt = more ? "ok" : "failed";
-    // A failed extra search keeps what the first one found.
+    // A failed extra search keeps what the first one found; with nothing
+    // found, it can't say "nothing open": let the app offer Try again.
+    if (!more && found.length === 0) return json(502, { error: "Search failed. Try again." });
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
       found = [...found, ...wanted(more.results).filter((r) => !have.has(r.placeId))];
@@ -534,9 +539,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     judging = judgement ? "ok" : "fallback";
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
-      const fitting = judgement.filter((j) => j.fit !== "none").map((j) => byRef.get(j.ref)!);
+      const fitting = judgement.filter((j) => j.fit !== "none");
       if (fitting.length > 0) {
-        results = fitting;
+        // The fit label (never Google's text) goes with each place, so the
+        // golden set can check it; the app doesn't show it.
+        results = fitting.map((j) => ({ ...byRef.get(j.ref)!, fit: j.fit }));
       } else {
         // Nothing fits: show the closest places in code order, and say so.
         matched = false;

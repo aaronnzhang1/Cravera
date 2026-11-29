@@ -24,6 +24,7 @@ function check(c, body) {
   const re = (s) => new RegExp(s, "i");
   if (c.matched && body.matched === false) return "answer says nothing fit";
   for (const r of top) {
+    if (c.fit && r.fit !== c.fit) return `fit "${r.fit ?? "not judged"}" of ${r.name}`;
     const cuisine = r.cuisine ?? "";
     if (c.cuisine && !re(c.cuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
     if (c.notCuisine && re(c.notCuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
@@ -45,7 +46,7 @@ for (const c of cravings) {
   if (!why) passed++;
   console.log(`${why ? "FAIL" : "PASS"} ${c.id}${why ? ` (${why})` : ""}${body.matched === false ? " [closest only]" : ""}`);
   for (const r of (body.results ?? []).slice(0, 3)) {
-    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km`);
+    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km${r.fit ? ` | ${r.fit}` : ""}`);
   }
 }
 console.log(`${passed}/${cravings.length} passed, ${new Date().toLocaleString()}`);

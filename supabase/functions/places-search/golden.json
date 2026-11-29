@@ -1,10 +1,10 @@
 {
-  "about": "TASK-006 golden set: real cravings with checks on the live answer (top 3 results unless noted). Run by hand with golden.mjs; each craving spends 1-2 Places calls. San Francisco, 5 km. Checks look only at what the answer shows (cuisine, name, price, matched).",
+  "about": "TASK-006 golden set: real cravings with checks on the live answer (top 3 results unless noted). Run by hand with golden.mjs; each craving spends 1-2 Places calls. San Francisco, 5 km. Checks look only at what the answer carries (cuisine, name, price, matched, and the judge's fit label); fit: strong means every checked place must be judged a strong fit (a server without the judge step fails it).",
   "location": { "latitude": 37.7749, "longitude": -122.4194, "radiusMeters": 5000 },
   "cravings": [
-    { "id": "omakase", "query": "omakase", "top": 3, "cuisine": "sushi|japanese|omakase", "matched": true },
+    { "id": "omakase", "query": "omakase", "top": 1, "cuisine": "sushi|japanese|omakase", "matched": true, "fit": "strong" },
     { "id": "thai", "query": "thai food", "top": 3, "cuisine": "thai" },
-    { "id": "like-daves", "query": "something exactly like daves, nashville chicken and fries to bring home", "top": 3, "notCuisine": "bar|pub|saloon|lounge", "cuisine": "chicken|fast food|american|southern|hamburger|restaurant" },
+    { "id": "like-daves", "query": "something exactly like daves, nashville chicken and fries to bring home", "top": 1, "notCuisine": "bar|pub|saloon|lounge", "cuisine": "chicken|fast food|american|southern|hamburger|restaurant", "fit": "strong" },
     { "id": "not-daves", "query": "nashville hot chicken but not daves", "top": 20, "notName": "dave'?s" },
     { "id": "cheap-tacos", "query": "cheap late-night tacos", "top": 3, "cuisine": "mexican|taco", "maxPrice": 2 },
     { "id": "cozy-ramen", "query": "cozy ramen nearby", "top": 3, "cuisine": "ramen|japanese|noodle" },

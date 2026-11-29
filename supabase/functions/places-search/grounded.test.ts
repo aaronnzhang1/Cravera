@@ -98,6 +98,25 @@ test("review text goes only to the judge step: never into the answer or the logs
   assert.ok(judged.includes("twelve-course") && judged.includes("Intimate counter"), "the judge step reads them");
 });
 
+test("Google's review summary reaches the judge when there is no description", async () => {
+  const g = fakeGoogle(
+    [places(...many(THIN_RESULTS, { reviewSummary: { text: { text: "Guests love the omakase counter." } } }))],
+    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
+  );
+  await handle(search(omakase), env, g.fn);
+  const sent = JSON.parse(String(g.geminiCalls()[0].body.input)).candidates[0];
+  assert.equal(sent.summary, "Guests love the omakase counter.");
+});
+
+test("kept places carry the judge's fit label, never its reasons or Google's text", async () => {
+  const g = fakeGoogle(
+    [places(...many(THIN_RESULTS))],
+    [geminiAnswer({ order: [{ ref: "c2", fit: "strong" }, { ref: "c1", fit: "partial" }, { ref: "c3", fit: "none" }, { ref: "c4", fit: "none" }, { ref: "c5", fit: "none" }] })],
+  );
+  const body = await (await handle(search(omakase), env, g.fn)).json();
+  assert.deepEqual(body.results.map((r: { fit: string }) => r.fit), ["strong", "partial"]);
+});
+
 test("review snippets are cut short and at most 3 per place", async () => {
   const long = "word ".repeat(200);
   const g = fakeGoogle(
@@ -223,6 +242,14 @@ test("never more than 2 Places calls: no extra search after the relaxed price re
   const body = await (await handle(search({ ...omakase, priceLevels: [1] }), env, g.fn)).json();
   assert.equal(g.placesCalls().length, 2);
   assert.equal(body.results.length, 1);
+});
+
+test("a failed extra search after an empty first search is a retryable error, not 'nothing open'", async () => {
+  for (const failure of [new Response("{}", { status: 500 }), new Error("TimeoutError")]) {
+    const g = fakeGoogle([places(), failure], []);
+    const res = await handle(search(omakase), env, g.fn);
+    assert.equal(res.status, 502);
+  }
 });
 
 test("a failed extra search keeps what the first one found", async () => {
