@@ -82,6 +82,26 @@ void main() {
     expect(find.text('Example Spicy Ramen'), findsOneWidget);
   });
 
+  testWidgets('while searching, Cravera shows what it understood, before any place', (tester) async {
+    final gate = Completer<List<Restaurant>>();
+    final places = FakePlaces((_) => gate.future)
+      ..understandAnswer = (_) => (
+            intent: const {'textQuery': 'cozy ramen', 'includedType': 'ramen_restaurant', 'priceLevels': [1, 2], 'distance': 'near', 'wants': ['cozy'], 'avoids': []},
+            understood: true,
+          );
+    await _homeWith(tester, places);
+    await _searchFor(tester, 'cozy ramen');
+    for (final label in ['ramen', 'cozy', r'$–$$', 'nearby']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.bySemanticsLabel(RegExp('Cravera understood: ramen')), findsOneWidget);
+    expect(find.text('Test Noodle House'), findsNothing, reason: 'no place facts before Places answers');
+    gate.complete([_place('a', 'Test Noodle House')]);
+    await _settle(tester);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+    expect(find.text('nearby'), findsNothing);
+  });
+
   testWidgets('the card shows the server reasons for the pick, only when there are some', (tester) async {
     final matched = Restaurant(
       placeId: 'm',

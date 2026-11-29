@@ -242,7 +242,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         fit: StackFit.expand,
         children: [
           FloatingCards(key: _floatingCardsKey),
-          const Center(child: _LoadingView()),
+          Center(
+            child: _LoadingView(
+              understanding: AppSessionScope.of(context).search.understanding,
+              understood: AppSessionScope.of(context).search.understood,
+            ),
+          ),
         ],
       ),
     );
@@ -553,7 +558,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 // ---------------------------------------------------------------------------
 
 class _LoadingView extends StatefulWidget {
-  const _LoadingView();
+  /// True until the server has read the craving (the first step).
+  final bool understanding;
+
+  /// What Cravera understood, as labels; empty when it went by the guest's
+  /// own words; null before it knows.
+  final List<String>? understood;
+  const _LoadingView({required this.understanding, required this.understood});
   @override
   State<_LoadingView> createState() => _LoadingViewState();
 }
@@ -561,16 +572,32 @@ class _LoadingView extends StatefulWidget {
 /// Shows the concierge working through its steps, so the wait explains itself.
 class _LoadingViewState extends State<_LoadingView> {
   static const _steps = ['Understanding your craving', "Checking what's open nearby", 'Choosing your best match'];
+  /// Steps finished. The first finishes when the craving has really been
+  /// read; the others follow on a timer while the search runs.
   int _done = 0;
+  bool _advancing = false;
 
   @override
   void initState() {
     super.initState();
+    if (!widget.understanding) _start();
+  }
+
+  @override
+  void didUpdateWidget(_LoadingView old) {
+    super.didUpdateWidget(old);
+    if (!widget.understanding) _start();
+  }
+
+  void _start() {
+    if (_advancing) return;
+    _advancing = true;
+    _done = 1;
     _advance();
   }
 
   Future<void> _advance() async {
-    while (mounted && _done < _steps.length) {
+    while (mounted && _done < _steps.length - 1) {
       await Future<void>.delayed(const Duration(milliseconds: 850));
       if (!mounted) return;
       setState(() => _done++);
@@ -618,7 +645,42 @@ class _LoadingViewState extends State<_LoadingView> {
                   ],
                 ),
               ),
+          // What Cravera understood (TASK-UI-4): from the server's reading of
+          // the craving only, never place data, shown once it is known.
+          if (widget.understood case final labels? when labels.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              label: 'Cravera understood: ${labels.join(', ')}',
+              excludeSemantics: true,
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [for (final l in labels) _UnderstoodChip(label: l)],
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _UnderstoodChip extends StatelessWidget {
+  final String label;
+  const _UnderstoodChip({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppColors.accentSoft,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.textPrimary)),
       ),
     );
   }

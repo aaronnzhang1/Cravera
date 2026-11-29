@@ -271,6 +271,43 @@ class PlacesService {
   static const defaultTimeout = Duration(seconds: 15);
   final Duration timeout;
 
+  /// How long the "understand" step may take before the app searches without it.
+  static const understandTimeout = Duration(seconds: 6);
+
+  /// Asks the server only to read the craving (TASK-UI-4), so the app can
+  /// show what Cravera understood while it searches. Returns the server's
+  /// intent and whether Gemini read it (false: the guest's own words), or
+  /// null on any failure: the search then runs without it, as before.
+  Future<({Map<String, Object?> intent, bool understood})?> understand({
+    required String query,
+    required SearchLocation near,
+    Map<String, Object?>? previousIntent,
+    int? localHour,
+  }) async {
+    final request = http.Request('POST', endpoint)
+      ..followRedirects = false
+      ..headers.addAll({'Content-Type': 'application/json', 'apikey': publishableKey})
+      ..body = jsonEncode({
+        'mode': 'understand',
+        'query': query,
+        'latitude': near.latitude,
+        'longitude': near.longitude,
+        'previousIntent': ?previousIntent,
+        'localHour': ?localHour,
+      });
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(understandTimeout);
+      if (response.statusCode != 200) return null;
+      final body = utf8.decode(response.bodyBytes);
+      final intent = parseIntent(body);
+      final decoded = jsonDecode(body);
+      if (intent == null || decoded is! Map<String, dynamic>) return null;
+      return (intent: intent, understood: decoded['understood'] == true);
+    } on Exception {
+      return null;
+    }
+  }
+
   /// Returns open restaurants for [query] around [near], best match first.
   /// Empty results mean nothing matched. When refining, [previousIntent] is
   /// the intent of the search being refined. [localHour] (0-23) lets the
@@ -282,6 +319,7 @@ class PlacesService {
     Map<String, Object?>? previousIntent,
     int? localHour,
     List<String>? excludePlaceIds,
+    Map<String, Object?>? intent,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
     // A 3xx answer is treated as a server failure below. (Browsers ignore
@@ -297,6 +335,8 @@ class PlacesService {
         'previousIntent': ?previousIntent,
         'localHour': ?localHour,
         'excludePlaceIds': ?excludePlaceIds,
+        // The intent from [understand], so the server doesn't ask Gemini twice.
+        'intent': ?intent,
       });
     final http.Response response;
     try {

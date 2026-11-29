@@ -375,6 +375,8 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       return;
     }
     _status = SearchStatus.loading;
+    _understood = null;
+    _understanding = true;
     notifyListeners();
 
     final service = places;
@@ -382,8 +384,16 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _fail(PlacesSearchError.notConfigured);
       return;
     }
+    // 1. What Cravera understood, shown while it searches (TASK-UI-4). Any
+    //    failure: search without it, as before.
+    final read = await service.understand(query: send, near: near, previousIntent: previous, localHour: _now().hour);
+    if (request != _request) return;
+    _understanding = false;
+    _understood = read != null && read.understood ? understoodLabels(read.intent) : const [];
+    notifyListeners();
     try {
       final answer = await service.search(
+        intent: read?.intent,
         query: send,
         near: near,
         radiusMeters: radiusMeters,
@@ -411,6 +421,15 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     _loadPhoto();
     openDetails(); // TASK-UI-4: each place shown loads its details by itself
   }
+
+  /// True while Cravera is reading the craving (the first loading step).
+  bool get understanding => _status == SearchStatus.loading && _understanding;
+  bool _understanding = false;
+
+  /// What Cravera understood, as short labels ("ramen", "cozy", "nearby"),
+  /// once read; empty when it fell back to the guest's own words; null before.
+  List<String>? get understood => _status == SearchStatus.loading ? _understood : null;
+  List<String>? _understood;
 
   /// "No": shows the next result from the same answer, without a request.
   void next() {
@@ -516,4 +535,27 @@ class DetailsLoad {
   /// Set when [status] is [DetailsStatus.loaded].
   final PlaceDetails? details;
   const DetailsLoad(this.status, [this.details]);
+}
+
+/// Short labels for what the server understood: cuisine, wishes, what to
+/// avoid, price and distance. Never the search text (the server keeps that
+/// for Places only) and never place data: only the validated intent fields.
+List<String> understoodLabels(Map<String, Object?> intent) {
+  final labels = <String>[];
+  final type = intent['includedType'];
+  if (type is String && type.endsWith('_restaurant')) {
+    labels.add(type.substring(0, type.length - '_restaurant'.length).replaceAll('_', ' '));
+  }
+  for (final w in intent['wants'] is List ? intent['wants'] as List : const []) {
+    if (w is String && w.isNotEmpty) labels.add(w);
+  }
+  for (final a in intent['avoids'] is List ? intent['avoids'] as List : const []) {
+    if (a is String && a.isNotEmpty) labels.add('no $a');
+  }
+  final levels = [for (final l in intent['priceLevels'] is List ? intent['priceLevels'] as List : const []) if (l is int && l >= 1 && l <= 4) l]..sort();
+  if (levels.isNotEmpty) {
+    labels.add(levels.first == levels.last ? r'$' * levels.first : '${r'$' * levels.first}–${r'$' * levels.last}');
+  }
+  if (intent['distance'] == 'near') labels.add('nearby');
+  return labels.take(6).toList();
 }
