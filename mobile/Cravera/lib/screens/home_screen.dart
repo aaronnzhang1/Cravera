@@ -891,7 +891,6 @@ class _PickView extends StatelessWidget {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              flex: 2,
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 56),
                                 child: FilledButton.icon(

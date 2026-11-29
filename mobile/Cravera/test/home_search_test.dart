@@ -196,6 +196,8 @@ void main() {
     }
     final yesBottom = tester.getBottomLeft(find.text("Let's go")).dy;
     expect(yesBottom, lessThanOrEqualTo(568 - 34), reason: 'above the home indicator');
+    expect(tester.getSize(find.text('Not this')).height, tester.getSize(find.text("Let's go")).height,
+        reason: 'neither label wraps on a small phone');
   });
 
   testWidgets('"Narrow it down" fits with the keyboard open on a short sideways phone', (tester) async {
