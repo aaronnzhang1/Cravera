@@ -79,6 +79,24 @@ async function capturingLogs<T>(run: () => Promise<T>): Promise<{ value: T; logs
 
 const many = (n: number, extra: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => place(`p${i}`, extra));
 
+test("reading the craving: up to 4 s in the understand-only call, 3 s inside the whole search", async () => {
+  const timeouts: number[] = [];
+  const fn = async (url: string, init: RequestInit) => {
+    if (url === GEMINI_URL) {
+      const signal = init.signal as AbortSignal;
+      const started = Date.now();
+      await new Promise((resolve) => signal.addEventListener("abort", resolve));
+      timeouts.push(Date.now() - started);
+      throw signal.reason;
+    }
+    return places(...many(THIN_RESULTS));
+  };
+  await handle(request({ query: "omakase", ...here, mode: "understand" }), env, fn);
+  await handle(request({ query: "omakase", ...here }), env, fn);
+  assert.ok(timeouts[0] >= 3500 && timeouts[0] < 4500, `understand-only waited ${timeouts[0]} ms`);
+  assert.ok(timeouts[1] >= 2500 && timeouts[1] < 3500, `the whole search waited ${timeouts[1]} ms, leaving Places its 8 s`);
+});
+
 test("search asks Places for the summaries and reviews", () => {
   for (const f of ["places.editorialSummary", "places.reviewSummary", "places.reviews"]) assert.ok(FIELD_MASK.split(",").includes(f), f);
 });

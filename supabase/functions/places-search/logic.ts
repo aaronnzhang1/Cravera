@@ -20,6 +20,7 @@ import {
   MAX_SUMMARY,
   nameKey,
   understand,
+  UNDERSTAND_TIMEOUT_MS,
   validateIntent,
 } from "./gemini.ts";
 
@@ -442,7 +443,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Places call; falls back to the guest's words like the full search does.
   if (input.mode === "understand") {
     const quick = Math.min(left(), UNDERSTAND_BUDGET_MS);
-    const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick) : null;
+    const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick, UNDERSTAND_TIMEOUT_MS) : null;
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
     console.log("places-search: understand-only", gemini ? (read ? "ok" : "fallback") : "off");

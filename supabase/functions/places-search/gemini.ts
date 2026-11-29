@@ -23,8 +23,9 @@ export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const GEMINI_TIMEOUT_MS = 3000;
 /**
  * Reading a craving (TASK-006): the longer prompt took over 3 s about 2 in 5
- * times live (2026-11-29 01:5x PST), so it gets the understand step's whole
- * 4 s (logic.ts UNDERSTAND_BUDGET_MS); the caller may still give less.
+ * times live (2026-11-29 01:5x PST), so the understand-only call (the app's
+ * first step) gets its whole 4 s (logic.ts UNDERSTAND_BUDGET_MS). The
+ * one-call search keeps 3 s, so Places keeps its 8 s within the 11 s budget.
  */
 export const UNDERSTAND_TIMEOUT_MS = 4000;
 
@@ -368,13 +369,15 @@ export async function understand(
   previous: Intent | null,
   localHour: number | null,
   timeoutMs: number,
+  /** UNDERSTAND_TIMEOUT_MS for the understand-only call; the whole search keeps 3 s for Places' sake. */
+  maxTimeoutMs = GEMINI_TIMEOUT_MS,
 ): Promise<Intent | null> {
   const input = JSON.stringify({
     craving: query,
     previousIntent: previous,
     localHour,
   });
-  const raw = await callGemini(config, UNDERSTAND_SYSTEM, input, INTENT_SCHEMA, 600, timeoutMs, UNDERSTAND_TIMEOUT_MS) as Record<string, unknown> | null;
+  const raw = await callGemini(config, UNDERSTAND_SYSTEM, input, INTENT_SCHEMA, 600, timeoutMs, maxTimeoutMs) as Record<string, unknown> | null;
   if (raw && raw.includedType === "none") raw.includedType = null;
   return validateIntent(raw);
 }
