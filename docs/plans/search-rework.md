@@ -42,6 +42,10 @@ Tick a box only after checking it with real data (the live function or the runni
 - [ ] **In the app** on `Pixel_10_Pro` with real data: "omakase", "something like Dave's but not Dave's", "thai food" and one refine each, with what was shown recorded here.
 - [ ] `flutter analyze`, `flutter test` and the function tests pass; `places-search` deployed only with the maintainer's OK.
 
+## Golden set results
+
+- **Baseline, before the change** (live `places-search` = `main`, 2026-11-29 01:44 PST, San Francisco; night, so few places open): **7/12**. Failed: omakase (top pick Coco EdoMae sushi, not judged), like-daves (Krispy Krunchy Chicken, not judged), cozy-ramen (The Public Izakaya in the top 3), vegan-brunch (HINODEYA Ramen first), dim-sum (Cocobang, Korean, in the top 3). Passed: thai, not-daves, cheap-tacos, pho, pizza-slice, korean-bbq, gym (top pick Mel's Drive-In; 7-Eleven at 2 and 3).
+
 ## Costs (check before building)
 
 - Adding `reviews`/`reviewSummary` moves Text Search to Google's **Enterprise + Atmosphere** SKU (search already uses Enterprise). The free amount is about 1,000 a month per SKU (pricing list read 2026-11-27; recheck). The daily quota of 50 stays the hard cap.
