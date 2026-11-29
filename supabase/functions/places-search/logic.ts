@@ -51,6 +51,11 @@ const UPSTREAM_TIMEOUT_MS = 8000;
  */
 export const REQUEST_BUDGET_MS = 11_000;
 const MIN_CURATE_MS = 1500;
+/**
+ * The "understand" step on its own (TASK-UI-4): shown while the search runs,
+ * so it answers fast or falls back to the guest's own words.
+ */
+export const UNDERSTAND_BUDGET_MS = 4000;
 /** Time kept for the relaxed Places retry after a priced search finds nothing. */
 const MIN_RETRY_MS = 2000;
 /** "Close by" when the place is within this. */
@@ -72,6 +77,31 @@ export type SearchInput = {
   previousIntent: Intent | null;
   /** The guest's local hour (0-23), so "late-night" or "breakfast" make sense. */
   localHour: number | null;
+  /**
+   * "understand": only read the craving and return the intent (no Places
+   * call), so the app can show it while it searches. "search" (default):
+   * the whole search.
+   */
+  mode: "understand" | "search";
+  /**
+   * How long the app will still wait for this answer, in milliseconds (its
+   * own deadline after the understand step). Untrusted, so it can only
+   * shorten [REQUEST_BUDGET_MS], never lengthen it.
+   */
+  budgetMs: number | null;
+  /**
+   * The intent this search was understood as, from a previous "understand"
+   * answer the app passes back, so it isn't asked for twice. Untrusted:
+   * validated like [previousIntent]; it only steers the Places text, type and
+   * price, which the caller already controls through [query].
+   */
+  understoodIntent: Intent | null;
+  /**
+   * Whether Gemini read [understoodIntent] (false: it is the fallback of the
+   * guest's own words). Untrusted, but it can only save work: false skips
+   * Gemini (no second reading, no curation), as the one-call search does.
+   */
+  intentUnderstood: boolean;
 };
 
 export type RestaurantResult = {
@@ -145,7 +175,11 @@ export function parseInput(body: unknown): SearchInput | string {
   const excludePlaceIds = Array.isArray(b.excludePlaceIds)
     ? [...new Set(b.excludePlaceIds.filter((id): id is string => typeof id === "string" && PLACE_ID.test(id)))].slice(-MAX_EXCLUDED)
     : [];
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds };
+  const mode = b.mode === "understand" ? "understand" : "search";
+  const budgetMs = typeof b.budgetMs === "number" && Number.isFinite(b.budgetMs) && b.budgetMs > 0 ? b.budgetMs : null;
+  const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
+  const intentUnderstood = b.intentUnderstood === true;
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs };
 }
 
 function wrapLongitude(lng: number): number {
@@ -345,17 +379,38 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (typeof input === "string") return json(400, { error: input });
 
   const now = env.now ?? Date.now;
-  const deadline = now() + REQUEST_BUDGET_MS;
+  // The app's remaining wait (minus a second for the network) can only shorten the budget.
+  const budget = input.budgetMs === null ? REQUEST_BUDGET_MS : Math.min(REQUEST_BUDGET_MS, Math.max(0, input.budgetMs - 1000));
+  const deadline = now() + budget;
   const left = () => deadline - now();
   const gemini: GeminiConfig | null = env.geminiKey
     ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
 
-  // 1. Understand. Without Gemini, or if it fails, use the raw text; when
-  //    refining, the new words always fit and the previous text is shortened.
-  const understood = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null;
+  // "understand" mode: only the intent, shown while the app searches. No
+  // Places call; falls back to the guest's words like the full search does.
+  if (input.mode === "understand") {
+    const quick = Math.min(left(), UNDERSTAND_BUDGET_MS);
+    const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick) : null;
+    const intent = read ??
+      (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
+    console.log("places-search: understand-only", gemini ? (read ? "ok" : "fallback") : "off");
+    // `mode` marks this as an understand-only answer (an older server would
+    // have answered with a whole search instead).
+    return json(200, { mode: "understand", intent, understood: read !== null });
+  }
+
+  // 1. Understand, unless the app already did (and sends that intent back).
+  //    Without Gemini, or if it fails, use the raw text; when refining, the
+  //    new words always fit and the previous text is shortened.
+  //    A fallback intent from the app is used as is, without Gemini (as when
+  //    the one-call search falls back).
+  const given = input.understoodIntent;
+  const understood = given
+    ? (input.intentUnderstood ? given : null)
+    : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
   // A refine that falls back keeps the previous (validated) filters.
-  const intent = understood ??
+  const intent = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
 
   // 2. Search: the intent's text, with its price levels when it has any.
@@ -414,7 +469,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (curation !== "ok") results = priceFirst(results, intent.priceLevels, intent.distance === "near");
 
   // Outcomes only (no craving, intent or places), to see how Gemini is doing.
-  console.log("places-search: understand", gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "excluded", excluded.size, "curate", curation, "results", results.length);
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "excluded", excluded.size, "curate", curation, "results", results.length);
 
   // 4. Explain, from Places facts only.
   results = results.map(({ types: _types, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));

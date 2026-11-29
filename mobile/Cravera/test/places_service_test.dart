@@ -45,6 +45,63 @@ Future<PlacesSearchError?> errorFor(MockClient client) async {
 }
 
 void main() {
+  group('understand (TASK-UI-4 two-step search)', () {
+    const at = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+    const intent = {'textQuery': 'ramen', 'includedType': null, 'priceLevels': <int>[], 'distance': 'any', 'wants': <String>[], 'avoids': <String>[]};
+
+    test('sends mode understand and reads the marked answer', () async {
+      late Map<String, dynamic> sent;
+      final service = serviceWith(MockClient((request) async {
+        sent = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'mode': 'understand', 'intent': intent, 'understood': true}), 200);
+      }));
+      final answer = await service.understand(query: 'ramen', near: at, radiusMeters: 1000, excludePlaceIds: ['x']);
+      expect(sent['mode'], 'understand');
+      expect(sent['radiusMeters'], 1000, reason: 'an older server searching on this call uses the right radius');
+      expect(sent['excludePlaceIds'], ['x']);
+      expect(answer?.understood, isTrue);
+      expect(answer?.intent?['textQuery'], 'ramen');
+      expect(answer?.legacy, isNull);
+    });
+
+    test("an older server's whole search answer comes back as that answer", () async {
+      final service = serviceWith(MockClient((request) async => http.Response(
+            jsonEncode({
+              'intent': intent,
+              'results': [
+                {'placeId': 'a', 'name': 'Test Place a', 'latitude': 10.0, 'longitude': 20.0, 'distanceMeters': 100},
+              ],
+            }),
+            200,
+          )));
+      final answer = await service.understand(query: 'ramen', near: at);
+      expect(answer?.legacy?.results.map((r) => r.placeId), ['a']);
+      expect(answer?.intent, isNull);
+    });
+
+    test('any failure is null (the search then runs on its own)', () async {
+      for (final status in [400, 401, 500, 502]) {
+        final service = serviceWith(MockClient((request) async => http.Response('{}', status)));
+        expect(await service.understand(query: 'ramen', near: at), isNull, reason: '$status');
+      }
+      final broken = serviceWith(MockClient((request) async => http.Response('not json', 200)));
+      expect(await broken.understand(query: 'ramen', near: at), isNull);
+      final offline = serviceWith(MockClient((request) async => throw http.ClientException('offline')));
+      expect(await offline.understand(query: 'ramen', near: at), isNull);
+    });
+
+    test('search sends the understood intent and what is left of the wait', () async {
+      late Map<String, dynamic> sent;
+      final service = serviceWith(MockClient((request) async {
+        sent = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'results': [], 'intent': intent}), 200);
+      }));
+      await service.search(query: 'ramen', near: at, intent: intent, timeLeft: const Duration(seconds: 9));
+      expect(sent['intent'], intent);
+      expect(sent['budgetMs'], 9000);
+    });
+  });
+
   detailsTests();
   test('a long refined craving sends its most recent part, within the limit', () {
     final long = '${'tacos ' * 40}no seafood please';

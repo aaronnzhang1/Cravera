@@ -692,3 +692,101 @@ test("recorded live intents read the craving sensibly", () => {
   assert.equal(i("tacos + cheaper").textQuery, i("tacos").textQuery);
   assert.deepEqual(i("tacos + no seafood").avoids, ["seafood"]);
 });
+
+// --- two-step search (TASK-UI-4): understand first, shown while searching ---
+
+test("understand mode: one Gemini call, no Places call, the validated intent back", async () => {
+  const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
+  const res = await handle(request({ query: "gym food", ...here, mode: "understand" }), env, g.fn);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { mode: "understand", intent: gymIntent, understood: true });
+  assert.equal(g.placesCalls().length, 0);
+  assert.equal(g.geminiCalls().length, 1);
+});
+
+test("understand mode falls back to the guest's words (no Places call), and keeps refine filters", async () => {
+  const down = fakeGoogle([], [new Response("", { status: 503 })]);
+  const res = await handle(request({ query: "tacos", ...here, mode: "understand" }), env, down.fn);
+  assert.deepEqual(await res.json(), {
+    mode: "understand",
+    intent: { textQuery: "tacos", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] },
+    understood: false,
+  });
+  assert.equal(down.placesCalls().length, 0);
+
+  const off = fakeGoogle([], []);
+  const refined = await (await handle(request({ query: "no seafood", ...here, mode: "understand", previousIntent: gymIntent }), { ...env, geminiKey: undefined }, off.fn)).json();
+  assert.equal(refined.understood, false);
+  assert.deepEqual(refined.intent.priceLevels, gymIntent.priceLevels, "a refine that falls back keeps the previous filters");
+  assert.equal(off.calls.length, 0);
+});
+
+test("understand mode still needs the publishable key and a valid body", async () => {
+  const g = fakeGoogle([], []);
+  const noKey = new Request("http://localhost/places-search", { method: "POST", body: JSON.stringify({ query: "x", ...here, mode: "understand" }) });
+  assert.equal((await handle(noKey, env, g.fn)).status, 401);
+  assert.equal((await handle(request({ query: "", ...here, mode: "understand" }), env, g.fn)).status, 400);
+  assert.equal(g.calls.length, 0);
+});
+
+test("a search with the understood intent doesn't ask Gemini again; Places gets that intent", async () => {
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2" }] })]);
+  const res = await handle(request({ query: "gym food", ...here, intent: gymIntent, intentUnderstood: true }), env, g.fn);
+  const body = await res.json();
+  assert.equal(g.geminiCalls().length, 1, "only curation");
+  assert.ok(String(g.geminiCalls()[0].body.system_instruction ?? JSON.stringify(g.geminiCalls()[0].body)).includes("rank"), "the one call is curation");
+  assert.equal(g.placesCalls()[0].body.textQuery, "healthy protein bowls");
+  assert.deepEqual(body.intent, gymIntent);
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["b", "a"]);
+});
+
+test("injection: an understood intent from the app can't turn off open-now, widen the box or leave restaurants", async () => {
+  const hijacked = { ...gymIntent, includedType: "night_club", openNow: false, radiusMeters: 10_000_000, locationRestriction: { rectangle: {} } };
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [] }))], []);
+  await handle(request({ query: "anything", ...here, intent: hijacked }), env, g.fn);
+  const body = g.placesCalls()[0].body as Record<string, any>;
+  assert.equal(body.openNow, true);
+  assert.equal(body.includedType, "restaurant");
+  assert.equal(body.strictTypeFiltering, true);
+  assert.ok(body.locationRestriction.rectangle.high.latitude - body.locationRestriction.rectangle.low.latitude < 1);
+});
+
+test("a malformed understood intent is ignored: the search understands the craving itself", async () => {
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a")] }))], [geminiAnswer(gymIntent)]);
+  await handle(request({ query: "gym food", ...here, intent: { textQuery: "" } }), env, g.fn);
+  assert.equal(g.placesCalls()[0].body.textQuery, "healthy protein bowls");
+});
+
+test("the app's remaining wait can only shorten the budget", async () => {
+  let t = 0;
+  const clock = { ...env, now: () => t };
+  const unpriced = { ...gymIntent, priceLevels: [] };
+  const run = async (budgetMs: number) => {
+    const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer({ order: [{ ref: "c2" }] })]);
+    t = 0;
+    const res = await handle(request({ query: "gym food", ...here, intent: unpriced, intentUnderstood: true, budgetMs }), clock, async (url, init) => {
+      if (url === PLACES_URL) t += 1500; // Places takes 1.5 s
+      return g.fn(url, init);
+    });
+    assert.equal(res.status, 200);
+    return g.geminiCalls().length;
+  };
+  assert.equal(await run(3000), 0, "2 s of budget: no time left to curate after Places");
+  assert.equal(await run(60_000), 1, "a large value is capped at the server's own budget, which leaves time to curate");
+  const parsed = parseInput({ query: "x", ...here, budgetMs: -5 });
+  assert.ok(typeof parsed !== "string" && parsed.budgetMs === null, "a bad value is ignored");
+});
+
+test("a fallback intent from the app is used as is: no Gemini at all, Places order (price tie-break) stays", async () => {
+  const fallback = { textQuery: "tacos", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] };
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b"), place("c")] }))], []);
+  const res = await handle(request({ query: "tacos", ...here, intent: fallback, intentUnderstood: false }), env, g.fn);
+  const body = await res.json();
+  assert.equal(g.geminiCalls().length, 0, "no second reading and no curation while Gemini is failing");
+  assert.equal(g.placesCalls()[0].body.textQuery, "tacos");
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["a", "b", "c"]);
+  // Without the flag the same: only a positive claim allows Gemini curation.
+  const g2 = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], []);
+  await handle(request({ query: "tacos", ...here, intent: fallback }), env, g2.fn);
+  assert.equal(g2.geminiCalls().length, 0);
+});

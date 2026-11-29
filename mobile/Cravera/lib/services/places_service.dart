@@ -34,6 +34,15 @@ class PlacesSearchException implements Exception {
   String toString() => 'PlacesSearchException($error)';
 }
 
+/// The "understand" step's answer: the intent (and whether Gemini read it),
+/// or a whole search answer from an older server.
+class UnderstandAnswer {
+  final Map<String, Object?>? intent;
+  final bool understood;
+  final SearchAnswer? legacy;
+  const UnderstandAnswer({this.intent, this.understood = false, this.legacy});
+}
+
 /// One answer from `places-search`: the places, best fit first, and the
 /// search intent the server used.
 class SearchAnswer {
@@ -271,6 +280,60 @@ class PlacesService {
   static const defaultTimeout = Duration(seconds: 15);
   final Duration timeout;
 
+  /// How long the "understand" step may take before the app searches without
+  /// it. The whole search (understand, then search) keeps to one wait.
+  static const understandTimeout = Duration(seconds: 5);
+
+  /// Asks the server only to read the craving (TASK-UI-4), so the app can
+  /// show what Cravera understood while it searches. Returns the server's
+  /// intent and whether Gemini read it (false: the guest's own words); a whole
+  /// search answer if an older server ran the search instead (use it, don't
+  /// search twice); or null on any failure: the search then runs without it.
+  Future<UnderstandAnswer?> understand({
+    required String query,
+    required SearchLocation near,
+    Map<String, Object?>? previousIntent,
+    int? localHour,
+    int? radiusMeters,
+    List<String>? excludePlaceIds,
+  }) async {
+    // The same fields a search sends, so that if an older server runs a whole
+    // search on this call, its answer is the right one to show.
+    final request = http.Request('POST', endpoint)
+      ..followRedirects = false
+      ..headers.addAll({'Content-Type': 'application/json', 'apikey': publishableKey})
+      ..body = jsonEncode({
+        'mode': 'understand',
+        'query': query,
+        'latitude': near.latitude,
+        'longitude': near.longitude,
+        'radiusMeters': ?radiusMeters,
+        'previousIntent': ?previousIntent,
+        'localHour': ?localHour,
+        'excludePlaceIds': ?excludePlaceIds,
+      });
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(understandTimeout);
+      if (response.statusCode != 200) return null;
+      final body = utf8.decode(response.bodyBytes);
+      final intent = parseIntent(body);
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['mode'] == 'understand') {
+        return intent == null ? null : UnderstandAnswer(intent: intent, understood: decoded['understood'] == true);
+      }
+      // An older server ignores `mode` and searches: that answer is the result.
+      if (decoded['results'] is List) {
+        return UnderstandAnswer(
+          legacy: SearchAnswer(parseResults(body), intent: intent, noNewPlaces: parseNoNewPlaces(body)),
+        );
+      }
+      return null;
+    } on Exception {
+      return null;
+    }
+  }
+
   /// Returns open restaurants for [query] around [near], best match first.
   /// Empty results mean nothing matched. When refining, [previousIntent] is
   /// the intent of the search being refined. [localHour] (0-23) lets the
@@ -282,6 +345,9 @@ class PlacesService {
     Map<String, Object?>? previousIntent,
     int? localHour,
     List<String>? excludePlaceIds,
+    Map<String, Object?>? intent,
+    bool intentUnderstood = false,
+    Duration? timeLeft,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
     // A 3xx answer is treated as a server failure below. (Browsers ignore
@@ -297,10 +363,16 @@ class PlacesService {
         'previousIntent': ?previousIntent,
         'localHour': ?localHour,
         'excludePlaceIds': ?excludePlaceIds,
+        // The intent from [understand], so the server doesn't ask Gemini twice.
+        'intent': ?intent,
+        // False (a fallback) tells the server not to call Gemini again.
+        if (intent != null) 'intentUnderstood': intentUnderstood,
+        // What is left of the app's wait, so the server answers within it.
+        'budgetMs': ?timeLeft?.inMilliseconds,
       });
     final http.Response response;
     try {
-      response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      response = await _client.send(request).then(http.Response.fromStream).timeout(timeLeft ?? timeout);
     } on TimeoutException {
       throw const PlacesSearchException(PlacesSearchError.network);
     } on http.ClientException {
