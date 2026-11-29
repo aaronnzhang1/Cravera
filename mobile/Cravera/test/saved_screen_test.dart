@@ -259,6 +259,23 @@ void main() {
     }
   });
 
+  testWidgets('an account switch right after the tap loads nothing and shows neither account', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.add(const SavedPlace(placeId: 'p1', note: 'Note from A'));
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House')); // the sheet is pushed, not built yet
+    store.rows
+      ..clear()
+      ..add(const SavedPlace(placeId: 'p1', note: 'Note from B'));
+    auth.switchTo('other-tester@example.test');
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(find.widgetWithText(TextField, 'Note from A'), findsNothing, reason: 'frame $i');
+      expect(find.widgetWithText(TextField, 'Note from B'), findsNothing, reason: 'frame $i');
+    }
+    expect(api.detailRequests, isEmpty, reason: 'no request for a place the new account did not open');
+  });
+
   testWidgets('details that answer after Close start no photo or avatar downloads', (tester) async {
     final api = _Api();
     final gate = Completer<PlaceDetails?>();

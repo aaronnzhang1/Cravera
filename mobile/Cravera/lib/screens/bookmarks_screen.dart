@@ -169,6 +169,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   /// one Place Details request per opening, nothing ahead of time.
   void _openPlace(BuildContext context, SavedPlace place) {
     final hub = AppSessionScope.of(context).saved;
+    // The account at the tap, captured once: the builder below runs again on
+    // later rebuilds (after a switch, too), and the first frame may come late.
+    final generation = hub.generation;
     showModalBottomSheet<void>(
       context: context,
       // Above the floating nav bar, so its buttons are never covered.
@@ -177,7 +180,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: AppColors.background,
-      builder: (context) => _SavedPlaceSheet(placeId: place.placeId, hub: hub),
+      builder: (context) => _SavedPlaceSheet(placeId: place.placeId, hub: hub, generation: generation),
     );
   }
 }
@@ -188,7 +191,10 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
 class _SavedPlaceSheet extends StatefulWidget {
   final String placeId;
   final SavedHub hub;
-  const _SavedPlaceSheet({required this.placeId, required this.hub});
+
+  /// [SavedHub.generation] when the place was tapped.
+  final int generation;
+  const _SavedPlaceSheet({required this.placeId, required this.hub, required this.generation});
 
   @override
   State<_SavedPlaceSheet> createState() => _SavedPlaceSheetState();
@@ -199,14 +205,8 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
 
   /// The account the sheet was opened for. Once it changes, the sheet (still
   /// on screen while it animates away) shows nothing of either account.
-  late final int _generation = widget.hub.generation;
+  int get _generation => widget.generation;
   bool _watchingPop = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_viewer.load());
-  }
 
   @override
   void didChangeDependencies() {
@@ -218,6 +218,13 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
     if (route == null) return;
     _watchingPop = true;
     route.popped.then((_) => _viewer.close());
+    // Load only for the account that tapped, and only if the sheet is still
+    // open (an account change may have popped it before its first frame).
+    if (route.isCurrent && widget.hub.generation == _generation) {
+      unawaited(_viewer.load());
+    } else {
+      _viewer.close();
+    }
   }
 
   @override
