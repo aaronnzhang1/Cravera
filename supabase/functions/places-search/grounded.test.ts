@@ -276,6 +276,23 @@ test("a failed extra search and nothing left that fits is retryable, not 'nothin
   assert.equal(res.status, 502);
 });
 
+test("a needed extra search with no time left counts as failed: retryable, never 'nothing open' or 'nothing fits'", async () => {
+  // The clock jumps past the budget while the first search answers.
+  const slowFirst = (clock: { t: number }) => async (url: string, init: RequestInit, inner: (u: string, i: RequestInit) => Promise<Response>) => {
+    const res = await inner(url, init);
+    if (url === PLACES_URL) clock.t += 9000;
+    return res;
+  };
+  for (const firstPlaces of [[], [place("a")]]) {
+    const clock = { t: 0 };
+    const g = fakeGoogle([places(...firstPlaces)], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+    const wrap = slowFirst(clock);
+    const res = await handle(search(omakase), { ...env, now: () => clock.t }, (u, i) => wrap(u, i, g.fn));
+    assert.equal(g.placesCalls().length, 1, "no time for the extra search");
+    assert.equal(res.status, 502, `first search found ${firstPlaces.length}`);
+  }
+});
+
 test("a failed extra search keeps what the first one found", async () => {
   const g = fakeGoogle([places(place("a")), new Response("{}", { status: 500 })], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
   const res = await handle(search(omakase), env, g.fn);

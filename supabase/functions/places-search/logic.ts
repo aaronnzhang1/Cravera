@@ -493,7 +493,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // from the caller), so excluding can never cause the extra call.
   let alt = "none";
   const altQuery = intent.altQueries?.[0];
-  if (altQuery && price !== "relaxed" && answer.results.length < THIN_RESULTS && left() >= MIN_ALT_SEARCH_MS) {
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && answer.results.length < THIN_RESULTS;
+  // Needed but no time left: counts as failed below (the search is incomplete).
+  if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
+  if (wantsAlt && altQuery && alt === "none") {
     const more = await searchPlaces(
       input,
       { ...intent, textQuery: altQuery },
@@ -507,13 +510,17 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     // found, it can't say "nothing open": let the app offer Try again.
     // (Nothing found includes "only places already shown": the extra search
     // might have found new ones.)
-    if (!more && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
       found = [...found, ...wanted(more.results).filter((r) => !have.has(r.placeId))];
     }
   }
 
+  // A needed extra search that failed or had no time: with nothing new to
+  // show, it can't say "nothing open" (or "no new places"): let the app
+  // offer Try again. (Nothing new includes "only places already shown".)
+  const incomplete = alt === "failed" || alt === "no-time";
+  if (incomplete && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
@@ -542,7 +549,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
       const fitting = judgement.filter((j) => j.fit !== "none");
-      if (fitting.length === 0 && alt === "failed") {
+      if (fitting.length === 0 && incomplete) {
         // Nothing here fits, but the extra search that might have found a
         // fit failed: "Try again", not "nothing open fits".
         return json(502, { error: "Search failed. Try again." });
