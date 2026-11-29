@@ -5,6 +5,7 @@ import '../core/app_colors.dart';
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import '../services/craving_search.dart';
+import '../services/place_viewer.dart';
 
 /// How each Places attribute reads, when Places reports it.
 const attributeLabels = {
@@ -30,16 +31,16 @@ class PlaceDetailsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final load = search.currentDetails;
     return switch (load?.status) {
-      null || DetailsStatus.loading => const _Thinking(),
-      DetailsStatus.failed => _Failed(onRetry: search.openDetails),
+      null || DetailsStatus.loading => const DetailsThinking(),
+      DetailsStatus.failed => DetailsFailed(onRetry: search.openDetails),
       DetailsStatus.loaded => _Loaded(details: load!.details!, search: search, restaurant: restaurant),
     };
   }
 }
 
 /// Cravera at work while details load: the assistant, not a spinner.
-class _Thinking extends StatelessWidget {
-  const _Thinking();
+class DetailsThinking extends StatelessWidget {
+  const DetailsThinking({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -65,9 +66,9 @@ class _Thinking extends StatelessWidget {
   }
 }
 
-class _Failed extends StatelessWidget {
+class DetailsFailed extends StatelessWidget {
   final VoidCallback onRetry;
-  const _Failed({required this.onRetry});
+  const DetailsFailed({super.key, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -179,7 +180,7 @@ class _Loaded extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              onPressed: () => showPlacePage(context, search: search, restaurant: restaurant, details: details),
+              onPressed: () => showPlacePage(context, media: search, title: restaurant.name, details: details),
               icon: const Icon(Icons.open_in_full_rounded, size: 18),
               label: const Text('See full page'),
               style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
@@ -261,13 +262,10 @@ class _Tag extends StatelessWidget {
 /// tap Close to return to the same card.
 Future<void> showPlacePage(
   BuildContext context, {
-  required CravingSearch search,
-  required Restaurant restaurant,
+  required PlacePageMedia media,
+  required String title,
   required PlaceDetails details,
 }) {
-  search.loadAvatars([
-    for (final r in details.reviews) PhotoAuthor(name: r.authorName, uri: r.authorUri, avatarUri: r.authorPhotoUri),
-  ]);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -280,48 +278,88 @@ Future<void> showPlacePage(
       minChildSize: 0.5,
       maxChildSize: 0.92,
       builder: (context, scroll) => ListenableBuilder(
-        listenable: search,
-        builder: (context, _) => _PlacePage(
-          scroll: scroll,
-          search: search,
-          restaurant: restaurant,
-          details: details,
-        ),
+        listenable: media,
+        builder: (context, _) => PlacePage(scroll: scroll, media: media, title: title, details: details),
       ),
     ),
   );
 }
 
-class _PlacePage extends StatelessWidget {
+/// A place's full page: photos, Cravera's take, about, what people say,
+/// amenities, links and reviews. Opened from the pick's card and from Saved.
+/// [header] goes under the title (Saved's own controls); while [details] is
+/// null, [pending] shows instead of them (loading or Try again).
+class PlacePage extends StatefulWidget {
   final ScrollController scroll;
-  final CravingSearch search;
-  final Restaurant restaurant;
-  final PlaceDetails details;
-  const _PlacePage({required this.scroll, required this.search, required this.restaurant, required this.details});
+  final PlacePageMedia media;
+  final String title;
+  final PlaceDetails? details;
+  final List<Widget> header;
+  final Widget? pending;
+  const PlacePage({
+    super.key,
+    required this.scroll,
+    required this.media,
+    required this.title,
+    required this.details,
+    this.header = const [],
+    this.pending,
+  });
+
+  @override
+  State<PlacePage> createState() => _PlacePageState();
+}
+
+class _PlacePageState extends State<PlacePage> {
+  PlaceDetails? _avatarsFor;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final gallery = search.currentGallery;
+    final scroll = widget.scroll;
+    final media = widget.media;
+    final details = widget.details;
+    // Reviewers' avatars, once per details (after this frame: loading
+    // notifies, which must not happen while building).
+    if (details != null && !identical(details, _avatarsFor)) {
+      _avatarsFor = details;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        media.loadAvatars([
+          for (final r in details.reviews) PhotoAuthor(name: r.authorName, uri: r.authorUri, avatarUri: r.authorPhotoUri),
+        ]);
+      });
+    }
+    final titleRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: Text(widget.title, style: text.headlineSmall)),
+        IconButton(
+          tooltip: 'Close',
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ],
+    );
+    final padding = EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.viewInsetsOf(context).bottom);
+    if (details == null) {
+      return ListView(
+        controller: scroll,
+        padding: padding,
+        children: [titleRow, ...widget.header, ?widget.pending],
+      );
+    }
+    final gallery = media.pageGallery;
     final reported = [
       for (final e in attributeLabels.entries)
         if (details.attributes[e.key] != null) (e.value, details.attributes[e.key]!),
     ];
     return ListView(
       controller: scroll,
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+      padding: padding,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: Text(restaurant.name, style: text.headlineSmall)),
-            IconButton(
-              tooltip: 'Close',
-              onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(Icons.close_rounded),
-            ),
-          ],
-        ),
+        titleRow,
+        ...widget.header,
         if (gallery.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
@@ -332,7 +370,7 @@ class _PlacePage extends StatelessWidget {
               cacheExtent: 0,
               itemCount: gallery.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, i) => _Thumb(photo: gallery[i], search: search),
+              itemBuilder: (context, i) => _Thumb(photo: gallery[i], media: media),
             ),
           ),
         ],
@@ -374,7 +412,7 @@ class _PlacePage extends StatelessWidget {
         if (details.reviews.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text('Reviews', style: text.titleMedium),
-          for (final r in details.reviews) _ReviewTile(review: r, search: search),
+          for (final r in details.reviews) _ReviewTile(review: r, media: media),
         ],
       ],
     );
@@ -383,13 +421,13 @@ class _PlacePage extends StatelessWidget {
 
 class _Thumb extends StatelessWidget {
   final DetailPhoto photo;
-  final CravingSearch search;
-  const _Thumb({required this.photo, required this.search});
+  final PlacePageMedia media;
+  const _Thumb({required this.photo, required this.media});
 
   @override
   Widget build(BuildContext context) {
-    search.loadGalleryPhoto(photo);
-    final bytes = search.galleryPhoto(photo.name);
+    media.loadGalleryPhoto(photo);
+    final bytes = media.galleryPhoto(photo.name);
     final author = photo.authors.isEmpty ? null : photo.authors.first;
     return SizedBox(
       width: 220,
@@ -418,13 +456,13 @@ class _Thumb extends StatelessWidget {
 
 class _ReviewTile extends StatelessWidget {
   final PlaceReview review;
-  final CravingSearch search;
-  const _ReviewTile({required this.review, required this.search});
+  final PlacePageMedia media;
+  const _ReviewTile({required this.review, required this.media});
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final avatar = search.avatar(review.authorPhotoUri);
+    final avatar = media.avatar(review.authorPhotoUri);
     final rating = review.rating;
     return Padding(
       padding: const EdgeInsets.only(top: 14),

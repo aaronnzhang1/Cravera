@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
+import 'place_viewer.dart' show PlacePageMedia;
 import 'places_service.dart';
 
 /// Where a craving search is: nothing yet, asking the server, showing one
@@ -16,7 +17,7 @@ enum SearchStatus { idle, loading, showing, exhausted, failed, expired }
 /// [SearchStatus.exhausted] and the screen asks the user to refine, which
 /// runs a new search that changes the previous one (the server gets the added
 /// text and the previous search's intent).
-class CravingSearch extends ChangeNotifier {
+class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   CravingSearch({this.places, DateTime Function()? clock}) : _now = clock ?? DateTime.now;
 
   /// The server refuses longer cravings, so they are stopped before sending.
@@ -105,6 +106,7 @@ class CravingSearch extends ChangeNotifier {
   final Map<String, Uint8List?> _avatars = {};
 
   /// The avatar at [avatarUri], once it has loaded; null shows an initial.
+  @override
   Uint8List? avatar(String? avatarUri) => avatarUri == null ? null : _avatars[avatarUri];
 
   /// The place to show, while [status] is [SearchStatus.showing].
@@ -149,6 +151,7 @@ class CravingSearch extends ChangeNotifier {
 
   /// Loads the avatars of [authors] (for example reviewers) for the current
   /// search; each loads once. Never notifies synchronously.
+  @override
   void loadAvatars(List<PhotoAuthor> authors) {
     final service = places;
     if (service != null) _loadAvatarsOf(authors, service, _request);
@@ -209,6 +212,7 @@ class CravingSearch extends ChangeNotifier {
 
   /// The gallery photo [name], once loaded. The first gallery photo is
   /// usually the search photo, which is reused rather than fetched again.
+  @override
   Uint8List? galleryPhoto(String name) {
     final place = current;
     if (place != null && place.photoName == name && _photos[place.placeId] != null) return _photos[place.placeId];
@@ -221,6 +225,7 @@ class CravingSearch extends ChangeNotifier {
   ///
   /// A failed photo is not asked for again on rebuilds, only when the guest
   /// taps Try again ([retry]).
+  @override
   void loadGalleryPhoto(DetailPhoto photo, {bool retry = false}) {
     final service = places;
     if (service == null || current == null) return;
@@ -268,6 +273,9 @@ class CravingSearch extends ChangeNotifier {
   /// loaded, so pages don't move while the guest swipes.
   /// The most photos the gallery shows (TASK-UI-4).
   static const maxGallery = 5;
+
+  @override
+  List<DetailPhoto> get pageGallery => currentGallery;
 
   List<DetailPhoto> get currentGallery {
     final place = current;
