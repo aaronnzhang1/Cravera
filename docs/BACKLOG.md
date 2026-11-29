@@ -22,6 +22,8 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - When Gemini fails on a refine, the fallback (`logic.ts` `fallbackText`) can keep a landmark the guest replaced (PR #32, round 4).
 - Only Google's first page (20 places) is fetched.
 - Accepted residuals: a priced search Google answers empty costs 2 Places calls (until the rate-limit gate); an old `places-search` with a new app can search twice (#49); Cravera's take can paraphrase past the word checks (ADR 0005).
+- Accepted in #51 (2026-11-29, adversarial rounds 7–17): a modified client claiming an understood intent can make at most 2 Places calls per request (fix: sign server-issued intents; a maintainer decision); Cheaper from $$ or more uses Google's paid-level price filter, so Free places can't turn up.
+- `docs/plans/search-rework.md` is on `main` since #51: move its lasting decisions to an ADR, then delete it.
 
 ## Data integrity
 
@@ -47,4 +49,5 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Edge Function tests run locally, not in CI: `node --test supabase/functions/<name>/*.test.ts` (Node 24 on the PC; Node 22 on the Mac needs `--experimental-strip-types`).
 - Web builds ignore `followRedirects = false`; web isn't a target.
 - PC: `adb` and `emulator` live under `%LOCALAPPDATA%\Android\Sdk` (not on PATH); in Git Bash set `MSYS_NO_PATHCONV=1` for `adb shell` paths. Supabase CLI at `~/bin/supabase.exe`.
+- Merging any PR to `main` redeploys the Edge Functions from `main` (the Supabase GitHub integration: #52's merge at 23:25:59 UTC made `places-search` v38 from `main` 30 s later, undoing a hand deploy from a branch). A hand deploy from an unmerged branch lasts only until the next merge.
 - Branch `feat/usage-limit-handover` is kept on purpose (closed PR, maintainer 2026-11-27).
