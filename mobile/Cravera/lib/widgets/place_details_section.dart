@@ -131,7 +131,9 @@ class TakePanel extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               isAi ? 'AI take, based on Google data and reviews' : 'Based on Google data',
-              style: text.labelSmall?.copyWith(color: AppColors.textMuted),
+              // Secondary, not muted: muted text on the tinted panel measured
+              // 4.39:1, under the 4.5:1 minimum for small text.
+              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],
         ),

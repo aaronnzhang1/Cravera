@@ -85,6 +85,21 @@ Future<void> _meetsAll(WidgetTester tester) async {
   await expectLater(tester, meetsGuideline(textContrastGuideline));
 }
 
+/// Runs the guidelines on every screenful of [scrollable], in overlapping
+/// steps down to its end.
+Future<void> _meetsAllWhileScrolling(WidgetTester tester, Finder scrollable) async {
+  final position = tester.state<ScrollableState>(scrollable).position;
+  position.jumpTo(0);
+  await _settle(tester);
+  for (var step = 0; step < 40; step++) {
+    await _meetsAll(tester);
+    if (position.pixels >= position.maxScrollExtent) break;
+    position.jumpTo((position.pixels + position.viewportDimension * 0.6).clamp(0, position.maxScrollExtent));
+    await _settle(tester);
+  }
+  expect(position.pixels, position.maxScrollExtent, reason: 'checked down to the end');
+}
+
 final _page = find.descendant(of: find.byType(PlacePage), matching: find.byType(Scrollable)).first;
 
 void main() {
@@ -176,23 +191,16 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await _settle(tester);
       }
-      await _meetsAll(tester);
+      // The card's own scroll view: the one holding "See full page".
+      final card = find.ancestor(of: find.text('See full page'), matching: find.byType(Scrollable)).first;
+      await _meetsAllWhileScrolling(tester, card);
       await tester.ensureVisible(find.text('See full page'));
       await _settle(tester);
-      await _meetsAll(tester);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the card');
 
       await tester.tap(find.text('See full page'));
       await _settle(tester);
-      // Every screenful of the page, in overlapping steps, down to the end.
-      final position = tester.state<ScrollableState>(_page).position;
-      for (var step = 0; step < 40; step++) {
-        await _meetsAll(tester);
-        if (position.pixels >= position.maxScrollExtent) break;
-        position.jumpTo((position.pixels + position.viewportDimension * 0.6).clamp(0, position.maxScrollExtent));
-        await _settle(tester);
-      }
-      expect(position.pixels, position.maxScrollExtent, reason: 'checked down to the end');
+      await _meetsAllWhileScrolling(tester, _page);
       expect(find.text('Lovely broth.'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows on the full page');
       handle.dispose();
