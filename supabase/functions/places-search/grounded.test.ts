@@ -266,6 +266,7 @@ test("a punctuated name to leave out still matches, as whole words only", async 
     [places(
       place("chain", { displayName: { text: "Fictional Carl\u2019s Jr. #12" } }),
       place("other", { displayName: { text: "Carlsbad Fictional Grill" } }),
+      place("dashed", { displayName: { text: "Fictional Carl’s Jr.–Downtown" } }),
       ...many(THIN_RESULTS),
     )],
     [],

@@ -123,11 +123,16 @@ export function normalName(v: string): string {
 
 /**
  * A place name as a match key: lowercase letters and digits only, single
- * spaces ("Carl's Jr." -> "carls jr"). The same rule runs on names to leave
- * out and on Places names, so punctuation can't make an exclusion miss.
+ * spaces ("Carl's Jr." -> "carls jr"). Apostrophes join a word; any other
+ * punctuation (a dash, a slash) separates words ("Dave's Hot Chicken–Downtown"
+ * -> "daves hot chicken downtown"). The same rule runs on names to leave out
+ * and on Places names, so punctuation can't make an exclusion miss.
  */
 export function nameKey(v: string): string {
-  return v.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
+  return v.normalize("NFKC").toLowerCase()
+    .replace(/['‘’`ʼ]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 }
 
 /** Place names as match keys: at least 3 and at most [MAX_NAME] characters, at most 4. */
