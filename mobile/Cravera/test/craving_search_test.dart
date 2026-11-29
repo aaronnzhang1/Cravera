@@ -31,6 +31,12 @@ class FakePlaces extends PlacesService {
   final radii = <int?>[];
   final excluded = <List<String>?>[];
 
+  /// The `than` each search sent (Cheaper / Closer, TASK-006).
+  final thans = <Map<String, Object?>?>[];
+
+  /// What each answer says nothing was ("cheaper", "closer"); none by default.
+  String? nothing;
+
   /// Returns photo bytes for a photo name; no photo when not set.
   FutureOr<Uint8List?> Function(String name)? photo;
 
@@ -89,7 +95,9 @@ class FakePlaces extends PlacesService {
     Map<String, Object?>? intent,
     bool intentUnderstood = false,
     Duration? timeLeft,
+    Map<String, Object?>? than,
   }) async {
+    thans.add(than);
     sentIntents.add(intent);
     sentUnderstood.add(intentUnderstood);
     timesLeft.add(timeLeft);
@@ -99,7 +107,7 @@ class FakePlaces extends PlacesService {
     previousIntents.add(previousIntent);
     localHours.add(localHour);
     radii.add(radiusMeters);
-    return SearchAnswer(await answer(query), intent: this.intent, matched: matched);
+    return SearchAnswer(await answer(query), intent: this.intent, matched: matched, nothing: nothing);
   }
 
   @override
@@ -762,5 +770,43 @@ void main() {
     await search.start('tacos', here);
     await pumpEventQueue();
     expect(search.currentGallery.map((p) => p.name), ['places/a/photos/s0', 'places/a/photos/d1', 'places/a/photos/d2']);
+  });
+
+  group('Cheaper and Closer mean "than the place shown" (TASK-006)', () {
+    Restaurant priced(String id, {int? price, int? meters}) =>
+        Restaurant(placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001, priceLevel: price, distanceMeters: meters);
+
+    test('Cheaper sends the shown price, Closer the shown distance; other words send neither', () async {
+      var n = 0; // a new place each answer: places already shown are never shown again
+      final places = FakePlaces((q) => [priced('p${n++}', price: 2, meters: 1600)])..intent = {'textQuery': 'thai'};
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      await search.refine('Cheaper');
+      expect(places.thans.last, {'priceLevel': 2});
+      await search.refine('closer');
+      expect(places.thans.last, {'distanceMeters': 1600});
+      await search.refine('no seafood');
+      expect(places.thans.last, isNull);
+    });
+
+    test('a shown place without a price sends no price to beat', () async {
+      final places = FakePlaces((q) => [priced('a', meters: 900)])..intent = {'textQuery': 'thai'};
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      await search.refine('cheaper');
+      expect(places.thans.last, isNull);
+    });
+
+    test('"nothing cheaper" is kept for the screen, and Try again sends the same request', () async {
+      final places = FakePlaces((q) => q == 'thai' ? [priced('a', price: 2, meters: 1600)] : [])..intent = {'textQuery': 'thai'};
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      places.nothing = 'cheaper';
+      await search.refine('cheaper');
+      expect(search.foundNothing, isTrue);
+      expect(search.nothingRelative, 'cheaper');
+      await search.retry();
+      expect(places.thans.last, {'priceLevel': 2});
+    });
   });
 }

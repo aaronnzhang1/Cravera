@@ -62,7 +62,11 @@ class SearchAnswer {
   /// as matches.
   final bool matched;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true});
+  /// "cheaper" or "closer" when the guest asked for a place cheaper or closer
+  /// than the one on screen and none is open (TASK-006); otherwise null.
+  final String? nothing;
+
+  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -358,6 +362,7 @@ class PlacesService {
     Map<String, Object?>? intent,
     bool intentUnderstood = false,
     Duration? timeLeft,
+    Map<String, Object?>? than,
   }) async {
     // Never follow a redirect: it could replay the location to another server.
     // A 3xx answer is treated as a server failure below. (Browsers ignore
@@ -381,6 +386,8 @@ class PlacesService {
         'budgetMs': ?timeLeft?.inMilliseconds,
         // This app shows "these are the closest matches" (TASK-006).
         'closestOk': true,
+        // Cheaper / Closer than the place on screen (TASK-006).
+        'than': ?than,
       });
     final http.Response response;
     try {
@@ -404,6 +411,7 @@ class PlacesService {
           intent: parseIntent(body),
           noNewPlaces: parseNoNewPlaces(body),
           matched: parseMatched(body),
+          nothing: parseNothing(body),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -469,6 +477,18 @@ class PlacesService {
       return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
     } on FormatException {
       return true;
+    }
+  }
+
+  /// "cheaper" or "closer" when the server says nothing cheaper or closer is open.
+  static String? parseNothing(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final nothing = decoded['nothing'];
+      return nothing == 'cheaper' || nothing == 'closer' ? nothing as String : null;
+    } on FormatException {
+      return null;
     }
   }
 

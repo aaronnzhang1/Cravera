@@ -325,6 +325,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   bool get noNewPlaces => foundNothing && _noNewPlaces;
   bool _noNewPlaces = false;
 
+  /// "cheaper" or "closer" when the guest asked for a place cheaper or closer
+  /// than the one shown and none is open (TASK-006).
+  String? get nothingRelative => foundNothing ? _nothingRelative : null;
+  String? _nothingRelative;
+
   /// True while the places shown are only the closest ones, because nothing
   /// open fit the craving (TASK-006).
   bool get closestOnly => _status == SearchStatus.showing && _closestOnly;
@@ -348,6 +353,9 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// (an expired search shows its places again; a refine still skips them).
   List<String> _sentExcluded = const [];
 
+  /// The `than` of the last request (Cheaper / Closer), sent again on retry.
+  Map<String, Object?>? _sentThan;
+
   /// Every place shown so far in this session. The request sends only the
   /// newest [maxExcluded]; the answer is filtered against all of them.
   List<String> get _excludeNow => List.unmodifiable(_shown);
@@ -358,9 +366,12 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     required Map<String, Object?>? previous,
     required SearchLocation near,
     List<String> exclude = const [],
+    Map<String, Object?>? than,
   }) async {
     final request = ++_request;
     _sentExcluded = exclude;
+    _sentThan = than;
+    _nothingRelative = null;
     _query = display;
     _sentQuery = send;
     _sentIntent = previous;
@@ -425,11 +436,13 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
         excludePlaceIds: exclude.isEmpty
             ? null
             : (exclude.length > maxExcluded ? exclude.sublist(exclude.length - maxExcluded) : exclude),
+        than: than,
       );
       if (request != _request) return; // a newer search or a reset won
       // Also here, not only on the server: never show a place twice.
       final results = [for (final r in answer.results) if (!exclude.contains(r.placeId)) r];
       _noNewPlaces = results.isEmpty && (answer.noNewPlaces || answer.results.isNotEmpty);
+      _nothingRelative = results.isEmpty ? answer.nothing : null;
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
@@ -500,12 +513,24 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final added = extra.trim();
     if (near == null || added.isEmpty) return;
     final intent = _intent;
+    // Cheaper / Closer mean "than this place" (TASK-006): the server gets the
+    // shown place's price or distance and returns only places that beat it.
+    // A place without a price can't be beaten on price: the old rule applies.
+    final shown = current;
+    final word = added.toLowerCase();
+    final than = shown == null
+        ? null
+        : word == 'cheaper' && shown.priceLevel != null
+            ? <String, Object?>{'priceLevel': shown.priceLevel}
+            : word == 'closer' && shown.distanceMeters != null
+                ? <String, Object?>{'distanceMeters': shown.distanceMeters}
+                : null;
     _messages = List.unmodifiable([..._messages, added]);
     if (intent == null) {
       final combined = '$_query $added';
-      await _run(display: combined, send: combined, previous: null, near: near, exclude: _excludeNow);
+      await _run(display: combined, send: combined, previous: null, near: near, exclude: _excludeNow, than: than);
     } else {
-      await _run(display: '$_query $added', send: added, previous: intent, near: near, exclude: _excludeNow);
+      await _run(display: '$_query $added', send: added, previous: intent, near: near, exclude: _excludeNow, than: than);
     }
   }
 
@@ -515,7 +540,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     if (near == null || _sentQuery.isEmpty) return;
     // The same request, but never a place said No to since it was sent.
     final exclude = [..._sentExcluded, for (final id in _rejected) if (!_sentExcluded.contains(id)) id];
-    await _run(display: _query, send: _sentQuery, previous: _sentIntent, near: near, exclude: exclude);
+    await _run(display: _query, send: _sentQuery, previous: _sentIntent, near: near, exclude: exclude, than: _sentThan);
   }
 
   /// Back to no search. A search still in flight is dropped.

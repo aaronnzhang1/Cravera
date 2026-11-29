@@ -367,6 +367,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ? ('That craving is too long.', 'Keep it under ${CravingSearch.maxQueryLength} characters and search again.')
             : failed
                 ? searchErrorText(search.error ?? PlacesSearchError.server)
+                : search.nothingRelative == 'cheaper'
+                    ? ('Nothing cheaper is open for that.', 'That was the lowest price open nearby. Try other words.')
+                : search.nothingRelative == 'closer'
+                    ? ('Nothing closer is open for that.', 'That was the nearest open match. Try other words.')
                 : search.noNewPlaces
                     ? ('No new places for that.', 'You’ve seen every open match. Try other words.')
                 : search.foundNothing
