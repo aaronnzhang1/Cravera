@@ -297,6 +297,22 @@ test("a refine where only new places were judged and none fit says 'no new place
   assert.equal(body.matched, undefined);
 });
 
+test("a page of only names left out never says 'nothing open nearby'", async () => {
+  const chain = many(THIN_RESULTS).map((p) => ({ ...p, displayName: { text: "Fictional Chain" } }));
+  for (const closestOk of [true, undefined]) {
+    const g = fakeGoogle([places(...chain)], []);
+    const res = await handle(search({ ...omakase, excludeNames: ["fictional chain"] }, { closestOk }), env, g.fn);
+    assert.equal(g.placesCalls().length, 1, "still one Places call");
+    if (closestOk) {
+      const body = await res.json();
+      assert.deepEqual(body.results, []);
+      assert.equal(body.noNewPlaces, true, "'no new matches', not 'nothing open'");
+    } else {
+      assert.equal(res.status, 502, "an older app gets Try again");
+    }
+  }
+});
+
 test("names to leave out never cause the extra search", async () => {
   const named = many(THIN_RESULTS).map((p, i) => ({ ...p, displayName: { text: i < 3 ? `Fictional Chain ${i}` : p.displayName.text } }));
   const g = fakeGoogle([places(...named)], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);

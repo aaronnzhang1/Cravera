@@ -553,6 +553,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   let alt = "none";
   // Places only the extra search found: shown only once the judge has checked them.
   const altOnly = new Set<string>();
+  let altGoogle = 0;
   // Only for an understood intent: its results always go to the judge. A
   // fallback intent from the app (intentUnderstood false) skips the judge, so
   // its other way to search could add places unrelated to the craving.
@@ -578,6 +579,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     // might have found new ones.)
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
+      altGoogle = more.results.length;
       const added = wanted(more.results).filter((r) => !have.has(r.placeId));
       for (const r of added) altOnly.add(r.placeId);
       found = [...found, ...added];
@@ -593,6 +595,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
   let noNewPlaces = results.length === 0 && found.length > 0;
+  // Google found open places, but all were names the guest left out: this
+  // search saw only that page, so it can't say "nothing open nearby". An app
+  // that knows "closest results" also reads "no new matches" right; an older
+  // one gets Try again. (Cheaper / Closer say "couldn't find" either way.)
+  if (results.length === 0 && found.length === 0 && answer.results.length + altGoogle > 0 && relativeTo === null) {
+    if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+    noNewPlaces = true;
+  }
 
   let judging = "skipped";
   let judged = false;
