@@ -197,10 +197,27 @@ class _SavedPlaceSheet extends StatefulWidget {
 class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
   late final PlaceViewer _viewer = PlaceViewer(places: widget.hub.places, placeId: widget.placeId);
 
+  /// The account the sheet was opened for. Once it changes, the sheet (still
+  /// on screen while it animates away) shows nothing of either account.
+  late final int _generation = widget.hub.generation;
+  bool _watchingPop = false;
+
   @override
   void initState() {
     super.initState();
     unawaited(_viewer.load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Stop loading the moment the sheet is popped (Close, swipe, account
+    // change), not when its exit animation ends.
+    if (_watchingPop) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    _watchingPop = true;
+    route.popped.then((_) => _viewer.close());
   }
 
   @override
@@ -222,7 +239,9 @@ class _SavedPlaceSheetState extends State<_SavedPlaceSheet> {
         builder: (context, _) {
           final text = Theme.of(context).textTheme;
           // The place may have been removed (or the account changed) meanwhile.
-          final current = hub.items.where((p) => p.placeId == widget.placeId).firstOrNull;
+          final sameAccount = hub.generation == _generation;
+          if (!sameAccount) _viewer.close();
+          final current = sameAccount ? hub.items.where((p) => p.placeId == widget.placeId).firstOrNull : null;
           if (current == null) {
             return ListView(
               controller: scroll,

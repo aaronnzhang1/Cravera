@@ -239,6 +239,45 @@ void main() {
     expect(session.saved.items, isEmpty);
   });
 
+  testWidgets('while the page animates away after an account switch, it shows nothing of either account', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final store = FakeSavedPlaces()..rows.add(const SavedPlace(placeId: 'p1', note: 'Note from A'));
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Note from A'), findsOneWidget);
+
+    // B saved the same place, with their own note; B's list answers at once.
+    store.rows
+      ..clear()
+      ..add(const SavedPlace(placeId: 'p1', note: 'Note from B'));
+    auth.switchTo('other-tester@example.test');
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(find.widgetWithText(TextField, 'Note from A'), findsNothing, reason: 'frame $i: no stale draft');
+      expect(find.byType(PlacePage), findsNothing, reason: 'frame $i: no page content');
+    }
+  });
+
+  testWidgets('details that answer after Close start no photo or avatar downloads', (tester) async {
+    final api = _Api();
+    final gate = Completer<PlaceDetails?>();
+    api.detailsAnswer = (_) => gate.future;
+    await _openSaved(tester, rows: _rows, api: api);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 10)); // the exit animation has started
+    gate.complete(const PlaceDetails(
+      placeId: 'p1',
+      photos: [DetailPhoto(name: 'places/p1/photos/0', authors: [])],
+      reviews: [PlaceReview(authorName: 'Test Reviewer', authorPhotoUri: 'https://lh3.googleusercontent.com/fake', text: 'Fine.')],
+    ));
+    await _settle(tester);
+    expect(api.photoRequests, isEmpty);
+    expect(api.avatarRequests, isEmpty);
+  });
+
   testWidgets('signing out closes the open page and clears Saved', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (session, _, _, _) = await _openSaved(tester, rows: _rows, api: api);
