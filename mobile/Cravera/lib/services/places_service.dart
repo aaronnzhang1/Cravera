@@ -66,7 +66,11 @@ class SearchAnswer {
   /// than the one on screen and none is open (TASK-006); otherwise null.
   final String? nothing;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing});
+  /// True when the server compared its places with the card for Cheaper /
+  /// Closer (an older server ignores the request and doesn't say this).
+  final bool compared;
+
+  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -412,6 +416,7 @@ class PlacesService {
           noNewPlaces: parseNoNewPlaces(body),
           matched: parseMatched(body),
           nothing: parseNothing(body),
+          compared: parseCompared(body),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -477,6 +482,16 @@ class PlacesService {
       return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
     } on FormatException {
       return true;
+    }
+  }
+
+  /// True when the server says it compared its places with the card.
+  static bool parseCompared(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> && decoded['compared'] == true;
+    } on FormatException {
+      return false;
     }
   }
 

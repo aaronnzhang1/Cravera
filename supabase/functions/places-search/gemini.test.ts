@@ -930,3 +930,11 @@ test("a place tied with the card doesn't hide a closer one when nothing fits exa
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["near"]);
   assert.equal(body.matched, false);
 });
+
+test("Closer never relaxes the price: one Places call", async () => {
+  const g = fakeGoogle([new Response("{}")], [geminiAnswer({ ...gymIntent, priceLevels: [1] })]);
+  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 1);
+  assert.equal(body.nothing, "closer");
+  assert.equal(body.compared, true);
+});

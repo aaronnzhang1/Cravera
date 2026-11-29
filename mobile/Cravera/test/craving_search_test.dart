@@ -37,6 +37,12 @@ class FakePlaces extends PlacesService {
   /// What each answer says nothing was ("cheaper", "closer"); none by default.
   String? nothing;
 
+  /// Whether each answer says it compared with the card; true (a current server) by default.
+  bool compared = true;
+
+  /// Whether each answer says every match was already shown.
+  bool noNewPlacesFlag = false;
+
   /// Returns photo bytes for a photo name; no photo when not set.
   FutureOr<Uint8List?> Function(String name)? photo;
 
@@ -107,7 +113,8 @@ class FakePlaces extends PlacesService {
     previousIntents.add(previousIntent);
     localHours.add(localHour);
     radii.add(radiusMeters);
-    return SearchAnswer(await answer(query), intent: this.intent, matched: matched, nothing: nothing);
+    return SearchAnswer(await answer(query),
+        intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag);
   }
 
   @override
@@ -818,12 +825,25 @@ void main() {
         }
         return [priced('same', price: 2, meters: 500), priced('unknown', meters: 400)];
       })..intent = {'textQuery': 'thai'};
+      places.compared = false; // an older server
       final search = CravingSearch(places: places);
       await search.start('thai', here);
       await search.refine('cheaper');
       expect(search.current, isNull);
       expect(search.nothingRelative, isNull, reason: 'an older server proves nothing about cheaper places');
       expect(search.noNewPlaces, isFalse, reason: 'the guest never saw those places');
+      expect(search.relativeMiss, 'cheaper');
+    });
+
+    test("an older server's 'no new places' after Cheaper is not believed", () async {
+      final places = FakePlaces((q) => q == 'thai' ? [priced('a', price: 2, meters: 1600)] : [])
+        ..intent = {'textQuery': 'thai'}
+        ..compared = false;
+      final search = CravingSearch(places: places);
+      await search.start('thai', here);
+      places.noNewPlacesFlag = true;
+      await search.refine('cheaper');
+      expect(search.noNewPlaces, isFalse);
       expect(search.relativeMiss, 'cheaper');
     });
 

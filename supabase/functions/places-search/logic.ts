@@ -489,8 +489,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // is asked only for the lower price levels.
   const { priceLevel: belowPrice, distanceMeters: within } = input.than;
   const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
-  if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper" });
-  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer" });
+  if (belowPrice !== null && belowPrice <= 1) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
+  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
   // Closer searches only inside the shown place's distance, so Google's page
   // holds nearer places (same number of calls); the strict check stays.
@@ -512,9 +512,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // (one that doesn't beat the card for Cheaper/Closer doesn't count).
   const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r));
   const priced = intent.priceLevels.length > 0;
-  // Cheaper than the place on screen never relaxes the price: without it,
-  // nothing Google returns could be cheaper.
-  const mayRelax = priced && belowPrice === null;
+  // Cheaper / Closer never relax the price: for Cheaper nothing Google then
+  // returns could be cheaper, and Closer must not cost more calls than the
+  // search it narrows.
+  const mayRelax = priced && relativeTo === null;
   // A priced search leaves time for the relaxed retry it may need.
   const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, mayRelax ? left() - MIN_RETRY_MS : left());
   let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout, priced);
@@ -640,7 +641,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // closer place was found but already shown, it's "no new places" instead.
   if (relativeTo && results.length === 0) {
     const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r));
-    return json(200, betterSeen ? { results: [], intent, noNewPlaces: true } : { results: [], intent, nothing: relativeTo });
+    // `compared` tells the app this server checked the card (an older one ignores `than`).
+    return json(200, betterSeen ? { results: [], intent, noNewPlaces: true, compared: true } : { results: [], intent, nothing: relativeTo, compared: true });
   }
 
   // 4. Explain, from Places facts only.
@@ -648,6 +650,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
   const answerBody: Record<string, unknown> = { results, intent };
+  if (relativeTo) answerBody.compared = true;
   if (noNewPlaces) answerBody.noNewPlaces = true;
   if (!matched && results.length > 0) answerBody.matched = false;
   return json(200, answerBody);

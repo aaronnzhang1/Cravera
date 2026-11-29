@@ -448,15 +448,17 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Also here, not only on the server: never show a place twice.
       // Cheaper / Closer are checked here too: an older server ignores `than`.
       final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
-      // "No new places" only when the server says so or a place we could show
-      // was left out as already seen.
+      // For Cheaper / Closer only a server that compared with the card is
+      // believed (an older one ignores `than`).
+      final trusted = than == null || answer.compared;
+      // "No new places" only when such a server says so, or a place we could
+      // show was left out as already seen.
       _noNewPlaces = results.isEmpty &&
-          (answer.noNewPlaces || answer.results.any((r) => exclude.contains(r.placeId) && beats(r, than)));
-      // Only the server's own "nothing cheaper/closer" is a claim. An older
-      // server's places that don't beat the card prove nothing: a neutral miss.
-      _nothingRelative = results.isEmpty ? answer.nothing : null;
-      _relativeMiss = results.isEmpty && answer.nothing == null && !_noNewPlaces && than != null &&
-              answer.results.isNotEmpty
+          ((trusted && answer.noNewPlaces) ||
+              answer.results.any((r) => exclude.contains(r.placeId) && beats(r, than)));
+      _nothingRelative = results.isEmpty && trusted ? answer.nothing : null;
+      // Otherwise nothing beat the card, with no claim about what is open.
+      _relativeMiss = results.isEmpty && than != null && _nothingRelative == null && !_noNewPlaces
           ? (than['priceLevel'] != null ? 'cheaper' : 'closer')
           : null;
       _closestOnly = !answer.matched;
