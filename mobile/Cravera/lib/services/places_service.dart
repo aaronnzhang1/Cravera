@@ -379,6 +379,8 @@ class PlacesService {
         if (intent != null) 'intentUnderstood': intentUnderstood,
         // What is left of the app's wait, so the server answers within it.
         'budgetMs': ?timeLeft?.inMilliseconds,
+        // This app shows "these are the closest matches" (TASK-006).
+        'closestOk': true,
       });
     final http.Response response;
     try {

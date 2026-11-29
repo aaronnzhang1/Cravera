@@ -62,7 +62,7 @@ for (const c of cravings) {
   const res = await fetch(`${env.SUPABASE_URL}/functions/v1/places-search`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: env.SUPABASE_PUBLISHABLE_KEY },
-    body: JSON.stringify({ query: c.query, ...golden.location, localHour: new Date().getHours() }),
+    body: JSON.stringify({ query: c.query, ...golden.location, localHour: new Date().getHours(), closestOk: true }),
   });
   const body = res.ok ? await res.json() : { results: [] };
   const why = res.ok ? (check(c, body) ?? await checkEvidence(c, body)) : `status ${res.status}`;

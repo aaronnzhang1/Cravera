@@ -62,7 +62,7 @@ function fakeGoogle(placesAnswers: (Response | Error)[], gemini: (Response | Err
 
 /** A search with an already-understood intent, so the only Gemini call is the judge. */
 const search = (intent: unknown, extra: Record<string, unknown> = {}) =>
-  request({ query: "omakase", ...here, intent, intentUnderstood: true, ...extra });
+  request({ query: "omakase", ...here, intent, intentUnderstood: true, closestOk: true, ...extra });
 
 async function capturingLogs<T>(run: () => Promise<T>): Promise<{ value: T; logs: string }> {
   const lines: string[] = [];
@@ -175,6 +175,16 @@ test("nothing fits: the closest matches (cuisine asked for, then nearest), marke
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["sushiNear", "sushiFar", "near", "mid", "far"], "nothing hidden; cuisine, then distance");
 });
 
+test("an app that can't say 'closest matches' never gets the rejected places", async () => {
+  const g = fakeGoogle(
+    [places(...many(THIN_RESULTS))],
+    [geminiAnswer({ order: many(THIN_RESULTS).map((_, i) => ({ ref: `c${i + 1}`, fit: "none" })) })],
+  );
+  const body = await (await handle(search(omakase, { closestOk: undefined }), env, g.fn)).json();
+  assert.deepEqual(body.results, [], "nothing open matched, as an older app understands it");
+  assert.equal(body.matched, undefined);
+});
+
 test("with Gemini down or malformed, code order answers and nothing is hidden", async () => {
   for (const bad of [new Error("boom"), new Response("{}", { status: 503 }), geminiAnswer({ order: "everything" })]) {
     const g = fakeGoogle([places(place("a"), place("b", { types: ["sushi_restaurant", "restaurant"] }), place("c"), place("d"), place("e"))], [bad]);
@@ -239,6 +249,20 @@ test("names to leave out never cause the extra search", async () => {
   const body = await (await handle(search({ ...omakase, excludeNames: ["fictional chain"] }), env, g.fn)).json();
   assert.equal(g.placesCalls().length, 1, "5 open places from Google is not thin, whatever is left out");
   assert.equal(body.results.length, THIN_RESULTS - 3);
+});
+
+test("a typed refine Gemini couldn't read, with names left out, is retryable; the chips still work", async () => {
+  const previousIntent = { ...omakase, excludeNames: ["dave's hot chicken"] };
+  for (const mode of ["search", "understand"]) {
+    const g = fakeGoogle([], [new Error("gemini down")]);
+    const res = await handle(request({ query: "dave's is fine after all", ...here, previousIntent, mode }), env, g.fn);
+    assert.equal(res.status, 502, mode);
+    assert.equal(g.placesCalls().length, 0);
+  }
+  const g = fakeGoogle([places(...many(THIN_RESULTS))], [new Error("gemini down")]);
+  const res = await handle(request({ query: "cheaper", ...here, previousIntent }), env, g.fn);
+  assert.equal(res.status, 200, "Cheaper keeps the exclusion and works in code");
+  assert.deepEqual((await res.json()).intent.excludeNames, ["dave's hot chicken"]);
 });
 
 test("a refine Gemini couldn't read drops the previous craving's other search texts", async () => {

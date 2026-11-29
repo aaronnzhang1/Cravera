@@ -104,6 +104,12 @@ export type SearchInput = {
    */
   budgetMs: number | null;
   /**
+   * The app can show "these are the closest matches" (TASK-006). Without it
+   * (an older app), places the judge rejected are never sent: that app would
+   * show them as matches.
+   */
+  closestOk: boolean;
+  /**
    * The intent this search was understood as, from a previous "understand"
    * answer the app passes back, so it isn't asked for twice. Untrusted:
    * validated like [previousIntent]; it only steers the Places text, type and
@@ -200,7 +206,8 @@ export function parseInput(body: unknown): SearchInput | string {
   const budgetMs = typeof b.budgetMs === "number" && Number.isFinite(b.budgetMs) && b.budgetMs > 0 ? b.budgetMs : null;
   const understoodIntent = b.intent === undefined ? null : validateIntent(b.intent);
   const intentUnderstood = b.intentUnderstood === true;
-  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs };
+  const closestOk = b.closestOk === true;
+  return { query, latitude, longitude, radiusMeters, previousIntent, localHour, excludePlaceIds, mode, understoodIntent, intentUnderstood, budgetMs, closestOk };
 }
 
 function wrapLongitude(lng: number): number {
@@ -439,6 +446,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
     console.log("places-search: understand-only", gemini ? (read ? "ok" : "fallback") : "off");
+    // A refine that can't be read safely without Gemini (see fallbackRefine).
+    if (intent === null) return json(502, { error: "Search failed. Try again." });
     // `mode` marks this as an understand-only answer (an older server would
     // have answered with a whole search instead).
     return json(200, { mode: "understand", intent, understood: read !== null });
@@ -454,8 +463,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     ? (input.intentUnderstood ? given : null)
     : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
   // A refine that falls back keeps the previous (validated) filters.
-  const intent = understood ?? given ??
+  const fallback = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
+  if (fallback === null) return json(502, { error: "Search failed. Try again." });
+  const intent: Intent = fallback;
 
   // 2. Search: the intent's text, with its price levels when it has any.
   //    Places already shown in this session are left out. Only when Google
@@ -559,9 +570,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         // golden set can check it; the app doesn't show it.
         results = fitting.map((j) => ({ ...byRef.get(j.ref)!, fit: j.fit }));
       } else {
-        // Nothing fits: show the closest places in code order, and say so.
+        // Nothing fits: show the closest places in code order, and say so;
+        // an app that can't say so gets none (it would show them as matches).
         matched = false;
         judging = "none-fit";
+        if (!input.closestOk) results = [];
       }
     }
   }
@@ -580,7 +593,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   const answerBody: Record<string, unknown> = { results, intent };
   if (noNewPlaces) answerBody.noNewPlaces = true;
-  if (!matched) answerBody.matched = false;
+  if (!matched && input.closestOk) answerBody.matched = false;
   return json(200, answerBody);
 }
 
@@ -621,7 +634,7 @@ export function priceFirst(results: RestaurantResult[], priceLevels: number[], n
  * own chips applied in code ("cheaper" moves below the previous lowest
  * price, "closer" means near), so they still work while Gemini is down.
  */
-export function fallbackRefine(previous: Intent, input: SearchInput): Intent {
+export function fallbackRefine(previous: Intent, input: SearchInput): Intent | null {
   const word = input.query.trim().toLowerCase();
   if (word === "cheaper") {
     const lowest = previous.priceLevels.length > 0 ? Math.min(...previous.priceLevels) : null;
@@ -629,8 +642,12 @@ export function fallbackRefine(previous: Intent, input: SearchInput): Intent {
     return { ...previous, priceLevels };
   }
   if (word === "closer") return { ...previous, distance: "near" };
-  // New words Gemini didn't read: the previous craving's other search texts
-  // no longer describe this search, so they are dropped (TASK-006).
+  // New words Gemini didn't read could undo a name the guest left out ("Dave's
+  // is fine after all"): without Gemini, that can't be told apart, so
+  // "Try again" (null) rather than keep or drop the exclusion (TASK-006).
+  if ((previous.excludeNames ?? []).length > 0) return null;
+  // The previous craving's other search texts no longer describe this
+  // search, so they are dropped.
   const { altQueries: _stale, ...kept } = previous;
   return { ...kept, textQuery: fallbackText(input) };
 }
