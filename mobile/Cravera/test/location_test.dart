@@ -20,9 +20,25 @@ class FakeLocationService extends LocationService {
     return deviceResult;
   }
 
+  /// Holds back the answer for "Slowtown" until completed.
+  final slow = Completer<void>();
+  final lookUps = <String>[];
+
   @override
   Future<SearchLocation?> lookUp(String place) async {
+    lookUps.add(place.trim());
     if (place.trim() == 'Nowhere Lane') return null;
+    if (place.trim() == 'Slowtown') await slow.future;
+    // A place the phone can name: the match is another Springfield than meant.
+    if (place.trim() == 'Springfield') {
+      return const SearchLocation(
+        latitude: 5,
+        longitude: 6,
+        label: 'Springfield, Testshire',
+        matchedAddress: 'Springfield, Testshire, Testland',
+      );
+    }
+    // Found, but the phone couldn't name the spot: the typed words stay.
     return SearchLocation(latitude: 1, longitude: 2, label: place.trim());
   }
 }
@@ -70,11 +86,120 @@ void main() {
     await tester.tap(find.byTooltip('Change location'));
     await _settle(tester);
     await tester.enterText(find.byType(TextField).last, '1 Example Street');
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(find.text('Your phone found a spot'), findsOneWidget, reason: "the phone couldn't name it, and says so");
+    expect(session.searchLocation, isNull, reason: 'nothing is set until it is confirmed');
     await tester.tap(find.text('Search here'));
     await _settle(tester);
 
     expect(session.searchLocation?.label, '1 Example Street');
     expect(find.text('1 Example Street'), findsOneWidget);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a typed place shows the address the phone matched before anything changes, at ${scale}x text (TASK-UI-5)', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final fake = FakeLocationService(const LocationResult.found(_nearby));
+      final session = AppSession(locationService: fake);
+      await _enterAsGuest(tester, session);
+      await tester.pump();
+      if (scale != 1) {
+        tester.view.devicePixelRatio = 2;
+        tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await _settle(tester);
+      }
+
+      await tester.tap(find.byTooltip('Change location'));
+      await _settle(tester);
+      await tester.enterText(find.byType(TextField).last, 'Springfield');
+      await tester.tap(find.text('Find'));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(find.text('Your phone matched'), findsOneWidget);
+      expect(find.text('Springfield, Testshire, Testland'), findsOneWidget, reason: 'the matched address, in full');
+      expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
+
+      // Not the place meant: back to the field, the words kept.
+      await tester.ensureVisible(find.text('Not the right place? Edit'));
+      await tester.tap(find.text('Not the right place? Edit'));
+      await _settle(tester);
+      expect(find.text('Your phone matched'), findsNothing);
+      expect(find.widgetWithText(TextField, 'Springfield'), findsOneWidget, reason: 'the typed words are kept');
+      expect(session.searchLocation?.label, 'Near you');
+
+      await tester.tap(find.text('Find'));
+      await _settle(tester);
+      await tester.ensureVisible(find.text('Search here'));
+      await tester.tap(find.text('Search here'));
+      await _settle(tester);
+      expect(session.searchLocation?.latitude, 5);
+      expect(session.searchLocation?.label, 'Springfield, Testshire');
+      expect(find.text('Springfield, Testshire'), findsOneWidget, reason: 'the chip names the matched place, not the typed words');
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+    });
+  }
+
+  testWidgets('a match belongs to the words it was found for: editing them drops it, and a slow answer is ignored (TASK-UI-5)', (tester) async {
+    final fake = FakeLocationService(const LocationResult.found(_nearby));
+    final session = AppSession(locationService: fake);
+    await _enterAsGuest(tester, session);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    final field = find.byType(TextField).last;
+
+    await tester.enterText(field, 'Springfield');
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(find.text('Search here'), findsOneWidget);
+    await tester.enterText(field, 'Springfield East');
+    await _settle(tester);
+    expect(find.text('Search here'), findsNothing, reason: 'the old match is not offered for new words');
+
+    // A slow lookup whose words were changed meanwhile.
+    await tester.enterText(field, 'Slowtown');
+    await tester.tap(find.text('Find'));
+    await tester.pump();
+    expect(find.text('Looking it up…'), findsOneWidget);
+    await tester.enterText(field, 'Springfield');
+    await tester.pump();
+    fake.slow.complete();
+    await _settle(tester);
+    expect(find.text('Search here'), findsNothing, reason: "Slowtown's answer is not shown for other words");
+    expect(session.searchLocation?.label, 'Near you');
+    expect(fake.lookUps, ['Springfield', 'Slowtown']);
+  });
+
+  test('a lookup that another account interrupts gives nothing to use (TASK-UI-5)', () async {
+    final fake = FakeLocationService(const LocationResult.found(_nearby));
+    final session = AppSession(locationService: fake);
+    session.continueAsGuest();
+    final finding = session.findTypedPlace('Slowtown');
+    session.signOut();
+    fake.slow.complete();
+    expect(await finding, isNull);
+    expect(session.searchLocation, isNull);
+  });
+
+  test('describing a match: a short name for the chip, the full address to confirm', () {
+    expect(
+      describeMatch((street: '1 Example Street', neighborhood: 'Old Town', city: 'Exampleville', region: 'Testshire', country: 'Testland')),
+      (label: '1 Example Street, Exampleville', address: '1 Example Street, Old Town, Exampleville, Testshire, Testland'),
+    );
+    expect(
+      describeMatch((street: null, neighborhood: null, city: 'Springfield', region: 'Testshire', country: 'Testland')),
+      (label: 'Springfield, Testshire', address: 'Springfield, Testshire, Testland'),
+      reason: 'two places with one name are told apart by the next part up',
+    );
+    expect(
+      describeMatch((street: ' ', neighborhood: 'Springfield', city: 'springfield', region: null, country: 'Testland')),
+      (label: 'Springfield, Testland', address: 'Springfield, Testland'),
+      reason: 'blank and repeated parts are left out',
+    );
+    expect(describeMatch((street: null, neighborhood: '', city: null, region: null, country: null)), isNull);
   });
 
   testWidgets('an unknown typed place keeps no location and says so', (tester) async {
@@ -87,12 +212,14 @@ void main() {
     await tester.tap(find.byTooltip('Change location'));
     await _settle(tester);
     await tester.enterText(find.byType(TextField).last, 'Nowhere Lane');
-    await tester.tap(find.text('Search here'));
+    await tester.tap(find.text('Find'));
     await _settle(tester);
+    expect(find.text('Search here'), findsNothing, reason: 'nothing to confirm');
 
     expect(session.searchLocation, isNull);
-    expect(find.textContaining("Couldn't find that place"), findsOneWidget);
-    expect(find.textContaining('Nowhere Lane'), findsNothing, reason: 'messages must not echo a typed address');
+    final message = tester.widget<Text>(find.textContaining("Couldn't find that place"));
+    expect(message.data, isNot(contains('Nowhere Lane')), reason: 'messages must not echo a typed address');
+    expect(find.widgetWithText(TextField, 'Nowhere Lane'), findsOneWidget, reason: 'the words stay in the field to correct');
   });
 
   testWidgets('searching with no location asks for a place first', (tester) async {

@@ -9,11 +9,46 @@ class SearchLocation {
   final double longitude;
   final String label;
 
+  /// For a typed place: the address the phone's map service gives for these
+  /// coordinates, so a wrong match can be seen before searching there. Null
+  /// for the device location, and when the phone couldn't name the spot.
+  final String? matchedAddress;
+
   const SearchLocation({
     required this.latitude,
     required this.longitude,
     required this.label,
+    this.matchedAddress,
   });
+}
+
+/// The parts of an address the phone's map service returned for a spot.
+typedef AddressParts = ({String? street, String? neighborhood, String? city, String? region, String? country});
+
+/// What to call a matched spot: a short [label] for Home's chip and the
+/// fuller [address] shown before the guest confirms. Null when the phone
+/// gave nothing usable. Parts are used as given, only trimmed and de-duplicated.
+({String label, String address})? describeMatch(AddressParts parts) {
+  String? clean(String? s) => (s == null || s.trim().isEmpty) ? null : s.trim();
+  final street = clean(parts.street);
+  final neighborhood = clean(parts.neighborhood);
+  final city = clean(parts.city);
+  final region = clean(parts.region);
+  final country = clean(parts.country);
+  List<String> distinct(List<String?> items) {
+    final out = <String>[];
+    for (final item in items) {
+      if (item != null && !out.any((o) => o.toLowerCase() == item.toLowerCase())) out.add(item);
+    }
+    return out;
+  }
+
+  final address = distinct([street, neighborhood, city, region, country]);
+  if (address.isEmpty) return null;
+  // The most specific part first, then the next one up, so two places with
+  // the same name can be told apart ("Springfield, Illinois").
+  final label = distinct([street ?? neighborhood, city, region, country]).take(2).toList();
+  return (label: label.join(', '), address: address.join(', '));
 }
 
 /// Why the device location could not be used.
@@ -97,19 +132,45 @@ class LocationService {
 
   /// Turns a typed place or address into coordinates, or null if not found.
   /// Uses the phone's built-in geocoder, so it needs no API key.
+  ///
+  /// The geocoder takes its own first match, which may not be the place
+  /// meant, so the same service is then asked what is at those coordinates:
+  /// the answer names the spot ([SearchLocation.matchedAddress], and the
+  /// label). If it can't name it, the typed words stay as the label.
   Future<SearchLocation?> lookUp(String place) async {
     final query = place.trim();
     if (query.isEmpty) return null;
+    final double latitude;
+    final double longitude;
     try {
       final matches = await geocoding.Geocoding().locationFromAddress(query);
       if (matches.isEmpty) return null;
-      return SearchLocation(
-        latitude: matches.first.latitude,
-        longitude: matches.first.longitude,
-        label: query,
-      );
+      latitude = matches.first.latitude;
+      longitude = matches.first.longitude;
     } catch (_) {
       return null;
     }
+    ({String label, String address})? match;
+    try {
+      final marks = await geocoding.Geocoding().placemarkFromCoordinates(latitude, longitude);
+      if (marks.isNotEmpty) {
+        final m = marks.first;
+        match = describeMatch((
+          street: m.street,
+          neighborhood: m.subLocality,
+          city: m.locality ?? m.subAdministrativeArea,
+          region: m.administrativeArea,
+          country: m.country,
+        ));
+      }
+    } catch (_) {
+      // Unnamed: the sheet says so and the typed words stay as the label.
+    }
+    return SearchLocation(
+      latitude: latitude,
+      longitude: longitude,
+      label: match?.label ?? query,
+      matchedAddress: match?.address,
+    );
   }
 }
