@@ -752,16 +752,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const altQuery = understood ? intent.altQueries?.[0] : undefined;
   // Not for Cheaper / Closer: their narrower search is thin by design, and it
   // must not cost more calls than the search it narrows.
-  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
+  // Not for a broad craving (TASK-007): Google's nearest 20 are its answer,
+  // and ranking by distance must never change how many calls a search makes.
+  const wantsAlt = Boolean(altQuery) && !intent.broad && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
-    // Google's relevance order for the other text: "broad" (TASK-007) was
-    // decided for the intent's own text only.
-    const { broad: _broad, ...forAlt } = intent;
     const more = await searchPlaces(
       area,
-      { ...forAlt, textQuery: altQuery },
+      { ...intent, textQuery: altQuery },
       env.placesKey,
       fetchFn,
       Math.min(UPSTREAM_TIMEOUT_MS, left() - MIN_CURATE_MS),

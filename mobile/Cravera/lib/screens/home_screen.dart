@@ -2916,6 +2916,10 @@ class _FactPills extends StatelessWidget {
     final price = priceLabel(r.priceLevel);
     // The device's location reads "from you"; a set place by its name.
     final from = near == null || near!.isDevice ? null : near!.label;
+    // A name picked from Google's suggestions is Google's text: credited
+    // right in the pill, as on the location bar, since the card's logo can be
+    // out of view at large text.
+    final byGoogle = from != null && near!.matchedByGoogle;
     final pills = <(IconData, String, String, Color)>[
       if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold),
       if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
@@ -2923,8 +2927,10 @@ class _FactPills extends StatelessWidget {
       if (r.distanceMeters != null)
         (
           Icons.near_me_outlined,
-          distanceFrom(r.distanceMeters!, from),
-          spokenDistanceFrom(r.distanceMeters!, from),
+          byGoogle ? '${distanceFrom(r.distanceMeters!, from)} · Google Maps' : distanceFrom(r.distanceMeters!, from),
+          byGoogle
+              ? '${spokenDistanceFrom(r.distanceMeters!, from)}, place name from Google Maps'
+              : spokenDistanceFrom(r.distanceMeters!, from),
           AppColors.sage,
         ),
     ];

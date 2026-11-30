@@ -499,17 +499,20 @@ test("a broad intent with an injection can't widen the search or change the answ
   assert.equal(answer.intent.openNow, undefined);
 });
 
-test("the extra search for thin results keeps Google's relevance order; broad is for the intent's own text", async () => {
+test("a broad craving never makes the extra search: one Places call even when the page is thin", async () => {
   const g = fakeGoogle(
-    [places(place("a")), places(place("b"))],
-    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })],
+    [places(place("a"))],
+    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
   );
-  await handle(search({ ...fastFood, altQueries: ["burgers and fries"] }), env, g.fn);
+  const body = await (await handle(search({ ...fastFood, altQueries: ["burgers and fries"] }), env, g.fn)).json();
   const calls = g.placesCalls();
-  assert.equal(calls.length, 2, "thin results: the existing extra search, as for any craving");
+  assert.equal(calls.length, 1, "distance ranking can't change how many calls a search makes");
   assert.equal(calls[0].body.rankPreference, "DISTANCE");
-  assert.equal(calls[1].body.textQuery, "burgers and fries");
-  assert.equal(calls[1].body.rankPreference, undefined);
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["a"]);
+  // The same thin page for a specific craving still gets its extra search.
+  const specific = fakeGoogle([places(place("a")), places(place("b"))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })]);
+  await handle(search(omakase), env, specific.fn);
+  assert.equal(specific.placesCalls().length, 2);
 });
 
 test("places code can't tell apart keep Google's order, whatever order Gemini sent", async () => {

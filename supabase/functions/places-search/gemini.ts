@@ -114,7 +114,8 @@ export type Intent = {
   /**
    * A broad category ("fast food", "coffee", "late night food"): no dish,
    * style or place named. Places then ranks by distance, so the nearest open
-   * places are among the 20 it returns. Never set with dishes or a reference.
+   * places are among the 20 it returns. Never set with dishes, a reference
+   * or a cuisine type, and a broad search makes no extra search.
    */
   broad?: true;
   /** "rating" when the guest asked for the best rated; otherwise nearest first. */
@@ -195,9 +196,10 @@ export function validateIntent(raw: unknown): Intent | null {
   const reference = typeof r.reference === "string" ? phrases([r.reference], MAX_NAME)[0] : undefined;
   const excludeNames = nameKeys(r.excludeNames);
   const altQueries = altTexts(r.altQueries, textQuery);
-  // A named dish or place is a specific ask: Google's relevance finds it, and
-  // ranking by distance could push it out of the 20 places Google returns.
-  const broad = r.broad === true && dishes.length === 0 && !reference;
+  // A named dish, cuisine or place is a specific ask: Google's relevance finds
+  // it, and ranking by distance could push it out of the 20 places Google
+  // returns. (A landmark in the text can't be told in code; the prompt says so.)
+  const broad = r.broad === true && dishes.length === 0 && !reference && includedType === null;
   return {
     textQuery,
     includedType,

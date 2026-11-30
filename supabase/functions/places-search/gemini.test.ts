@@ -517,6 +517,7 @@ test("intent: broad and sort (TASK-007) are validated and left out when they don
   assert.equal(validateIntent({ textQuery: "fast food", broad: true })?.broad, true);
   assert.equal(validateIntent({ textQuery: "fast food", broad: "true" })?.broad, undefined, "only the boolean true");
   assert.equal(validateIntent({ textQuery: "omakase sushi", broad: true, dishes: ["omakase"] })?.broad, undefined, "a named dish is not broad");
+  assert.equal(validateIntent({ textQuery: "Taiwanese food", broad: true, includedType: "chinese_restaurant" })?.broad, undefined, "a named cuisine is not broad");
   assert.equal(validateIntent({ textQuery: "hot chicken", broad: true, reference: "Dave's Hot Chicken" })?.broad, undefined, "a named place is not broad");
   assert.equal(validateIntent({ textQuery: "sushi", sort: "rating" })?.sort, "rating");
   for (const sort of ["price", "distance", "RATING", 1, true]) assert.equal(validateIntent({ textQuery: "sushi", sort })?.sort, undefined, String(sort));
