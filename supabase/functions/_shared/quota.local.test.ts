@@ -6,7 +6,8 @@
 //   QUOTA_LOCAL_URL=http://127.0.0.1:54321 QUOTA_LOCAL_SECRET=<SECRET_KEY from `supabase status`> \
 //     node --test supabase/functions/_shared/quota.local.test.ts
 //
-// Each run uses its own salt, so its counters are its own.
+// Each run uses its own salt (so its caller counts are its own) and empties
+// the local photo ceiling for the day before it starts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -38,11 +39,18 @@ test("the caller's limit over the real counter: every request up to it reaches G
       google,
     );
 
+  // Start from an empty photo ceiling for today, so every run reaches the
+  // caller's limit (an earlier run today would otherwise have spent it).
+  // Only ever the local stack: `local` above allows no other address.
+  const cleared = await fetch(`${url!.replace(/\/+$/, "")}/rest/v1/quota_counters?bucket=eq.places.getPhoto:day`, {
+    method: "DELETE",
+    headers: { apikey: secret!, Authorization: `Bearer ${secret}` },
+  });
+  assert.ok(cleared.ok, `could not reset the local photo ceiling (${cleared.status})`);
+
   const limit = CLIENT_LIMITS["place-photo"];
   for (let i = 1; i <= limit; i++) {
     const res = await photo("192.0.2.7");
-    // The day's ceiling is shared with every other run today: stop there, the point is made below.
-    if (res.status === 429 && (await res.clone().json()).limit === "daily") return;
     assert.equal(res.status, 200, `request ${i} of ${limit}`);
   }
   assert.equal(googleCalls, limit);
@@ -53,5 +61,6 @@ test("the caller's limit over the real counter: every request up to it reaches G
   assert.equal(googleCalls, limit, "Google was not called for the refused request");
 
   const other = await photo("192.0.2.8");
-  assert.notEqual((await other.clone().json()).limit, "client", "another address has its own count");
+  assert.equal(other.status, 200, "another address has its own count");
+  assert.equal(googleCalls, limit + 1, "and its request reached Google");
 });
