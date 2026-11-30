@@ -5,9 +5,11 @@ import '../core/app_colors.dart';
 
 /// Lets the guest decide on a pick by swiping: right is "Let's go", left is
 /// "Not this" (TASK-UI-5). The card follows the finger and tilts a little.
-/// A wash of colour and a large badge (olive arrow for "Let's go", tomato
-/// cross for "Not this") show which way it is going, and the badge fills in
-/// once letting go will decide. Let go past the threshold (or flick) to
+/// A wash of colour on the card and a large badge over it (olive arrow for
+/// "Let's go", tomato cross for "Not this") show which way it is going, and
+/// the badge fills in once letting go will decide. The badge stays in the
+/// middle of the view, not on the moving card, so it is whole on any screen
+/// and at any text size. Let go past the threshold (or flick) to
 /// decide; otherwise it springs back. The buttons stay for anyone who
 /// can't or won't swipe, so this only adds a second way in.
 ///
@@ -148,27 +150,34 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
             _dragging = false;
             _springBack(animate: true);
           },
-          child: Transform.translate(
-            offset: Offset(shown, 0),
-            child: Transform.rotate(
-              angle: shown / _width * 0.08,
-              // The feedback rides on the card, like a stamp on it.
-              child: Stack(
-                children: [
-                  widget.child,
-                  if (_dragging && _dx != 0)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: _SwipeFeedback(
-                          label: right ? widget.rightLabel : widget.leftLabel,
-                          positive: right,
-                          progress: progress,
-                        ),
-                      ),
-                    ),
-                ],
+          child: Stack(
+            children: [
+              Transform.translate(
+                offset: Offset(shown, 0),
+                child: Transform.rotate(
+                  angle: shown / _width * 0.08,
+                  // The wash rides on the card.
+                  child: Stack(
+                    children: [
+                      widget.child,
+                      if (_dragging && _dx != 0)
+                        Positioned.fill(child: IgnorePointer(child: _SwipeWash(positive: right, progress: progress))),
+                    ],
+                  ),
+                ),
               ),
-            ),
+              // The badge does not: it stays where it can always be read.
+              if (_dragging && _dx != 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: _SwipeBadge(
+                      label: right ? widget.rightLabel : widget.leftLabel,
+                      positive: right,
+                      progress: progress,
+                    ),
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -176,46 +185,65 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 }
 
-/// What a swipe in progress looks like: a wash of the decision's colour over
-/// the card, strongest on the side that stays on screen longest, and a badge
-/// there. [progress] runs from 0 to 1 at the threshold; at 1 the badge fills
-/// in and grows a little, so it is plain that letting go will decide.
-class _SwipeFeedback extends StatelessWidget {
-  final String label;
+Color _decisionColor(bool positive) => positive ? AppColors.accent : AppColors.tomato;
+
+/// A wash of the decision's colour over the card, strongest on the side that
+/// stays on screen longest. [progress] runs from 0 to 1 at the threshold.
+class _SwipeWash extends StatelessWidget {
   final bool positive;
   final double progress;
-  const _SwipeFeedback({required this.label, required this.positive, required this.progress});
+  const _SwipeWash({required this.positive, required this.progress});
 
   @override
   Widget build(BuildContext context) {
-    final color = positive ? AppColors.accent : AppColors.tomato;
+    final color = _decisionColor(positive);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: positive ? Alignment.centerLeft : Alignment.centerRight,
+          end: positive ? Alignment.centerRight : Alignment.centerLeft,
+          colors: [color.withValues(alpha: 0.36 * progress), color.withValues(alpha: 0.08 * progress)],
+        ),
+      ),
+    );
+  }
+}
+
+/// The badge for a swipe in progress, in the middle of the view. At
+/// [progress] 1 it fills in and grows a little, so it is plain that letting
+/// go will decide. Its text grows with the system setting only up to 1.5x and
+/// shrinks to fit a narrow view, so the label is never cut.
+class _SwipeBadge extends StatelessWidget {
+  final String label;
+  final bool positive;
+  final double progress;
+  const _SwipeBadge({required this.label, required this.positive, required this.progress});
+
+  @override
+  Widget build(BuildContext context) {
     final armed = progress >= 1;
     final still = MediaQuery.disableAnimationsOf(context);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: positive ? Alignment.centerLeft : Alignment.centerRight,
-              end: positive ? Alignment.centerRight : Alignment.centerLeft,
-              colors: [color.withValues(alpha: 0.36 * progress), color.withValues(alpha: 0.08 * progress)],
-            ),
-          ),
-        ),
-        Align(
-          alignment: Alignment(positive ? -0.7 : 0.7, -0.45),
+    return Align(
+      alignment: const Alignment(0, -0.45),
+      child: Padding(
+        // Room for the armed badge's extra size.
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
           child: AnimatedScale(
             scale: armed ? 1.12 : 0.72 + 0.28 * progress,
             duration: still ? Duration.zero : const Duration(milliseconds: 120),
             curve: Curves.easeOutBack,
             child: Opacity(
               opacity: 0.4 + 0.6 * progress,
-              child: _DecisionBadge(text: label, positive: positive, armed: armed, color: color),
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.5,
+                child: _DecisionBadge(text: label, positive: positive, armed: armed, color: _decisionColor(positive)),
+              ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

@@ -1924,8 +1924,11 @@ class _WayForward extends StatelessWidget {
 Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, CravingSearch search) {
   return showModalBottomSheet<void>(
     context: context,
+    // As tall as its rows need (large text on a small phone), scrolling beyond that.
+    isScrollControlled: true,
     builder: (context) {
       return SafeArea(
+        child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1948,6 +1951,7 @@ Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, Cravin
             ),
             const SizedBox(height: 8),
           ],
+        ),
         ),
       );
     },

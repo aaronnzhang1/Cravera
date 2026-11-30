@@ -325,6 +325,43 @@ void main() {
     expect(places.queries, ['ramen']);
   });
 
+  for (final right in [true, false]) {
+    testWidgets('on a narrow phone at 2x text a long swipe ${right ? 'right' : 'left'} keeps the whole badge on screen', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _guestHome(tester);
+      await _searchFor(tester, 'ramen');
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await _settle(tester);
+      final finger = await tester.startGesture(tester.getCenter(find.byType(SwipeDecision)));
+      final way = right ? 1.0 : -1.0;
+      await finger.moveBy(Offset(20 * way, 0));
+      await finger.moveBy(Offset(290 * way, 0)); // nearly the whole width, finger still down
+      await tester.pump(const Duration(milliseconds: 200));
+      final view = tester.getRect(find.byType(SwipeDecision));
+      final badge = tester.getRect(find.byKey(const Key('swipe-badge-armed')));
+      // The armed badge is drawn 12% larger than its layout box.
+      final grown = Rect.fromCenter(center: badge.center, width: badge.width * 1.12, height: badge.height * 1.12);
+      expect(grown.left, greaterThanOrEqualTo(view.left), reason: 'not cut on the left');
+      expect(grown.right, lessThanOrEqualTo(view.right), reason: 'not cut on the right');
+      expect(grown.top, greaterThanOrEqualTo(view.top), reason: 'not cut at the top');
+      expect(grown.bottom, lessThanOrEqualTo(view.bottom), reason: 'not cut at the bottom');
+      expect(find.descendant(of: find.byKey(const Key('swipe-badge-armed')), matching: find.text(right ? "Let's go" : 'Not this')),
+          findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      // Let go: the decision is made, and what follows fits this screen too.
+      await finger.up();
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow after deciding');
+      expect(right ? find.text('Navigate there') : find.text('Sample Ramen Bar'), findsOneWidget);
+      if (right) {
+        expect(find.text('Cancel').hitTestable(), findsOneWidget, reason: 'the whole directions sheet is reachable');
+      }
+    });
+  }
+
   testWidgets('a long drag that comes part of the way back still decides by where the finger is', (tester) async {
     addTearDown(tester.view.reset);
     await _guestHome(tester);
