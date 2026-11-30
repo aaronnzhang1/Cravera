@@ -496,3 +496,32 @@ test("places code can't tell apart keep Google's order, whatever order Gemini se
   assert.deepEqual(ids(a), ["first", "second", "third"]);
   assert.deepEqual(ids(b), ids(a));
 });
+
+test("'best rated' changes only the order: the same request to Google, the same calls, the better rated first", async () => {
+  const pair = () => [at("near-ok", 0.002, { rating: 4.0 }), at("far-great", 0.02, { rating: 4.9 }), ...many(THIN_RESULTS)];
+  const judged = () => geminiAnswer({ order: [
+    { ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" },
+    ...["c3", "c4", "c5", "c6", "c7"].map((ref) => ({ ref, fit: "none" })),
+  ] });
+  const plain = fakeGoogle([places(...pair())], [judged()]);
+  const rated = fakeGoogle([places(...pair())], [judged()]);
+  const a = await (await handle(search(fastFood), env, plain.fn)).json();
+  const b = await (await handle(search({ ...fastFood, sort: "rating" }), env, rated.fn)).json();
+  assert.deepEqual(rated.placesCalls().map((c) => c.body), plain.placesCalls().map((c) => c.body));
+  assert.equal(rated.placesCalls().length, 1);
+  assert.equal(a.results[0].placeId, "near-ok", "nearest first");
+  assert.equal(b.results[0].placeId, "far-great", "best rated first when asked");
+});
+
+test("a cheap search whose price filter was relaxed still opens on the price asked for, not a nearer pricier place", async () => {
+  const g = fakeGoogle(
+    [places(), places(at("near-pricey", 0.002, { priceLevel: "PRICE_LEVEL_EXPENSIVE" }), at("far-cheap", 0.02, { priceLevel: "PRICE_LEVEL_INEXPENSIVE" }))],
+    // Gemini lists the pricier one first; both fit.
+    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })],
+  );
+  const body = await (await handle(search({ ...omakase, priceLevels: [1] }), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 2, "the priced search, then the relaxed retry");
+  assert.ok(g.placesCalls()[0].body.priceLevels, "the first search filtered by price");
+  assert.equal(g.placesCalls()[1].body.priceLevels, undefined, "the retry didn't");
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["far-cheap", "near-pricey"]);
+});
