@@ -70,7 +70,22 @@ class SearchAnswer {
   /// Closer (an older server ignores the request and doesn't say this).
   final bool compared;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false});
+  /// The server's clock when it answered (UTC), to correct a phone clock
+  /// that runs slow; null from an older server.
+  final DateTime? serverTime;
+
+  /// True when open matches were found but closed while the server worked:
+  /// "out of date, search again", not "nothing open matched".
+  final bool closedInFlight;
+
+  const SearchAnswer(this.results,
+      {this.intent,
+      this.noNewPlaces = false,
+      this.matched = true,
+      this.nothing,
+      this.compared = false,
+      this.serverTime,
+      this.closedInFlight = false});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -417,6 +432,8 @@ class PlacesService {
           matched: parseMatched(body),
           nothing: parseNothing(body),
           compared: parseCompared(body),
+          serverTime: parseServerTime(body),
+          closedInFlight: parseFlag(body, 'closedInFlight'),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -465,6 +482,11 @@ class PlacesService {
         latitude: latitude,
         longitude: longitude,
         reasons: _reasons(item['reasons']),
+        closesAt: _time(item['closesAt']),
+        hoursToday: _shortText(item['hoursToday']),
+        hoursDate: _pattern(item['hoursDate'], _dateOnly),
+        dayEndsAt: _time(item['dayEndsAt']),
+        closesLocal: _pattern(item['closesLocal'], _wallTime),
       ));
     }
     // Rows that all fail mean the response changed shape: that is a server
@@ -482,6 +504,26 @@ class PlacesService {
       return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
     } on FormatException {
       return true;
+    }
+  }
+
+  /// True only when the answer's [key] is exactly `true`.
+  static bool parseFlag(String body, String key) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> && decoded[key] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// The server's clock in its answer, or null.
+  static DateTime? parseServerTime(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? _time(decoded['serverTime']) : null;
+    } on FormatException {
+      return null;
     }
   }
 
@@ -566,6 +608,21 @@ class PlacesService {
     final s = _string(v);
     final uri = s == null ? null : Uri.tryParse(s);
     return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty ? s : null;
+  }
+
+  /// A UTC timestamp (ISO 8601), or null.
+  static DateTime? _time(Object? v) => v is String ? DateTime.tryParse(v)?.toUtc() : null;
+
+  static final _dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+  static final _wallTime = RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$');
+
+  /// [v] when it is a string matching [format] exactly, else null.
+  static String? _pattern(Object? v, RegExp format) => v is String && format.hasMatch(v) ? v : null;
+
+  /// A short single line of display text (at most 60 characters), or null.
+  static String? _shortText(Object? v) {
+    final s = _string(v)?.trim();
+    return s != null && s.length <= 60 && !s.contains('\n') ? s : null;
   }
 
   static String? _string(Object? v) => v is String && v.trim().isNotEmpty ? v : null;

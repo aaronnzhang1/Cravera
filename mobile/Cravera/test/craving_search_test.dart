@@ -43,6 +43,10 @@ class FakePlaces extends PlacesService {
   /// Whether each answer says every match was already shown.
   bool noNewPlacesFlag = false;
 
+  /// The server's clock to send with each answer (null: an older server).
+  DateTime Function()? serverClock;
+  bool closedInFlight = false;
+
   /// Returns photo bytes for a photo name; no photo when not set.
   FutureOr<Uint8List?> Function(String name)? photo;
 
@@ -114,7 +118,8 @@ class FakePlaces extends PlacesService {
     localHours.add(localHour);
     radii.add(radiusMeters);
     return SearchAnswer(await answer(query),
-        intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag);
+        intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag,
+        serverTime: serverClock?.call(), closedInFlight: closedInFlight);
   }
 
   @override
@@ -355,6 +360,212 @@ void main() {
     expect(search.status, SearchStatus.showing);
     expect(search.current?.placeId, 'a');
     expect(places.queries, ['ramen', 'ramen']);
+  });
+
+  test("a pick expires at Google's closing time, before the 15 minutes are up", () async {
+    var now = DateTime.utc(2026, 1, 1, 20);
+    final closes = now.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [
+          Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes),
+          place('b'),
+        ])
+      ..serverClock = () => DateTime.utc(2026, 1, 1, 20);
+    final search = CravingSearch(places: places, clock: () => now, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.nextChange, closes, reason: 'already within "closes soon": the next change is closing');
+    expect(search.untilNextChange, const Duration(minutes: 10));
+
+    now = closes.subtract(const Duration(seconds: 1));
+    expect(search.isFresh, isTrue);
+    now = closes;
+    expect(search.isFresh, isFalse, reason: 'closed now, though only 10 minutes old');
+    expect(search.checkFresh(), isFalse);
+    expect(search.status, SearchStatus.expired);
+    expect(search.current, isNull, reason: "Let's go can't send anyone there");
+  });
+
+  test("a phone clock 5 minutes slow can't keep a closed place open: the server's clock decides", () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server.subtract(const Duration(minutes: 5));
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 2));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.now, server, reason: 'the server clock, not the phone');
+    watch += const Duration(minutes: 3);
+    phone = phone.add(const Duration(minutes: 3)); // the phone reads 3 min before closing; it closed a minute ago
+    expect(phone.isBefore(closes), isTrue);
+    expect(search.isFresh, isFalse);
+    expect(search.checkFresh(), isFalse, reason: "Let's go / directions are refused");
+    expect(search.status, SearchStatus.expired);
+  });
+
+  test('setting the phone clock back after a search changes nothing: only the stopwatch moves time', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    phone = phone.subtract(const Duration(hours: 1)); // set back an hour
+    watch += const Duration(minutes: 10);
+    expect(search.now, closes);
+    expect(search.checkFresh(), isFalse, reason: 'closed by the stopwatch, though the phone says 9:10');
+  });
+
+  test("deep sleep (the stopwatch stopped, the phone clock didn't) still expires the pick at closing", () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    phone = phone.add(const Duration(minutes: 11)); // asleep: only the phone clock moved
+    expect(search.checkFresh(), isFalse);
+  });
+
+  test('a phone two days behind: the server time still decides', () async {
+    final server = DateTime.utc(2026, 1, 3, 20);
+    final phone = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 5));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.now, server);
+    watch += const Duration(minutes: 6);
+    expect(search.checkFresh(), isFalse, reason: 'closed, though the phone thinks it is two days earlier');
+  });
+
+  test('hours without a server clock (an older server) are dropped: no closing claims on a slow phone', () async {
+    final closes = DateTime.utc(2026, 1, 1, 22);
+    final places = FakePlaces((_) => [
+          Restaurant(
+            placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001,
+            closesAt: closes, closesLocal: '2026-01-01T22:00', hoursDate: '2026-01-01', hoursToday: '9:00 AM – 10:00 PM',
+            dayEndsAt: DateTime.utc(2026, 1, 2),
+          ),
+        ]);
+    final search = CravingSearch(places: places, clock: () => DateTime.utc(2026, 1, 1, 21, 50));
+    await search.start('ramen', here);
+    final shown = search.current!;
+    expect([shown.closesAt, shown.closesLocal, shown.hoursDate, shown.hoursToday, shown.dayEndsAt], everyElement(isNull));
+    expect(shown.name, 'Test Place a');
+  });
+
+  test('without a server time (an older server) the phone clock is used', () async {
+    final phone = DateTime.utc(2026, 1, 1, 20);
+    final places = FakePlaces((_) => [place('a')]);
+    final search = CravingSearch(places: places, clock: () => phone);
+    await search.start('ramen', here);
+    expect(search.now, phone);
+  });
+
+  test("Not this skips a place that has closed since the search: no details for it, no new search", () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    Restaurant at(String id, Duration open) =>
+        Restaurant(placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001, closesAt: server.add(open));
+    final places = FakePlaces((_) => [at('a', const Duration(hours: 2)), at('b', const Duration(minutes: 5)), at('c', const Duration(hours: 2))])
+      ..serverClock = (() => server)
+      ..detailsAnswer = (_) => null;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.current?.placeId, 'a');
+    phone = phone.add(const Duration(minutes: 6)); // b closed meanwhile
+    search.next();
+    expect(search.current?.placeId, 'c');
+    expect(places.detailRequests, isNot(contains('b')));
+    expect(places.queries, ['ramen'], reason: 'no new search');
+  });
+
+  test('a phone clock jumped forward wakes the card at "closes soon" by the stopwatch, not early', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    final closes = server.add(const Duration(minutes: 50));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    phone = phone.add(const Duration(minutes: 10));
+    expect(search.now, server.add(const Duration(minutes: 10)), reason: 'expiry stays cautious');
+    expect(search.earliestNow, server);
+    expect(search.untilNextChange, const Duration(minutes: 5), reason: '"closes soon" at 45 min to go by the stopwatch');
+  });
+
+  test('the earliest clock starts when the answer arrives: a slow search cannot make "Closes soon" early', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 45, seconds: 3));
+    final places = FakePlaces((_) {
+      watch += const Duration(seconds: 6); // the search takes 6 s; the server stamps at its end
+      return [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)];
+    })
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.earliestNow, server, reason: 'not server + 6 s');
+    expect(search.now, server.add(const Duration(seconds: 6)), reason: 'expiry stays cautious');
+    expect(search.untilNextChange, const Duration(seconds: 3), reason: '"closes soon" 3 s away by the earliest clock');
+  });
+
+  test('when every match closed on the way, the answer is "out of date", not "nothing open matched"', () async {
+    final server = DateTime.utc(2026, 1, 1, 21, 59, 55);
+    var watch = Duration.zero;
+    final places = FakePlaces((_) {
+      watch += const Duration(seconds: 6);
+      return [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: DateTime.utc(2026, 1, 1, 22))];
+    })
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.status, SearchStatus.expired);
+    expect(search.current, isNull);
+    expect(search.foundNothing, isFalse);
+  });
+
+  test('the server saying its matches closed in flight reads "out of date", not "nothing open matched"', () async {
+    final places = FakePlaces((_) => [])..closedInFlight = true;
+    final search = CravingSearch(places: places);
+    await search.start('ramen', here);
+    expect(search.status, SearchStatus.expired);
+    expect(search.foundNothing, isFalse);
+    expect(places.detailRequests, isEmpty);
+  });
+
+  test('a place closed on the way to the app is never shown', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    final places = FakePlaces((_) => [
+          Restaurant(placeId: 'gone', name: 'Test Place gone', latitude: 10.001, longitude: 20.001, closesAt: server),
+          place('b'),
+        ])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.current?.placeId, 'b');
+  });
+
+  test('the next change is "closes soon", then closing, then the 15 minutes', () async {
+    final now = DateTime.utc(2026, 1, 1, 20);
+    final closes = now.add(const Duration(hours: 1));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => now;
+    final search = CravingSearch(places: places, clock: () => now, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.nextChange, now.add(CravingSearch.freshFor), reason: 'the 15 minutes come before "closes soon" at 15 min to go');
+
+    final late = FakePlaces((_) => [Restaurant(placeId: 'b', name: 'Test Place b', latitude: 10.001, longitude: 20.001, closesAt: now.add(const Duration(minutes: 50)))])
+      ..serverClock = () => now;
+    final search2 = CravingSearch(places: late, clock: () => now, elapsed: () => Duration.zero);
+    await search2.start('ramen', here);
+    expect(search2.nextChange, now.add(const Duration(minutes: 5)), reason: '"closes soon" starts 45 minutes before closing');
   });
 
   test('a craving longer than the server accepts fails without a request', () async {

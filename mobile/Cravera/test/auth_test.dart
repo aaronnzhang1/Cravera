@@ -228,7 +228,7 @@ void main() {
     final session = AppSession(auth: auth);
     await _start(tester, session);
     await _signIn(tester, FakeAuth.knownEmail, FakeAuth.knownPassword);
-    await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'a private craving');
+    await tester.enterText(find.byKey(const Key('craving-input')), 'a private craving');
     await tester.pump();
 
     auth.switchTo('other-tester@example.test');
@@ -246,7 +246,7 @@ void main() {
     );
     await _start(tester, session);
     await _signIn(tester, FakeAuth.knownEmail, FakeAuth.knownPassword);
-    await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'a private craving');
+    await tester.enterText(find.byKey(const Key('craving-input')), 'a private craving');
     await tester.tap(find.byTooltip('Search'));
     await _settle(tester);
     expect(find.text('Where should I search?'), findsOneWidget);
@@ -290,6 +290,15 @@ void main() {
     expect(session.isSignedIn, isFalse);
     expect(session.saved.items, isEmpty, reason: 'the next person on this phone sees nothing of theirs');
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+  });
+
+  testWidgets('Home greets a signed-in person by name and shows their initial', (tester) async {
+    final session = AppSession(auth: FakeAuth(), saved: SavedHub(service: FakeSavedPlaces()));
+    await _start(tester, session);
+    await _signIn(tester, FakeAuth.knownEmail, FakeAuth.knownPassword);
+    await _settle(tester);
+    expect(find.textContaining(RegExp(r'^Good (morning|afternoon|evening),\nTest$')), findsOneWidget, reason: 'first name only');
+    expect(find.text('T'), findsOneWidget, reason: 'the profile button shows the initial');
   });
 
   testWidgets('without accounts configured, sign-in fails politely and guest mode still works', (tester) async {

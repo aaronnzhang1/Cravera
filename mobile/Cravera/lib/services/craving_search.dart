@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/opening_hours.dart' show closesSoonWithin;
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
@@ -18,7 +19,14 @@ enum SearchStatus { idle, loading, showing, exhausted, failed, expired }
 /// runs a new search that changes the previous one (the server gets the added
 /// text and the previous search's intent).
 class CravingSearch extends ChangeNotifier implements PlacePageMedia {
-  CravingSearch({this.places, DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  CravingSearch({this.places, DateTime Function()? clock, Duration Function()? elapsed})
+      : _now = clock ?? DateTime.now,
+        _elapsed = elapsed ?? _stopwatch();
+
+  static Duration Function() _stopwatch() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   /// The server refuses longer cravings, so they are stopped before sending.
   static const maxQueryLength = 200;
@@ -28,6 +36,40 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   static const freshFor = Duration(minutes: 15);
 
   final DateTime Function() _now;
+
+  /// Time that only moves forward (a stopwatch), whatever the phone's
+  /// clock does. Tests pass their own.
+  final Duration Function() _elapsed;
+
+  /// The time to judge opening hours and freshness by: the server's clock
+  /// from its last answer, plus the time since that request left, which is
+  /// the latest the true time can be, so a pick expires early, never late.
+  /// "Time since" is the larger of the stopwatch (immune to the phone's clock
+  /// being set back) and the phone's clock (which keeps counting in deep
+  /// sleep, when Android's stopwatch stops). The phone's clock alone only
+  /// without a server time (an older server).
+  DateTime get now {
+    final server = _serverTime;
+    if (server == null) return _now();
+    final watched = _elapsed() - _sentAt;
+    final walled = _now().difference(_sentPhone);
+    return server.add(watched > walled ? watched : walled);
+  }
+
+  /// The earliest the true time can be: the server's clock plus the
+  /// stopwatch since the answer arrived (the server stamped it before
+  /// that), and nothing from the phone's clock (which may have been moved
+  /// forward). Used where being early would mislead, like "Closes soon";
+  /// [now] decides expiry.
+  DateTime get earliestNow {
+    final server = _serverTime;
+    return server == null ? _now() : server.add(_elapsed() - _receivedAt);
+  }
+
+  DateTime? _serverTime;
+  Duration _sentAt = Duration.zero;
+  Duration _receivedAt = Duration.zero;
+  DateTime _sentPhone = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   DateTime? _searchedAt;
 
   /// Null when the app has no publishable key: every search then fails with
@@ -437,6 +479,8 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final left = service.timeout - waited.elapsed;
     try {
       // An older server already searched in the understand call: use that.
+      final sentAt = _elapsed();
+      final sentPhone = _now();
       final answer = read?.legacy ?? await service.search(
         intent: intentRead,
         intentUnderstood: read?.understood ?? false,
@@ -454,7 +498,20 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       if (request != _request) return; // a newer search or a reset won
       // Also here, not only on the server: never show a place twice.
       // Cheaper / Closer are checked here too: an older server ignores `than`.
-      final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
+      // Hours only with the server's clock to judge them by: without it (an
+      // older server) the card claims nothing about closing, as before hours.
+      final timed = answer.serverTime != null;
+      // Our own server over HTTPS: trusted however far the phone's date is off.
+      _serverTime = answer.serverTime;
+      _sentAt = sentAt;
+      _receivedAt = _elapsed();
+      _sentPhone = sentPhone;
+      final eligible = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
+      // A place that closed on the way here is never shown or loaded.
+      final results = [for (final r in eligible) if (!(timed && _hasClosed(r))) timed ? r : r.withoutHours()];
+      // Matches were found, but all closed by the cautious clock on the way:
+      // "out of date, search again", never "nothing open matched".
+      final closedOnTheWay = results.isEmpty && (eligible.isNotEmpty || answer.closedInFlight);
       // For Cheaper / Closer only a server that compared with the card is
       // believed (an older one ignores `than`).
       final trusted = than == null || answer.compared;
@@ -471,8 +528,12 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
-      _searchedAt = _now();
-      _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
+      _searchedAt = now;
+      _status = closedOnTheWay
+          ? SearchStatus.expired
+          : results.isEmpty
+              ? SearchStatus.exhausted
+              : SearchStatus.showing;
       _markShown();
     } on PlacesSearchException catch (e) {
       if (request != _request) return;
@@ -510,8 +571,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     _rejections++;
     final id = _results[_index].placeId;
     if (!_rejected.contains(id)) _rejected.add(id);
-    if (_index + 1 < _results.length) {
-      _index++;
+    // The next place still open; one that closed since the search is
+    // skipped before it is shown or its details are loaded.
+    var next = _index + 1;
+    while (next < _results.length && _hasClosed(_results[next])) {
+      next++;
+    }
+    if (next < _results.length) {
+      _index = next;
       _markShown();
     } else {
       _status = SearchStatus.exhausted;
@@ -524,14 +591,59 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// [freshFor]. Call before showing or acting on a result.
   /// Whether the results are still within [freshFor]. Doesn't change state,
   /// so a screen can read it while building.
+  /// When the results on screen were found (null before any).
+  DateTime? get searchedAt => _searchedAt;
+
   bool get isFresh {
     final at = _searchedAt;
-    return at == null || _now().difference(at) <= freshFor;
+    return (at == null || now.difference(at) <= freshFor) && !_shownHasClosed;
+  }
+
+  /// Google's closing time for the place on screen has passed: it is no
+  /// longer open now, whatever the search's age.
+  bool get _shownHasClosed => _status == SearchStatus.showing && _hasClosed(_results[_index]);
+
+  /// Google's closing time for [r] has passed (by [now]).
+  bool _hasClosed(Restaurant r) {
+    final closes = r.closesAt;
+    return closes != null && !now.isBefore(closes);
+  }
+
+  /// The next moment the screen must look again without any tap: "Closes
+  /// soon" begins, the place on screen closes, or the results expire.
+  /// Null when nothing is shown.
+  DateTime? get nextChange {
+    final wait = untilNextChange;
+    return wait == null ? null : now.add(wait);
+  }
+
+  /// How long until the next change, each judged by the clock its check
+  /// uses: expiry, closing and the end of the day by [now] (the latest the
+  /// time can be), "Closes soon" by [earliestNow] (the earliest).
+  Duration? get untilNextChange {
+    final at = _searchedAt;
+    if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
+    final shown = _status == SearchStatus.showing ? _results[_index] : null;
+    final closes = shown?.closesAt;
+    final dayEnds = shown?.dayEndsAt; // Google's "today" line stops at the place's midnight
+    final late = now;
+    final early = earliestNow;
+    final waits = [
+      at.add(freshFor).difference(late),
+      if (closes != null) ...[closes.difference(late), closes.subtract(closesSoonWithin).difference(early)],
+      if (dayEnds != null) dayEnds.difference(late),
+    ];
+    Duration? next;
+    for (final w in waits) {
+      if (w > Duration.zero && (next == null || w < next)) next = w;
+    }
+    return next;
   }
 
   bool checkFresh() {
     final at = _searchedAt;
-    if (at == null || _now().difference(at) <= freshFor) return true;
+    if (isFresh) return true;
+    if (at == null) return true;
     if (_status == SearchStatus.showing || _status == SearchStatus.exhausted) {
       _status = SearchStatus.expired;
       _results = const [];

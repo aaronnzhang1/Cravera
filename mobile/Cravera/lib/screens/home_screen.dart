@@ -1,10 +1,16 @@
+import 'dart:async' show Timer;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_colors.dart';
+import '../core/opening_hours.dart';
+import '../core/routes.dart';
 import '../core/session.dart';
+import '../core/units.dart';
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import '../services/craving_search.dart';
@@ -15,9 +21,13 @@ import '../widgets/cravera_logo.dart';
 import '../widgets/floating_cards.dart';
 import '../widgets/glass.dart';
 import '../widgets/place_details_section.dart';
+import '../widgets/swipe_decision.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  /// The craving field on Home (its hint changes, so tests find it by key).
+  static const cravingFieldKey = Key('craving-input');
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -52,6 +62,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// for; any new search, even with the same words, can show it again.
   int? _narrowHiddenFor;
 
+  /// Wakes the screen at the shown pick's next change with no tap ("Closes
+  /// soon", closing, the 15 minutes): see [CravingSearch.nextChange].
+  Timer? _wake;
+  DateTime? _wakeAt;
+
+  void _scheduleWake(CravingSearch search) {
+    final at = search.nextChange;
+    if (at == _wakeAt) return;
+    _wake?.cancel();
+    _wakeAt = at;
+    if (at == null) return;
+    // At the change itself: closing and the end of the day count as reached
+    // at that very moment. Should a timer fire a hair early, the rebuild
+    // schedules again for the little that is left.
+    final wait = search.untilNextChange ?? Duration.zero;
+    _wake = Timer(wait, () {
+      if (!mounted) return;
+      _wakeAt = null;
+      if (search.checkFresh()) setState(() {});
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +104,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _wake?.cancel();
     _promptController.dispose();
     _repromptController.dispose();
     super.dispose();
@@ -80,7 +113,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Back from the background: results that may have closed are dropped.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) AppSessionScope.of(context).search.checkFresh();
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    // The pre-sleep timer measured time without the sleep (Android's timers
+    // pause in deep sleep): drop it and schedule again from the corrected clock.
+    _wake?.cancel();
+    _wake = null;
+    _wakeAt = null;
+    AppSessionScope.of(context).search.checkFresh();
+    setState(() {});
   }
 
   @override
@@ -103,6 +143,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
       }
     }
+    _scheduleWake(search);
     return switch (search.status) {
       SearchStatus.idle => _buildIdle(context, session),
       SearchStatus.loading => _buildLoading(context),
@@ -164,52 +205,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                     child: Column(
                       children: [
-                        _HomeHeader(
-                          // The column's width minus its 20 pt side padding.
-                          maxWidth: area.maxWidth - 40,
-                          title: Text('Cravera', style: text.headlineSmall),
-                          titleStyle: text.headlineSmall,
-                          chip: _LocationChip(session: session, onTap: () => _askForPlace(session)),
-                          chipLabel: _LocationChip.labelFor(session),
+                        // Where the search looks (left) and the person (right), like a
+                        // delivery app's address bar (TASK-UI-5 mockup, 2026-11-29).
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: _LocationChip(session: session, onTap: () => _askForPlace(session)),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            _AvatarButton(session: session),
+                          ],
                         ),
                         const Spacer(),
                         if (!typing) ...[
-                          CraveraLogo(size: compact ? 56 : 84),
-                          SizedBox(height: compact ? 14 : 22),
+                          _OrbWithRings(size: compact ? 64 : 108),
+                          SizedBox(height: compact ? 18 : 30),
+                          _Greeting(session: session, style: text.displaySmall),
+                          const SizedBox(height: 10),
                           Text(
                             'What are you craving?',
                             textAlign: TextAlign.center,
-                            style: text.displaySmall?.copyWith(height: 1.05),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Say it your way. One open spot, right now.',
-                            textAlign: TextAlign.center,
-                            style: text.bodyLarge?.copyWith(color: AppColors.textSecondary),
+                            style: text.titleMedium?.copyWith(fontSize: 18, color: AppColors.textSecondary),
                           ),
                         ],
                         const Spacer(),
                         _LocationProblemBanner(session: session, onFix: () => _askForPlace(session)),
-                        // Example cravings only before typing starts: they are a hint, not a menu.
-                        ListenableBuilder(
-                          listenable: _promptController,
-                          builder: (context, _) => _promptController.text.isNotEmpty || typing
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: _QuickPicks(
-                                    onPick: (craving) {
-                                      _promptController.text = craving;
-                                      _startSearch(craving);
-                                    },
-                                  ),
-                                ),
+                        // No preset chips (maintainer, 2026-11-29): the input shows a
+                        // changing example instead, so there is nothing to pick from.
+                        _CyclingHint(
+                          builder: (hint) => _PromptInput(
+                            fieldKey: HomeScreen.cravingFieldKey,
+                            controller: _promptController,
+                            isBusy: false,
+                            hint: hint,
+                            onSend: () => _startSearch(_promptController.text.trim()),
+                          ),
                         ),
-                        _PromptInput(
-                          controller: _promptController,
-                          isBusy: false,
-                          onSend: () => _startSearch(_promptController.text.trim()),
-                        ),
+                        const SizedBox(height: 14),
+                        _OpenNowLine(radiusMeters: session.search.radiusMeters),
                       ],
                     ),
                   ),
@@ -776,102 +812,114 @@ class _PickView extends StatelessWidget {
         final typing = View.of(context).viewInsets.bottom > 0;
         return Column(
           children: [
+            // Swipe the card: right is "Let's go", left is "Not this" (the
+            // buttons below do the same). Clipped so a tilted card never
+            // covers the footer.
             Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _PhotoArea(
-                      key: ValueKey(restaurant.placeId),
-                      height: photoHeight,
-                      restaurant: restaurant,
-                      photo: photo,
-                      search: session.search,
-                      overlays: [
-                          Positioned(
-                            top: 12,
-                            left: 12,
-                            child: TextButton.icon(
-                              onPressed: onNewCraving,
-                              icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                              label: const Text('New craving'),
-                              style: TextButton.styleFrom(
-                                backgroundColor: AppColors.scrim,
-                                foregroundColor: AppColors.textPrimary,
-                                minimumSize: const Size(48, 44),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 12,
-                            right: 12,
-                            child: _RoundIcon(
-                              icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                              color: saved ? AppColors.accent : AppColors.textPrimary,
-                              tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                              onPressed: () => _toggleSaved(context, session, restaurant),
-                            ),
-                          ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (session.search.closestOnly) ...[
-                            _ClosestOnlyNote(comparedTo: session.search.comparedTo),
-                            const SizedBox(height: 12),
-                          ],
-                          Text(
-                            restaurant.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.headlineMedium,
-                          ),
-                          const SizedBox(height: 10),
-                          // At a glance: rating, kind, price, distance as tidy pills.
-                          _FactPills(restaurant: restaurant),
-                          if (hasAddress) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    restaurant.address!.trim(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+              child: ClipRect(
+                child: SwipeDecision(
+                  key: ValueKey('swipe-${restaurant.placeId}'),
+                  onLeft: onNo,
+                  onRight: onYes,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _PhotoArea(
+                          key: ValueKey(restaurant.placeId),
+                          height: photoHeight,
+                          restaurant: restaurant,
+                          photo: photo,
+                          search: session.search,
+                          overlays: [
+                              Positioned(
+                                top: 12,
+                                left: 12,
+                                child: TextButton.icon(
+                                  onPressed: onNewCraving,
+                                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                                  label: const Text('New craving'),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: AppColors.scrim,
+                                    foregroundColor: AppColors.textPrimary,
+                                    minimumSize: const Size(48, 44),
                                   ),
                                 ),
+                              ),
+                              Positioned(
+                                top: 12,
+                                right: 12,
+                                child: _RoundIcon(
+                                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+                                  color: saved ? AppColors.accent : AppColors.textPrimary,
+                                  tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+                                  onPressed: () => _toggleSaved(context, session, restaurant),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (session.search.closestOnly) ...[
+                                _ClosestOnlyNote(comparedTo: session.search.comparedTo),
+                                const SizedBox(height: 12),
                               ],
-                            ),
-                          ],
-                          // Why this pick: facts the server checked for this craving
-                          // (ADR 0005), else the Places-only reasons from search.
-                          if (why.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [for (final w in why) _WhyChip(label: w)],
-                            ),
-                          ],
-                          // TASK-UI-4: Cravera's take and more, loaded as the place shows.
-                          PlaceDetailsSection(search: session.search, restaurant: restaurant),
-                          // Places data shown outside a Google map needs this credit
-                          // (the official logo, unmodified), at the end of the card.
-                          const _GoogleMapsCredit(),
-                        ],
-                      ),
+                              Text(
+                                restaurant.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.headlineMedium,
+                              ),
+                              const SizedBox(height: 10),
+                              // At a glance: rating, kind, price, distance as tidy pills.
+                              _FactPills(restaurant: restaurant),
+                              const SizedBox(height: 8),
+                              _HoursRow(restaurant: restaurant),
+                              if (hasAddress) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        restaurant.address!.trim(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              // Why this pick: facts the server checked for this craving
+                              // (ADR 0005), else the Places-only reasons from search.
+                              if (why.isNotEmpty) ...[
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [for (final w in why) _WhyChip(label: w)],
+                                ),
+                              ],
+                              // TASK-UI-4: Cravera's take and more, loaded as the place shows.
+                              PlaceDetailsSection(search: session.search, restaurant: restaurant),
+                              // Places data shown outside a Google map needs this credit
+                              // (the official logo, unmodified), at the end of the card.
+                              const _GoogleMapsCredit(),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            // Refine chips and No / Yes stay on screen and in thumb reach,
+            // Refine chips and Not this / Let's go stay on screen and in thumb reach,
             // above the home indicator, whatever the screen height or text size.
             SafeArea(
               top: false,
@@ -910,15 +958,28 @@ class _PickView extends StatelessWidget {
                             Expanded(
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 56),
-                                child: OutlinedButton(onPressed: onNo, child: const Text('No')),
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    onNo();
+                                  },
+                                  icon: const Icon(Icons.close_rounded),
+                                  label: const Text('Not this'),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              flex: 2,
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 56),
-                                child: FilledButton(onPressed: onYes, child: const Text('Yes')),
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    HapticFeedback.mediumImpact();
+                                    onYes();
+                                  },
+                                  icon: const Icon(Icons.near_me_rounded),
+                                  label: const Text("Let's go"),
+                                ),
                               ),
                             ),
                           ],
@@ -968,79 +1029,20 @@ String? priceLabel(int? level) => switch (level) {
 /// line when both fit at the guest's text size. When they don't (a narrow
 /// phone, large text, a long place name), the chip moves to its own line,
 /// still on the right, so the title never shrinks below the chosen size.
-class _HomeHeader extends StatelessWidget {
-  final Widget title;
-  final TextStyle? titleStyle;
-  final Widget chip;
-  final String chipLabel;
-
-  /// Width available to the header. Measured by Home's own layout builder:
-  /// Home fills the screen with IntrinsicHeight, which can't contain another.
-  final double maxWidth;
-  const _HomeHeader({
-    required this.maxWidth,
-    required this.title,
-    required this.titleStyle,
-    required this.chip,
-    required this.chipLabel,
-  });
-
-  double _textWidth(BuildContext context, String value, TextStyle? style) {
-    final painter = TextPainter(
-      text: TextSpan(text: value, style: style),
-      textScaler: MediaQuery.textScalerOf(context),
-      textDirection: Directionality.of(context),
-      maxLines: 1,
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final labelStyle = Theme.of(context).textTheme.labelLarge;
-    final needed = _textWidth(context, 'Cravera', titleStyle) +
-        12 +
-        _textWidth(context, chipLabel, labelStyle) +
-        _LocationChip.chromeWidth;
-    if (needed <= maxWidth) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [title, const SizedBox(width: 12), Flexible(child: chip)],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Only a title wider than the whole screen scales down.
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: title),
-        ),
-        const SizedBox(height: 8),
-        Align(alignment: Alignment.centerRight, child: chip),
-      ],
-    );
-  }
-}
-
+/// Where the search looks: "Searching near" over the place, with a round icon,
+/// like a delivery app's address bar.
 class _LocationChip extends StatelessWidget {
   final AppSession session;
   final VoidCallback onTap;
   const _LocationChip({required this.session, required this.onTap});
 
-  /// The chip's text (also used to measure whether it fits beside the title).
   static String labelFor(AppSession session) =>
       session.isLocating ? 'Locating…' : (session.searchLocation?.label ?? 'Set location');
-
-  /// Width of everything in the chip except its label: padding, both icons, gaps.
-  static const chromeWidth = 14 + 16 + 6 + 2 + 18 + 14;
 
   @override
   Widget build(BuildContext context) {
     final location = session.searchLocation;
-    final label = labelFor(session);
+    final text = Theme.of(context).textTheme;
     return Tooltip(
       message: 'Change location',
       child: Glass(
@@ -1051,32 +1053,309 @@ class _LocationChip extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  location != null ? Icons.near_me_rounded : Icons.location_off_rounded,
-                  size: 16,
-                  color: location != null ? AppColors.sage : AppColors.textMuted,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.textPrimary),
+              padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.accentSoft),
+                    child: Icon(
+                      location != null ? Icons.near_me_rounded : Icons.location_off_rounded,
+                      size: 18,
+                      color: location != null ? AppColors.accent : AppColors.textMuted,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 2),
-                const Icon(Icons.expand_more_rounded, size: 18, color: AppColors.textMuted),
-              ],
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Searching near',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.labelSmall?.copyWith(color: AppColors.textMuted, fontWeight: FontWeight.w500),
+                        ),
+                        Text(
+                          labelFor(session),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.labelLarge?.copyWith(color: AppColors.textPrimary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.expand_more_rounded, size: 18, color: AppColors.textSecondary),
+                ],
+              ),
             ),
-          ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The person's initial (or a person icon for a guest); opens Profile.
+class _AvatarButton extends StatelessWidget {
+  final AppSession session;
+  const _AvatarButton({required this.session});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _Greeting.nameOf(session);
+    void open() => context.go(AppRoutes.appProfile);
+    return Tooltip(
+      message: 'Your profile',
+      // The tap goes on the semantics node too: excluding the avatar's own
+      // semantics would otherwise leave screen readers a button they can't press.
+      child: Semantics(
+        button: true,
+        label: 'Your profile',
+        onTap: open,
+        excludeSemantics: true,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: open,
+          child: Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const RadialGradient(
+                center: Alignment(-0.3, -0.4),
+                colors: [AppColors.accentLight, AppColors.accent],
+              ),
+              border: Border.all(color: AppColors.surface, width: 2),
+              boxShadow: [BoxShadow(color: AppColors.accent.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
+            ),
+            child: name == null
+                ? const Icon(Icons.person_rounded, color: AppColors.onAccent, size: 24)
+                : Text(
+                    name.characters.first.toUpperCase(),
+                    // Fixed size: the letter is a picture of the person, not text to read.
+                    textScaler: TextScaler.noScaling,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(color: AppColors.onAccent, fontSize: 20),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Good evening, Alex": the time of day, and the name for a signed-in person
+/// who has one. Guests (and accounts named "there", the server's stand-in)
+/// see only the greeting.
+class _Greeting extends StatelessWidget {
+  final AppSession session;
+  final TextStyle? style;
+  const _Greeting({required this.session, required this.style});
+
+  static String? nameOf(AppSession session) {
+    if (!session.isSignedIn) return null;
+    // First name only: "Sam Rivera" greets as "Sam".
+    final name = session.displayName.trim().split(RegExp(r'\s+')).first;
+    return name.isEmpty || name.toLowerCase() == 'there' ? null : name;
+  }
+
+  static String partOfDay(DateTime now) => switch (now.hour) {
+        >= 5 && < 12 => 'Good morning',
+        >= 12 && < 17 => 'Good afternoon',
+        _ => 'Good evening',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final name = nameOf(session);
+    final greeting = partOfDay(DateTime.now());
+    return Text.rich(
+      TextSpan(
+        text: name == null ? greeting : '$greeting,\n',
+        children: [
+          if (name != null) TextSpan(text: name, style: const TextStyle(color: AppColors.accent)),
+        ],
+      ),
+      textAlign: TextAlign.center,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: style?.copyWith(height: 1.05),
+    );
+  }
+}
+
+/// The orb with two soft rings that keep spreading out from it, so Home
+/// feels alive. Still when the system asks for less motion.
+class _OrbWithRings extends StatefulWidget {
+  final double size;
+  const _OrbWithRings({required this.size});
+
+  @override
+  State<_OrbWithRings> createState() => _OrbWithRingsState();
+}
+
+class _OrbWithRingsState extends State<_OrbWithRings> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(seconds: 3));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.size;
+    Widget ring(double phase) => AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final t = (_controller.value + phase) % 1;
+            return Transform.scale(
+              scale: 0.9 + 0.7 * t,
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.45 * (1 - t)), width: 1.5),
+                ),
+              ),
+            );
+          },
+        );
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        // Room for the rings to spread without being cut.
+        dimension: size * 1.7,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [ring(0), ring(0.5), CraveraLogo(size: size)],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows a different example craving in the empty input every few seconds,
+/// in place of the old preset chips. Stays on the first when the system asks
+/// for less motion.
+class _CyclingHint extends StatefulWidget {
+  final Widget Function(String hint) builder;
+  const _CyclingHint({required this.builder});
+
+  static const examples = [
+    'Try: cozy ramen, not too pricey',
+    'Try: tacos, open late',
+    'Try: healthy and quick',
+    'Try: date-night sushi',
+    'Try: a really good burger',
+  ];
+
+  @override
+  State<_CyclingHint> createState() => _CyclingHintState();
+}
+
+class _CyclingHintState extends State<_CyclingHint> {
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _timer?.cancel();
+    _timer = MediaQuery.disableAnimationsOf(context)
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 3500), (_) {
+            if (mounted) setState(() => _index = (_index + 1) % _CyclingHint.examples.length);
+          });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_CyclingHint.examples[_index]);
+}
+
+/// A live dot and what every answer promises: open right now, within the
+/// person's distance.
+class _OpenNowLine extends StatefulWidget {
+  final int? radiusMeters;
+  const _OpenNowLine({required this.radiusMeters});
+
+  /// The server's default when the person hasn't set one (`DEFAULT_RADIUS_M`).
+  static const defaultRadiusMeters = 5000;
+
+  @override
+  State<_OpenNowLine> createState() => _OpenNowLineState();
+}
+
+class _OpenNowLineState extends State<_OpenNowLine> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(seconds: 2));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final distance = formatRadius(widget.radiusMeters ?? _OpenNowLine.defaultRadiusMeters);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        AnimatedBuilder(
+          animation: _pulse,
+          builder: (context, _) => Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.sage,
+              boxShadow: [
+                BoxShadow(color: AppColors.sage.withValues(alpha: 0.5 * (1 - _pulse.value)), spreadRadius: 6 * _pulse.value),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            'Only places open right now · within $distance',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1350,8 +1629,10 @@ class _PromptInput extends StatelessWidget {
   final VoidCallback onSend;
   final String hint;
   final String sendTooltip;
+  final Key? fieldKey;
   const _PromptInput({
     super.key,
+    this.fieldKey,
     required this.controller,
     required this.isBusy,
     required this.onSend,
@@ -1364,7 +1645,11 @@ class _PromptInput extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        boxShadow: [BoxShadow(color: AppColors.accent.withValues(alpha: 0.18), blurRadius: 28)],
+        boxShadow: [
+          BoxShadow(color: AppColors.accent.withValues(alpha: 0.18), blurRadius: 28),
+          // A soft sage halo, so the input reads as the one place to start.
+          BoxShadow(color: AppColors.accentLight.withValues(alpha: 0.22), spreadRadius: 4),
+        ],
       ),
       child: Glass(
         blur: true,
@@ -1376,6 +1661,7 @@ class _PromptInput extends StatelessWidget {
             const Icon(Icons.auto_awesome_rounded, color: AppColors.accent, size: 22),
             Expanded(
               child: TextField(
+                key: fieldKey,
                 controller: controller,
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => onSend(),
@@ -1406,55 +1692,6 @@ class _PromptInput extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Example requests in plain language, to show what the concierge understands.
-class _QuickPicks extends StatelessWidget {
-  final ValueChanged<String> onPick;
-  const _QuickPicks({required this.onPick});
-
-  // Material icons, not emoji: emoji glyphs don't render reliably with the
-  // app's fonts (maintainer saw blank icons, 2026-11-27).
-  static const _picks = [
-    (Icons.ramen_dining_rounded, 'Cozy ramen nearby'),
-    (Icons.nights_stay_rounded, 'Tacos, open late'),
-    (Icons.eco_rounded, 'Something healthy'),
-    (Icons.set_meal_rounded, 'Date-night sushi'),
-    (Icons.lunch_dining_rounded, 'A really good burger'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48, // the minimum tap-target height
-      child: ListView.separated(
-        // Chips scroll out to the screen edge instead of being cut at the margin.
-        clipBehavior: Clip.none,
-        scrollDirection: Axis.horizontal,
-        itemCount: _picks.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, i) {
-          final (icon, label) = _picks[i];
-          return Glass(
-            radius: 999,
-            child: InkWell(
-              onTap: () => onPick(label),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: [
-                    Icon(icon, size: 18, color: AppColors.accent),
-                    const SizedBox(width: 8),
-                    Text(label, style: Theme.of(context).textTheme.labelLarge),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -1815,6 +2052,55 @@ class _AuthorAvatar extends StatelessWidget {
 /// The official Google Maps logo (unmodified, non-outlined on the plain
 /// background), as Google's Places policies prefer: 18 dp tall (16–19), with
 /// at least 10 dp clear space above and 5 dp below, labelled for screen readers.
+/// Today's hours, from Google only: "Open until 11 PM", or "Closes soon"
+/// in the last 45 minutes, with Google's line for today when it gave one.
+class _HoursRow extends StatelessWidget {
+  final Restaurant restaurant;
+  const _HoursRow({required this.restaurant});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = restaurant;
+    final search = AppSessionScope.of(context).search;
+    final line = hoursLine(
+      now: search.now,
+      earliestNow: search.earliestNow,
+      closesAt: r.closesAt,
+      closesLocal: r.closesLocal,
+      hoursDate: r.hoursDate,
+      dayEndsAt: r.dayEndsAt,
+      today: r.hoursToday,
+      use24h: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (line == null) return const SizedBox.shrink();
+    final color = line.closesSoon ? AppColors.tomato : AppColors.sage;
+    final style = Theme.of(context).textTheme.bodySmall;
+    final today = line.today;
+    return Semantics(
+      label: today == null ? line.label : '${line.label}. Today: $today',
+      excludeSemantics: true,
+      // Wraps instead of cutting: on a narrow card or at large text, today's
+      // hours (maybe two service windows) go on their own line, whole.
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(line.closesSoon ? Icons.schedule_rounded : Icons.circle, size: line.closesSoon ? 16 : 9, color: color),
+              const SizedBox(width: 6),
+              Flexible(child: Text(line.label, style: style?.copyWith(color: color, fontWeight: FontWeight.w600))),
+            ],
+          ),
+          if (today != null) Text('Today $today', style: style?.copyWith(color: AppColors.textMuted)),
+        ],
+      ),
+    );
+  }
+}
+
 /// Rating, kind, price and distance as small pills, so the facts read at a glance.
 class _FactPills extends StatelessWidget {
   final Restaurant restaurant;
@@ -1830,7 +2116,7 @@ class _FactPills extends StatelessWidget {
       if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
       if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary),
       if (r.distanceMeters != null)
-        (Icons.near_me_outlined, '${(r.distanceMeters! / 1000).toStringAsFixed(1)} km', '${(r.distanceMeters! / 1000).toStringAsFixed(1)} kilometres away', AppColors.sage),
+        (Icons.near_me_outlined, formatDistance(r.distanceMeters!), spokenDistance(r.distanceMeters!), AppColors.sage),
     ];
     if (pills.isEmpty) return const SizedBox.shrink();
     final style = Theme.of(context).textTheme.labelLarge;

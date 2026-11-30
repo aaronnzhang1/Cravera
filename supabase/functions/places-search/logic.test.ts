@@ -4,9 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildRequestBody,
+  zoneWall,
   DEFAULT_RADIUS_M,
   distanceMeters,
   handle,
+  hoursOf,
   mapPlaces,
   MAX_RADIUS_M,
   parseInput,
@@ -15,6 +17,16 @@ import {
   photoAuthors,
   photoMapsUri,
 } from "./logic.ts";
+import { FIELD_MASK, shiftStartedToday } from "./logic.ts";
+
+/** One of Google's current opening periods, with dates (fictional). */
+function shift(openDate: string, openHour: number, closeDate: string, closeHour: number) {
+  const point = (date: string, hour: number) => {
+    const [year, month, day] = date.split("-").map(Number);
+    return { date: { year, month, day }, hour, minute: 0 };
+  };
+  return { open: point(openDate, openHour), close: point(closeDate, closeHour) };
+}
 
 const KEY = "sb_publishable_test_key";
 const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
@@ -276,11 +288,12 @@ test("missing optional fields become null, never demo data", () => {
 
 test("no places is an empty list, not an error", async () => {
   const { fn } = fakeFetch(new Response("{}"));
-  const res = await handle(request({ query: "ramen", ...here }), env, fn);
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => 0 }, fn);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
     results: [],
     intent: { textQuery: "ramen", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] },
+    serverTime: "1970-01-01T00:00:00.000Z",
   });
 });
 
@@ -305,4 +318,126 @@ test("Budget-friendly only inside a requested price range (ADR 0005)", async () 
   assert.deepEqual(reasonsFor(cheap), []); // no range asked
   assert.deepEqual(reasonsFor(cheap, [3, 4]), []); // a relaxed retry found it outside the range
   assert.deepEqual(reasonsFor(cheap, [1, 2]), ["Budget-friendly"]);
+});
+
+// --- card hours (TASK-UI-5) ---
+
+test("hours: Google's next closing time, offset and today's line, by the place's own day", () => {
+  // 2026-06-01 is a Monday. 03:00 UTC is still Sunday 20:00 at UTC-7.
+  const now = Date.parse("2026-06-01T03:00:00Z");
+  const week = ["Monday: 9:00 AM – 9:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: 10:00 AM – 11:00 PM"];
+  const periods = [shift("2026-05-31", 10, "2026-05-31", 23), shift("2026-06-01", 0, "2026-06-01", 21)];
+  const p = { currentOpeningHours: { openNow: true, nextCloseTime: "2026-06-01T06:00:00Z", weekdayDescriptions: week, periods }, utcOffsetMinutes: -420 };
+  assert.deepEqual(hoursOf(p, now), {
+    closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM", hoursDate: "2026-05-31",
+    dayEndsAt: "2026-06-01T07:00:00.000Z", closesLocal: null,
+  }, "no time zone: no closing clock time, the date from the offset");
+  assert.equal(hoursOf({ ...p, utcOffsetMinutes: 0 }, now).hoursToday, "9:00 AM – 9:00 PM", "Monday at UTC");
+});
+
+test("hours: anything malformed, past, too far ahead or too long is left out", () => {
+  const now = Date.parse("2026-06-01T03:00:00Z");
+  const bad = [
+    { currentOpeningHours: { nextCloseTime: "2026-05-31T00:00:00Z", weekdayDescriptions: ["a"] }, utcOffsetMinutes: 0 },
+    { currentOpeningHours: { nextCloseTime: "2026-06-20T00:00:00Z", weekdayDescriptions: ["Monday: " + "x".repeat(61)] }, utcOffsetMinutes: 0 },
+    { currentOpeningHours: { nextCloseTime: "soon", weekdayDescriptions: ["Monday: 9 – 5"] }, utcOffsetMinutes: 5000 },
+    {},
+  ];
+  for (const p of bad) {
+    const h = hoursOf(p, now);
+    assert.equal(h.closesAt, null);
+    assert.equal(h.hoursToday, null);
+  }
+  assert.equal(hoursOf(bad[2], now).utcOffsetMinutes, null);
+});
+
+test("a place whose own closing time has passed is left out, though Google said open", () => {
+  const now = Date.now();
+  const closed = place({ id: "closed", currentOpeningHours: { openNow: true, nextCloseTime: new Date(now - 1000).toISOString() } });
+  const open = place({ id: "open", currentOpeningHours: { openNow: true, nextCloseTime: new Date(now + 60_000).toISOString() } });
+  const unknown = place({ id: "unknown", currentOpeningHours: { openNow: true } });
+  assert.deepEqual(mapPlaces({ places: [closed, open, unknown] }, input, now).map((r) => r.placeId), ["open", "unknown"]);
+});
+
+test("hours: the field mask asks for them, and they reach the card data", () => {
+  for (const f of ["places.currentOpeningHours.nextCloseTime", "places.currentOpeningHours.weekdayDescriptions", "places.utcOffsetMinutes"]) {
+    assert.ok(FIELD_MASK.split(",").includes(f), f);
+  }
+  const now = Date.now();
+  const close = new Date(now + 3_600_000).toISOString();
+  const [r] = mapPlaces({ places: [place({ currentOpeningHours: { openNow: true, nextCloseTime: close } })] }, input, now);
+  assert.equal(r.closesAt, close);
+});
+
+test("hours: across the fall daylight-saving change, the closing time is the place's real clock", () => {
+  // Sat 31 Oct 2026, 22:00 PDT (UTC-7) in Los Angeles; clocks fall back at 2 AM on Sunday.
+  const now = Date.parse("2026-11-01T05:00:00Z");
+  // Closes Sunday 3:00 AM PST (UTC-8) = 11:00 UTC. With the current -420 offset it would read 4 AM.
+  const p = {
+    currentOpeningHours: { openNow: true, nextCloseTime: "2026-11-01T11:00:00Z", weekdayDescriptions: ["Saturday: 5:00 PM – 3:00 AM"] },
+    utcOffsetMinutes: -420,
+    timeZone: { id: "America/Los_Angeles" },
+  };
+  const h = hoursOf(p, now);
+  assert.equal(h.closesLocal, "2026-11-01T03:00");
+  assert.equal(h.hoursDate, "2026-10-31", "Saturday at the place");
+});
+
+test("hours: the line is for the place's date at mapping time, sent with it", () => {
+  const justBefore = Date.parse("2026-06-02T06:59:59Z"); // 23:59:59 Monday in Los Angeles (PDT)
+  const periods = [shift("2026-06-01", 9, "2026-06-02", 2), shift("2026-06-02", 9, "2026-06-02", 22)];
+  const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["Monday: 9:00 AM – 2:00 AM", "Tuesday: 9:00 AM – 10:00 PM", "x", "x", "x", "x", "x"], periods }, timeZone: { id: "America/Los_Angeles" } };
+  assert.deepEqual([hoursOf(p, justBefore).hoursToday, hoursOf(p, justBefore).hoursDate], ["9:00 AM – 2:00 AM", "2026-06-01"]);
+  // Just after midnight it is Tuesday, but the place is open in Monday's shift:
+  // "Today 9:00 AM – 10:00 PM" would leave out the hours it is open now, so no line.
+  assert.deepEqual([hoursOf(p, justBefore + 2000).hoursToday, hoursOf(p, justBefore + 2000).hoursDate], [null, "2026-06-02"]);
+});
+
+test("hours: an unknown time zone gives no clock time rather than a guess", () => {
+  assert.equal(zoneWall(Date.now(), "Not/AZone"), null);
+});
+
+test("hours: today's line is found by its weekday, whatever order Google uses", () => {
+  const monday = Date.parse("2026-06-01T20:00:00Z"); // Monday 13:00 in Los Angeles
+  const mondayFirst = ["Monday: 9:00 AM – 10:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: Closed"];
+  const sundayFirst = ["Sunday: Closed", ...mondayFirst.slice(0, 6)];
+  for (const week of [mondayFirst, sundayFirst]) {
+    const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: week, periods: [shift("2026-06-01", 9, "2026-06-01", 22)] }, timeZone: { id: "America/Los_Angeles" } };
+    assert.equal(hoursOf(p, monday).hoursToday, "9:00 AM – 10:00 PM");
+  }
+  const other = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["lunes: 9–22", "Monday: a", "Monday: b"] }, timeZone: { id: "America/Los_Angeles" } };
+  assert.equal(hoursOf(other, monday).hoursToday, null, "no unique English line: nothing shown");
+});
+
+test("hours: the place's day ends by its own zone, even when clocks fall back at midnight", () => {
+  // Santiago: on Sun 5 Apr 2026 at 00:00 (-03) clocks go back to Sat 23:00 (-04),
+  // so Saturday ends at 04:00 UTC, not 03:00.
+  const sat2230 = Date.parse("2026-04-05T01:30:00Z"); // Sat 22:30 -03
+  const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["Saturday: 12:00 PM – 1:00 AM"] }, timeZone: { id: "America/Santiago" } };
+  const h = hoursOf(p, sat2230);
+  assert.equal(h.hoursDate, "2026-04-04");
+  assert.equal(h.dayEndsAt, "2026-04-05T04:00:00.000Z");
+});
+
+test("the answer carries the server's clock, so the app can correct a slow phone", async () => {
+  const at = Date.parse("2026-06-01T20:00:00Z");
+  const g = fakeFetch(new Response(JSON.stringify({ places: [place()] })));
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => at }, g.fn);
+  assert.equal((await res.json()).serverTime, "2026-06-01T20:00:00.000Z");
+});
+
+test("hours: today's line only in a shift that began today; unknown periods hide it", () => {
+  const periods = [shift("2026-06-01", 18, "2026-06-02", 2), shift("2026-06-02", 11, "2026-06-02", 22)];
+  assert.equal(shiftStartedToday(periods, "2026-06-02T00:30"), false, "still in last night's shift");
+  assert.equal(shiftStartedToday(periods, "2026-06-02T12:00"), true);
+  assert.equal(shiftStartedToday(undefined, "2026-06-02T12:00"), false);
+  assert.equal(shiftStartedToday([{ open: { day: 0, hour: 0, minute: 0 } }], "2026-06-02T12:00"), true, "open around the clock");
+  assert.equal(shiftStartedToday([{ open: { hour: 9 }, close: { hour: 17 } }], "2026-06-02T12:00"), false, "no dates: unknown");
+});
+
+test("hours: a truncated opening (Google clipped the start of its week) is an unknown start: no today line", () => {
+  const clipped = { ...shift("2026-06-02", 0, "2026-06-02", 2), open: { ...shift("2026-06-02", 0, "2026-06-02", 2).open, truncated: true } };
+  const periods = [clipped, shift("2026-06-02", 18, "2026-06-02", 23)];
+  assert.equal(shiftStartedToday(periods, "2026-06-02T00:30"), false);
+  assert.equal(shiftStartedToday(periods, "2026-06-02T19:00"), true, "the evening shift really began today");
 });

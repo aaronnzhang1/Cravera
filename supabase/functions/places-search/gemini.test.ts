@@ -649,7 +649,7 @@ test("injection: a hijacked curation can't add places, facts or text to the answ
     ],
   );
   const body = await (await handle(request({ query: "x", ...here }), env, g.fn)).json();
-  assert.deepEqual(Object.keys(body).sort(), ["intent", "results"]);
+  assert.deepEqual(Object.keys(body).sort(), ["intent", "results", "serverTime"]);
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["b", "a"]);
   assert.equal(body.results[0].name, "Test Place b");
   assert.equal(body.results[0].rating, null);

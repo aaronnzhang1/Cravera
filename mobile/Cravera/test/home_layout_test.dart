@@ -40,7 +40,7 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull, reason: 'no layout overflow');
-    expect(find.widgetWithText(TextField, 'Ask Cravera…').hitTestable(), findsOneWidget);
+    expect(find.byKey(const Key('craving-input')).hitTestable(), findsOneWidget);
     expect(find.text('What are you craving?'), findsNothing, reason: 'the hero steps aside while typing');
   });
 
@@ -88,7 +88,7 @@ const _screens = <(String, Size, EdgeInsets)>[
 
 void layoutAcrossScreens() {
   for (final (name, size, insets) in _screens) {
-    testWidgets('Home on $name: location chip at the top right, nothing overflows', (tester) async {
+    testWidgets('Home on $name: location at the top left, profile at the top right, nothing overflows', (tester) async {
       await _enterAsGuest(tester, AppSession(locationService: _FixedLocation()));
       tester.view.devicePixelRatio = 2;
       tester.view.physicalSize = size * 2;
@@ -100,16 +100,16 @@ void layoutAcrossScreens() {
       expect(tester.takeException(), isNull, reason: 'no overflow on $name');
 
       final chip = tester.getRect(find.byTooltip('Change location'));
-      final title = tester.getRect(find.text('Cravera'));
-      // Content is at most 520 wide, centred: the chip ends at that column's right edge (20 pt margin).
-      final column = size.width > 520 ? (size.width - 520) / 2 + 520 : size.width;
-      expect(chip.right, moreOrLessEquals(column - 20, epsilon: 1), reason: 'chip at the right edge on $name');
-      expect(chip.top, greaterThanOrEqualTo(insets.top), reason: 'chip below the notch/status bar on $name');
-      // On the title's line when both fit at this text size, else on its own line below it
-      // (the test font is much wider than the app's, so either can happen here).
-      final sameLine = (chip.center.dy - title.center.dy).abs() < 4;
-      expect(sameLine || chip.top >= title.bottom, isTrue, reason: 'chip beside or below the title on $name');
-      expect(sameLine || size.width < 400, isTrue, reason: 'one line on roomy screens ($name)');
+      final avatar = tester.getRect(find.byTooltip('Your profile'));
+      // Content is at most 520 wide, centred, with a 20 pt margin on each side.
+      final left = size.width > 520 ? (size.width - 520) / 2 : 0.0;
+      final right = size.width > 520 ? left + 520 : size.width;
+      expect(chip.left, moreOrLessEquals(left + 20, epsilon: 1), reason: 'location at the left edge on $name');
+      expect(avatar.right, moreOrLessEquals(right - 20, epsilon: 1), reason: 'profile at the right edge on $name');
+      expect(chip.top, greaterThanOrEqualTo(insets.top), reason: 'below the notch/status bar on $name');
+      expect((chip.center.dy - avatar.center.dy).abs(), lessThan(4), reason: 'one row on $name');
+      expect(chip.right, lessThanOrEqualTo(avatar.left), reason: 'no overlap on $name');
+      expect(find.textContaining('Good '), findsOneWidget, reason: 'the greeting shows on $name');
     });
   }
 }

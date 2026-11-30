@@ -33,6 +33,23 @@ class Restaurant {
   /// they are never text from the AI model.
   final List<String> reasons;
 
+  /// Google's next closing time for the place (UTC), if Google gave one.
+  final DateTime? closesAt;
+
+  /// Google's opening hours for today at the place, without the weekday
+  /// (for example "11:00 AM – 10:00 PM" or "Open 24 hours").
+  final String? hoursToday;
+
+  /// The place's own date that [hoursToday] is for ("2026-11-29").
+  final String? hoursDate;
+
+  /// When [hoursDate] ends at the place (UTC), from its time zone.
+  final DateTime? dayEndsAt;
+
+  /// [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
+  /// zone; null when the server couldn't work it out.
+  final String? closesLocal;
+
   const Restaurant({
     required this.placeId,
     required this.name,
@@ -50,7 +67,33 @@ class Restaurant {
     this.latitude,
     this.longitude,
     this.reasons = const [],
+    this.closesAt,
+    this.hoursToday,
+    this.hoursDate,
+    this.dayEndsAt,
+    this.closesLocal,
   });
+
+  /// This place without its hours: for an answer the app can't time
+  /// (no server clock), so nothing about closing is claimed.
+  Restaurant withoutHours() => Restaurant(
+        placeId: placeId,
+        name: name,
+        photoUrl: photoUrl,
+        photoName: photoName,
+        photoAuthor: photoAuthor,
+        photoAuthorUri: photoAuthorUri,
+        photoAuthors: photoAuthors,
+        photoMapsUri: photoMapsUri,
+        cuisine: cuisine,
+        address: address,
+        priceLevel: priceLevel,
+        distanceMeters: distanceMeters,
+        rating: rating,
+        latitude: latitude,
+        longitude: longitude,
+        reasons: reasons,
+      );
 
   /// Who to credit for the photo: [photoAuthors], or the single
   /// [photoAuthor] that older servers send.

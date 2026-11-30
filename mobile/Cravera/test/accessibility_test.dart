@@ -59,7 +59,7 @@ Future<void> _home(WidgetTester tester) async {
 }
 
 Future<void> _showPick(WidgetTester tester) async {
-  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'ramen');
+  await tester.enterText(find.byKey(const Key('craving-input')), 'ramen');
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
   // Decode the photo for real, so contrast is checked over it, not the placeholder.
@@ -159,7 +159,7 @@ void main() {
     final handle = tester.ensureSemantics();
     await _home(tester);
     await _showPick(tester);
-    await tester.tap(find.text('Yes'));
+    await tester.tap(find.text("Let's go"));
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget);
     await _meetsAll(tester);
@@ -177,23 +177,29 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('at large text on a small phone the title keeps its size; the chip takes its own line', (tester) async {
+  testWidgets('a screen reader can open the profile from the avatar', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _home(tester);
+    tester.semantics.tap(find.semantics.byLabel('Your profile'));
+    await _settle(tester);
+    expect(find.byTooltip('Your profile'), findsNothing, reason: 'Home was left for the profile');
+    handle.dispose();
+  });
+
+  testWidgets('at large text on a small phone the location and profile stay on one row', (tester) async {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await _home(tester);
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(640, 1136); // 320 x 568
-    await _settle(tester);
-    final normal = tester.getSize(find.text('Cravera')).height;
-    // 1.6x: the largest size at which even the (very wide) test font fits "Cravera" on a 320 pt line.
-    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
     await _settle(tester);
     expect(tester.takeException(), isNull, reason: 'no overflow');
-    final title = tester.getRect(find.text('Cravera'));
     final chip = tester.getRect(find.byTooltip('Change location'));
-    expect(title.height, greaterThan(normal * 1.5), reason: 'the title grows with the text setting');
-    expect(chip.top, greaterThanOrEqualTo(title.bottom), reason: 'the chip moves below the title');
-    expect(chip.right, moreOrLessEquals(320 - 20, epsilon: 1), reason: 'still at the right edge');
+    final avatar = tester.getRect(find.byTooltip('Your profile'));
+    expect(avatar.right, moreOrLessEquals(320 - 20, epsilon: 1), reason: 'profile at the right edge');
+    expect(chip.right, lessThanOrEqualTo(avatar.left), reason: 'the location shortens instead of overlapping');
+    expect(chip.height, greaterThanOrEqualTo(48), reason: 'still easy to tap');
   });
 
   testWidgets('home meets them at 2x text on a small phone', (tester) async {

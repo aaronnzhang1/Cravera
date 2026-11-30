@@ -51,7 +51,7 @@ Future<AppSession> _homeWith(WidgetTester tester, FakePlaces places) async {
 }
 
 Future<void> _searchFor(WidgetTester tester, String craving) async {
-  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), craving);
+  await tester.enterText(find.byKey(const Key('craving-input')), craving);
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
 }
@@ -67,11 +67,11 @@ void main() {
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(places.locations.single.label, 'Near you', reason: 'searches around the device location');
 
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('Sample Ramen Bar'), findsOneWidget);
 
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('No more results from this search.'), findsOneWidget);
     expect(places.queries, ['ramen'], reason: 'No never makes a new request');
@@ -116,7 +116,7 @@ void main() {
     expect(find.text('In your price range'), findsOneWidget);
     expect(find.text('Close by'), findsOneWidget);
 
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.textContaining('price range'), findsNothing);
   });
@@ -125,13 +125,13 @@ void main() {
     await _homeWith(tester, FakePlaces((_) => [for (var i = 0; i < 8; i++) _place('$i', 'Test Place $i')]));
     await _searchFor(tester, 'ramen');
     for (var i = 0; i < CravingSearch.offerRefineAfter - 1; i++) {
-      await _tapVisible(tester, find.text('No'));
+      await _tapVisible(tester, find.text('Not this'));
       await _settle(tester);
     }
     expect(find.text('Narrow it down'), findsNothing, reason: 'not before the 5th No');
     expect(find.textContaining('Want to narrow'), findsNothing);
 
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('Narrow it down'), findsOneWidget);
     expect(find.byType(TextField).hitTestable(), findsNothing, reason: 'no input until asked');
@@ -148,7 +148,7 @@ void main() {
     await _tapVisible(tester, find.byTooltip('Hide'));
     await _settle(tester);
     expect(find.text('Narrow it down'), findsNothing);
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('Narrow it down'), findsNothing, reason: 'stays hidden for this search');
 
@@ -158,7 +158,7 @@ void main() {
     await _settle(tester);
     await _searchFor(tester, 'ramen');
     for (var i = 0; i < CravingSearch.offerRefineAfter; i++) {
-      await _tapVisible(tester, find.text('No'));
+      await _tapVisible(tester, find.text('Not this'));
       await _settle(tester);
     }
     expect(find.text('Narrow it down'), findsOneWidget);
@@ -199,11 +199,13 @@ void main() {
     await _settle(tester);
 
     expect(tester.takeException(), isNull, reason: 'no overflow');
-    for (final label in ['Cheaper', 'Closer', 'No', 'Yes']) {
+    for (final label in ['Cheaper', 'Closer', 'Not this', "Let's go"]) {
       expect(find.text(label).hitTestable(), findsOneWidget, reason: '$label reachable without scrolling');
     }
-    final yesBottom = tester.getBottomLeft(find.text('Yes')).dy;
+    final yesBottom = tester.getBottomLeft(find.text("Let's go")).dy;
     expect(yesBottom, lessThanOrEqualTo(568 - 34), reason: 'above the home indicator');
+    expect(tester.getSize(find.text('Not this')).height, tester.getSize(find.text("Let's go")).height,
+        reason: 'neither label wraps on a small phone');
   });
 
   testWidgets('"Narrow it down" fits with the keyboard open on a short sideways phone', (tester) async {
@@ -211,7 +213,7 @@ void main() {
     await _homeWith(tester, FakePlaces((_) => [for (var i = 0; i < 8; i++) _place('$i', 'Test Place $i')]));
     await _searchFor(tester, 'ramen');
     for (var i = 0; i < CravingSearch.offerRefineAfter; i++) {
-      await _tapVisible(tester, find.text('No'));
+      await _tapVisible(tester, find.text('Not this'));
       await _settle(tester);
     }
     await _tapVisible(tester, find.text('Narrow it down'));
@@ -238,12 +240,21 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
   });
 
-  testWidgets('quick picks on Home each show an icon', (tester) async {
+  testWidgets('Home has no preset chips: the input shows a changing example instead', (tester) async {
     await _homeWith(tester, FakePlaces((_) => []));
-    for (final label in ['Cozy ramen nearby', 'Tacos, open late']) {
-      final chip = find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
-      expect(find.descendant(of: chip, matching: find.byType(Icon)), findsOneWidget, reason: label);
+    for (final label in ['Cozy ramen nearby', 'Tacos, open late', 'Something healthy']) {
+      expect(find.text(label), findsNothing, reason: 'no preset chip "$label"');
     }
+    expect(find.text('Try: cozy ramen, not too pricey'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 3600));
+    expect(find.text('Try: tacos, open late'), findsOneWidget, reason: 'the example changes');
+    expect(find.textContaining('Only places open right now'), findsOneWidget);
+  });
+
+  testWidgets('a guest is greeted without a name', (tester) async {
+    await _homeWith(tester, FakePlaces((_) => []));
+    expect(find.textContaining(RegExp(r'^Good (morning|afternoon|evening)$')), findsOneWidget);
+    expect(find.byTooltip('Your profile'), findsOneWidget);
   });
 
   testWidgets('nothing matched reads like a chat with one-tap ideas and the input at the bottom', (tester) async {
@@ -368,7 +379,7 @@ void main() {
     addTearDown(tester.view.reset);
     await _homeWith(tester, FakePlaces((_) => [_place('a', 'Test Noodle House')]));
     await _searchFor(tester, 'a craving long enough to wrap the title onto several lines');
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('No more results from this search.'), findsOneWidget);
 
@@ -453,6 +464,28 @@ void main() {
     expect(places.queries, isEmpty);
   });
 
+  testWidgets("swiping the card decides like the buttons: left is Not this, right is Let's go", (tester) async {
+    final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')]);
+    await _homeWith(tester, places);
+    await _searchFor(tester, 'ramen');
+
+    // A short drag springs back: nothing is decided.
+    await tester.drag(find.text('Test Noodle House'), const Offset(-60, 0));
+    await _settle(tester);
+    expect(find.text('Test Noodle House'), findsOneWidget);
+
+    // Far enough left: the next place, with no new request.
+    await tester.drag(find.text('Test Noodle House'), const Offset(-400, 0));
+    await _settle(tester);
+    expect(find.text('Sample Ramen Bar'), findsOneWidget);
+    expect(places.queries, ['ramen']);
+
+    // Far enough right: the same directions sheet as the button.
+    await tester.drag(find.text('Sample Ramen Bar'), const Offset(400, 0));
+    await _settle(tester);
+    expect(find.text('Navigate there'), findsOneWidget);
+  });
+
   testWidgets('expired results ask for a fresh search', (tester) async {
     var now = DateTime(2026, 1, 1, 12);
     final places = FakePlaces((_) => [_place('a', 'Test Noodle House')]);
@@ -467,7 +500,7 @@ void main() {
     await _searchFor(tester, 'ramen');
 
     now = now.add(const Duration(minutes: 20));
-    await _tapVisible(tester, find.text('Yes'));
+    await _tapVisible(tester, find.text("Let's go"));
     await _settle(tester);
     expect(find.text('These results are out of date.'), findsOneWidget);
     expect(find.text('Navigate there'), findsNothing, reason: 'no directions from an old "open now"');
@@ -512,7 +545,7 @@ void main() {
     await _settle(tester);
     await _searchFor(tester, 'ramen');
 
-    await _tapVisible(tester, find.text('Yes'));
+    await _tapVisible(tester, find.text("Let's go"));
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget);
 
