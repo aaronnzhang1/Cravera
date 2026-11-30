@@ -506,11 +506,12 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _sentAt = sentAt;
       _receivedAt = _elapsed();
       _sentPhone = sentPhone;
-      final results = [
-        for (final r in answer.results)
-          // A place that closed on the way here is never shown or loaded.
-          if (!exclude.contains(r.placeId) && beats(r, than) && !(timed && _hasClosed(r))) timed ? r : r.withoutHours(),
-      ];
+      final eligible = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
+      // A place that closed on the way here is never shown or loaded.
+      final results = [for (final r in eligible) if (!(timed && _hasClosed(r))) timed ? r : r.withoutHours()];
+      // Matches were found, but all closed by the cautious clock on the way:
+      // "out of date, search again", never "nothing open matched".
+      final closedOnTheWay = results.isEmpty && eligible.isNotEmpty;
       // For Cheaper / Closer only a server that compared with the card is
       // believed (an older one ignores `than`).
       final trusted = than == null || answer.compared;
@@ -528,7 +529,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _results = List.unmodifiable(results);
       _intent = answer.intent;
       _searchedAt = now;
-      _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
+      _status = closedOnTheWay
+          ? SearchStatus.expired
+          : results.isEmpty
+              ? SearchStatus.exhausted
+              : SearchStatus.showing;
       _markShown();
     } on PlacesSearchException catch (e) {
       if (request != _request) return;

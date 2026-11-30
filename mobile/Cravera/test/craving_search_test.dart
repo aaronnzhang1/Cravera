@@ -515,6 +515,21 @@ void main() {
     expect(search.untilNextChange, const Duration(seconds: 3), reason: '"closes soon" 3 s away by the earliest clock');
   });
 
+  test('when every match closed on the way, the answer is "out of date", not "nothing open matched"', () async {
+    final server = DateTime.utc(2026, 1, 1, 21, 59, 55);
+    var watch = Duration.zero;
+    final places = FakePlaces((_) {
+      watch += const Duration(seconds: 6);
+      return [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: DateTime.utc(2026, 1, 1, 22))];
+    })
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.status, SearchStatus.expired);
+    expect(search.current, isNull);
+    expect(search.foundNothing, isFalse);
+  });
+
   test('a place closed on the way to the app is never shown', () async {
     final server = DateTime.utc(2026, 1, 1, 20);
     final places = FakePlaces((_) => [
