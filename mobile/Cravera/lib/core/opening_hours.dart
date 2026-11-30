@@ -21,9 +21,8 @@ const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /// [closesAt] is Google's next closing time (when the pick expires);
 /// [closesLocal] is that moment on the place's clock ("2026-11-30T02:00").
 /// [hoursDate] is the place's date when it was searched, [dayEndsAt] the
-/// moment that date ends there, and [today] Google's line for that date.
-/// After [dayEndsAt] the place is on the next date: the line is left out and
-/// "tomorrow" counts from there. Without the clock time or the dates, no
+/// moment that date ends there, and [today] Google's line for that date,
+/// left out from [dayEndsAt] on. Without the clock time or the dates, no
 /// clock time is promised. A closing time already past gives no line at all.
 HoursLine? hoursLine({
   required DateTime now,
@@ -35,33 +34,30 @@ HoursLine? hoursLine({
   bool use24h = false,
 }) {
   final searchedDay = hoursDate == null ? null : DateTime.tryParse('${hoursDate}T00:00:00Z');
-  // Results live 15 minutes, so the place is on its searched date or the next.
-  final placeDay = searchedDay == null || dayEndsAt == null
-      ? null
-      : now.isBefore(dayEndsAt)
-          ? searchedDay
-          : searchedDay.add(const Duration(days: 1));
-  final todayLine = placeDay != null && placeDay == searchedDay ? today : null;
+  final todayLine = searchedDay != null && dayEndsAt != null && now.isBefore(dayEndsAt) ? today : null;
   if (closesAt == null) return (label: 'Open now', closesSoon: false, today: todayLine);
   final left = closesAt.difference(now);
   if (left <= Duration.zero) return null;
-  final when = _closingWhen(closesLocal, placeDay, use24h);
+  final when = _closingWhen(closesLocal, searchedDay, use24h);
   if (left <= closesSoonWithin) {
     return (label: when == null ? 'Closes soon' : 'Closes soon · $when', closesSoon: true, today: todayLine);
   }
   return (label: when == null ? 'Open now' : 'Open until $when', closesSoon: false, today: todayLine);
 }
 
-/// "11 PM", "2 AM tomorrow" or "Tue 2 AM" from the place's own clock time.
-String? _closingWhen(String? closesLocal, DateTime? placeDay, bool use24h) {
+/// "11 PM" when it closes on the date it was searched, else "Tue 2 AM".
+///
+/// Judged against the searched date, never the current time: a weekday is
+/// true whatever the clock says, while "tomorrow" would turn false at the
+/// place's midnight, which no phone can time exactly. A same-date closing
+/// can't outlive that midnight (the pick expires at closing first).
+String? _closingWhen(String? closesLocal, DateTime? searchedDay, bool use24h) {
   final close = closesLocal == null ? null : DateTime.tryParse('$closesLocal:00Z');
-  if (close == null || placeDay == null) return null;
-  final days = DateTime.utc(close.year, close.month, close.day).difference(placeDay).inDays;
-  final time = formatWallClock(close.hour, close.minute, use24h: use24h);
+  if (close == null || searchedDay == null) return null;
+  final days = DateTime.utc(close.year, close.month, close.day).difference(searchedDay).inDays;
   if (days < 0) return null;
-  if (days == 0) return time;
-  if (days == 1) return '$time tomorrow';
-  return '${_weekdays[close.weekday - 1]} $time';
+  final time = formatWallClock(close.hour, close.minute, use24h: use24h);
+  return days == 0 ? time : '${_weekdays[close.weekday - 1]} $time';
 }
 
 /// A wall-clock time: "11 PM", "11:30 PM" or "23:30".

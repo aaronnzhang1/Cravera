@@ -22,8 +22,8 @@ void main() {
     expect(line(closesAt: DateTime.utc(2026, 6, 1, 20, 46), closesLocal: '2026-06-01T13:46')?.closesSoon, false);
   });
 
-  test('a closing on a later day says so', () {
-    expect(line(closesAt: DateTime.utc(2026, 6, 2, 9), closesLocal: '2026-06-02T02:00')?.label, 'Open until 2 AM tomorrow');
+  test('a closing on a later day names the weekday (never "tomorrow", which a clock can get wrong)', () {
+    expect(line(closesAt: DateTime.utc(2026, 6, 2, 9), closesLocal: '2026-06-02T02:00')?.label, 'Open until Tue 2 AM');
     expect(line(closesAt: DateTime.utc(2026, 6, 3, 9), closesLocal: '2026-06-03T02:00')?.label, 'Open until Wed 2 AM');
   });
 
@@ -32,7 +32,7 @@ void main() {
       now: DateTime.utc(2026, 11, 1, 5), closesAt: DateTime.utc(2026, 11, 1, 11), closesLocal: '2026-11-01T03:00',
       hoursDate: '2026-10-31', dayEndsAt: DateTime.utc(2026, 11, 1, 7),
     );
-    expect(l?.label, 'Open until 3 AM tomorrow');
+    expect(l?.label, 'Open until Sun 3 AM');
   });
 
   test('Santiago: clocks fall back at midnight, so the place stays on its date until the server says it ends', () {
@@ -44,16 +44,24 @@ void main() {
         );
     final after03 = at(DateTime.utc(2026, 4, 5, 3, 10)); // 23:10 (-04), still Saturday
     expect(after03?.today, '12:00 PM – 12:05 AM');
-    expect(after03?.label, 'Open until 12:05 AM tomorrow');
+    expect(after03?.label, 'Open until Sun 12:05 AM');
     final afterMidnight = at(DateTime.utc(2026, 4, 5, 4, 1)); // Sunday 00:01
     expect(afterMidnight?.today, isNull);
-    expect(afterMidnight?.label, 'Closes soon · 12:05 AM');
+    expect(afterMidnight?.label, 'Closes soon · Sun 12:05 AM', reason: 'the same words before and after midnight: always true');
   });
 
   test('without the clock time or the dates, no time is promised', () {
     expect(line(closesAt: DateTime.utc(2026, 6, 2, 6))?.label, 'Open now');
     expect(line(closesAt: DateTime.utc(2026, 6, 1, 20, 30))?.label, 'Closes soon');
     expect(line(closesAt: DateTime.utc(2026, 6, 2, 6), closesLocal: '2026-06-01T23:00', date: null)?.label, 'Open now');
+  });
+
+  test("a clock just past the place's midnight still names the weekday, so the label stays true", () {
+    // Searched Mon 23:59 at the place; closes Tue 00:30. The app's cautious clock may already read Tue.
+    for (final at in [DateTime.utc(2026, 6, 2, 6, 59), DateTime.utc(2026, 6, 2, 7, 2)]) {
+      final l = line(at: at, closesAt: DateTime.utc(2026, 6, 2, 7, 30), closesLocal: '2026-06-02T00:30');
+      expect(l?.label, 'Closes soon · Tue 12:30 AM');
+    }
   });
 
   test("today's line shows only until the place's date ends", () {
