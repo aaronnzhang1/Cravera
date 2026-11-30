@@ -205,6 +205,27 @@ void main() {
     expect(find.text('Create an account to save places'), findsOneWidget);
   });
 
+  testWidgets('on a sideways phone with a camera cutout on the left, Back is clear of it and still works', (tester) async {
+    addTearDown(tester.view.reset);
+    await _guestHome(tester);
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Saved')));
+    await _settle(tester);
+    await tester.tap(find.text('Create account'));
+    await _settle(tester);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+    tester.view.padding = const FakeViewPadding(left: 96, top: 48); // a 48 dp cutout, a 24 dp status bar
+    tester.view.viewPadding = const FakeViewPadding(left: 96, top: 48);
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final back = tester.getRect(find.widgetWithText(TextButton, 'Back'));
+    expect(back.left, greaterThanOrEqualTo(48), reason: 'right of the cutout');
+    expect(back.top, greaterThanOrEqualTo(24), reason: 'below the status bar');
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    expect(find.text('Create an account to save places'), findsOneWidget);
+  });
+
   testWidgets('a guest on sign-in with nothing underneath goes Home on Back, never out of the app', (tester) async {
     final session = await _guestHome(tester);
     GoRouter.of(tester.element(find.byType(GlassNav))).go(AppRoutes.signIn);

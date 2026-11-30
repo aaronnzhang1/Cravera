@@ -55,7 +55,8 @@ class GuestBack extends StatelessWidget {
           ),
           Positioned(
             top: MediaQuery.paddingOf(context).top + 4,
-            left: 8,
+            // Clear of a camera cutout on the left when the phone is sideways.
+            left: MediaQuery.paddingOf(context).left + 8,
             child: Material(
               type: MaterialType.transparency,
               child: TextButton.icon(
