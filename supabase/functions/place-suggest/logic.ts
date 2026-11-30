@@ -14,7 +14,7 @@
 
 import { parsePublishableKeys } from "../places-search/logic.ts";
 import { cleanText, PLACE_ID } from "../place-details/logic.ts";
-import { enforce, type Quota } from "../_shared/quota.ts";
+import { enforce, PICKS_LEAVE, type Quota } from "../_shared/quota.ts";
 
 export type Env = {
   placesKey: string | undefined;
@@ -150,10 +150,14 @@ async function resolve(req: Request, env: Env, fetchFn: FetchFn, placeId: unknow
   }
 
   // Rate limits, just before the Google call. It is a Place Details call, so
-  // it counts against that day's ceiling, and against a smaller one of its
-  // own, so address picks can never use up what restaurant cards need. Both
-  // or neither (the ceilings in one check are all or nothing).
-  const refused = await enforce(env.quota, req, "place-suggest", { daily: { "places.pick": 1, "places.getPlace": 1 } });
+  // it counts against that day's ceiling. Two things keep address picks from
+  // using up what restaurant cards need: a smaller ceiling of their own, and
+  // the last calls of the day's Place Details ceiling, which a pick may not
+  // take. Both counts or neither (the ceilings in one check are all or nothing).
+  const refused = await enforce(env.quota, req, "place-suggest", {
+    daily: { "places.pick": 1, "places.getPlace": 1 },
+    leave: { "places.getPlace": PICKS_LEAVE },
+  });
   if (refused) return refused;
 
   let upstream: Response;

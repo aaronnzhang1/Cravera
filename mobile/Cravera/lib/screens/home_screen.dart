@@ -1766,6 +1766,12 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   child: const Text('Search here'),
                 ),
                 TextButton(onPressed: _editAgain, child: const Text('Not the right place? Edit')),
+                // The address above is Google's: its logo stays with it.
+                if (match.matchedByGoogle)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 4)),
+                  ),
               ]
               // Google's suggestions for the words so far. Every word in a row
               // is Google's, and its logo says so (its terms ask for that).

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
-import { createQuota, DAILY_LIMITS } from "../_shared/quota.ts";
+import { createQuota, DAILY_LIMITS, PICKS_LEAVE } from "../_shared/quota.ts";
 import { AUTOCOMPLETE_URL, handle, mapSuggestions, RESOLVE_FIELDS, roughSpot, SUGGEST_FIELDS } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
@@ -192,14 +192,14 @@ test("each call is charged just before it is made: a suggestion to Autocomplete,
   await handle(request({ mode: "resolve", placeId: "fake-place-1", sessionToken: SESSION }), { ...env, quota: mine }, down);
   assert.deepEqual(mine.asked, [
     { fn: "place-suggest", charges: { daily: { "places.autocomplete": 1 } } },
-    { fn: "place-suggest", charges: { daily: { "places.pick": 1, "places.getPlace": 1 } } },
+    { fn: "place-suggest", charges: { daily: { "places.pick": 1, "places.getPlace": 1 }, leave: { "places.getPlace": PICKS_LEAVE } } },
   ]);
   assert.ok(DAILY_LIMITS["places.pick"] * 2 <= DAILY_LIMITS["places.getPlace"], "picks can take half of the Place Details ceiling at most");
 });
 
 test("the picks' own ceiling reached: refused, and the Place Details ceiling restaurants use is not spent (one check, all or nothing)", async () => {
   // The real quota, over a fake counter that refuses only the picks' ceiling.
-  const sent: { p_shared: { bucket: string }[] }[] = [];
+  const sent: { p_shared: { bucket: string; limit: number }[] }[] = [];
   const db = async (_url: string, init: RequestInit) => {
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ ok: false, bucket: "places.pick:day" }));
@@ -210,4 +210,9 @@ test("the picks' own ceiling reached: refused, and the Place Details ceiling res
   assert.equal((await res.json()).limit, "daily");
   assert.equal(sent.length, 1, "one database call names both ceilings, so the database counts both or neither");
   assert.deepEqual(sent[0].p_shared.map((c) => c.bucket).sort(), ["places.getPlace:day", "places.pick:day"]);
+  // A pick is counted against a lower limit on the Place Details ceiling than
+  // a restaurant card is, so the day's last calls are left for the cards.
+  const details = sent[0].p_shared.find((c) => c.bucket === "places.getPlace:day")!;
+  assert.equal(details.limit, DAILY_LIMITS["places.getPlace"] - PICKS_LEAVE);
+  assert.ok(PICKS_LEAVE > 0 && details.limit > 0);
 });

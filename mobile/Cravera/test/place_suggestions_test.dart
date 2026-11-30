@@ -128,6 +128,7 @@ void main() {
       expect(find.text('Google matched'), findsOneWidget);
       expect(find.text('1 Example Street, Exampleville, Testland'), findsOneWidget, reason: "Google's address for the pick");
       expect(find.text('Example Square'), findsNothing, reason: 'the other suggestions are gone');
+      expect(find.bySemanticsLabel('Google Maps'), findsOneWidget, reason: "Google's logo stays with the address it gave");
       expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
       expect(suggest.resolved.single.$1, 'fake-place-1');
       expect(suggest.resolved.single.$2, suggest.asked.single.$2, reason: 'the pick ends the session its suggestions belonged to');
@@ -232,6 +233,7 @@ void main() {
     await _settle(tester);
     expect(phone.lookUps, ['Example Corner']);
     expect(find.text('Your phone found a spot'), findsOneWidget);
+    expect(find.bySemanticsLabel('Google Maps'), findsNothing, reason: "the phone's match is not Google's");
     await tester.ensureVisible(find.text('Search here'));
     await tester.tap(find.text('Search here'));
     await _settle(tester);

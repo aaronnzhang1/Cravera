@@ -48,11 +48,19 @@ export const DAILY_LIMITS: Record<DailyBucket, number> = {
   // checked 2026-11-29): 300 a day stays inside that.
   "places.autocomplete": 300,
   // Looking up a picked suggestion is a Place Details call, so it also counts
-  // against "places.getPlace". This smaller cap of its own keeps address picks
-  // from using up what restaurant cards and saved places need.
+  // against "places.getPlace". This smaller cap of its own, and PICKS_LEAVE
+  // below, keep address picks from using up what restaurant cards and saved
+  // places need.
   "places.pick": 50,
   "gemini": 1000,
 };
+
+/**
+ * The last Place Details calls of a day are kept for restaurant cards and
+ * saved places: an address pick is refused once the count is this close to
+ * the ceiling.
+ */
+export const PICKS_LEAVE = 50;
 
 /** Google's daily quotas reset at midnight Pacific time. */
 export const DAILY_TIMEZONE = "America/Los_Angeles";
@@ -67,6 +75,12 @@ export interface Charges {
   clientCost?: number;
   /** The calls about to be made to each API. */
   daily: Partial<Record<DailyBucket, number>>;
+  /**
+   * Units of a ceiling this request may not use: it is refused once the day's
+   * count is within that many of the limit. Keeps a less important kind of
+   * call from taking the last of a ceiling it shares with a more important one.
+   */
+  leave?: Partial<Record<DailyBucket, number>>;
 }
 
 export interface Quota {
@@ -220,9 +234,14 @@ export function createQuota(env: QuotaEnv, fetchFn: FetchFn): Quota {
         window_seconds: CLIENT_WINDOW_SECONDS,
         cost: clientCost,
       };
+      const leave = charges.leave ?? {};
+      if (Object.values(leave).some((n) => !whole(n as number))) {
+        console.error(`${fn}: bad quota charges`);
+        return unavailable();
+      }
       const shared = daily.map(([bucket, cost]) => ({
         bucket: `${bucket}:day`,
-        limit: DAILY_LIMITS[bucket],
+        limit: Math.max(0, DAILY_LIMITS[bucket] - (leave[bucket] ?? 0)),
         window_seconds: 86400,
         cost,
         timezone: DAILY_TIMEZONE,

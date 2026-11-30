@@ -164,6 +164,21 @@ test("a charge of 0 leaves that API out", async () => {
   assert.deepEqual(db.calls[0].body.p_shared.map((c) => c.bucket), ["places.searchText:day"]);
 });
 
+test("leaving part of a ceiling: the limit sent is lower by that much, for that ceiling only, never below 0; a bad value is refused", async () => {
+  const db = fakeDb(yes);
+  await createQuota(env, db.fn).check(request(), "place-details", { daily: { "places.getPlace": 1, gemini: 1 }, leave: { "places.getPlace": 50 } });
+  const sent = Object.fromEntries(db.calls[0].body.p_shared.map((c) => [c.bucket, c.limit]));
+  assert.deepEqual(sent, { "places.getPlace:day": DAILY_LIMITS["places.getPlace"] - 50, "gemini:day": DAILY_LIMITS.gemini });
+  const all = fakeDb(yes);
+  await createQuota(env, all.fn).check(request(), "place-details", { daily: { "places.getPlace": 1 }, leave: { "places.getPlace": 100000 } });
+  assert.equal(all.calls[0].body.p_shared[0].limit, 0);
+  for (const leave of [{ "places.getPlace": -1 }, { "places.getPlace": 0.5 }]) {
+    const none = fakeDb(yes);
+    assert.equal((await createQuota(env, none.fn).check(request(), "place-details", { daily: { "places.getPlace": 1 }, leave }))?.status, 503);
+    assert.equal(none.calls.length, 0);
+  }
+});
+
 test("the caller's address: the edge's header first, then the first forwarded entry", () => {
   const from = (headers: Record<string, string>) => callerAddress(request(headers));
   assert.equal(from({ "cf-connecting-ip": "198.51.100.4", "x-forwarded-for": "192.0.2.99" }), "198.51.100.4");
