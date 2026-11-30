@@ -9,6 +9,7 @@ import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/places_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'craving_search_test.dart' show FakePlaces;
@@ -641,7 +642,7 @@ void main() {
     });
   }
 
-  testWidgets('a row that has not appeared yet cannot be tapped: no place opens and no search is sent (TASK-UI-5)', (tester) async {
+  testWidgets('a row that has not appeared yet cannot be used by touch or keyboard: no place opens and no search is sent (TASK-UI-5)', (tester) async {
     final gate = Completer<List<Restaurant>>();
     final places = FakePlaces((_) => gate.future)..matched = false;
     final session = await _homeWith(tester, places);
@@ -657,11 +658,24 @@ void main() {
       await tester.tap(find.text(label), warnIfMissed: false);
       await tester.pump();
     }
+    // A keyboard can't reach them either: Tab never lands on an unseen row.
+    FocusNode rowFocus(String label) => Focus.of(tester.element(find.text(label)));
+    for (final label in ['Test Noodle House', 'Surprise me']) {
+      expect(rowFocus(label).canRequestFocus, isFalse, reason: '$label is not focusable before it appears');
+    }
+    for (var i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus;
+      expect(focused == rowFocus('Test Noodle House') || focused == rowFocus('Surprise me'), isFalse,
+          reason: 'Tab skipped the unseen rows');
+    }
     expect(session.search.status, SearchStatus.closest, reason: 'the place did not open');
     expect(places.detailRequests, isEmpty);
     expect(places.queries, ['omakase'], reason: 'no refine was sent');
 
     await _settle(tester); // now they are on screen
+    expect(rowFocus('Test Noodle House').canRequestFocus, isTrue, reason: 'reachable by keyboard once shown');
     await _tapVisible(tester, find.text('Test Noodle House'));
     await _settle(tester);
     expect(session.search.status, SearchStatus.showing);
