@@ -643,6 +643,39 @@ void main() {
     });
   }
 
+  for (final scrollTo in [false, true]) {
+    testWidgets('on a short screen a listed place below the fold counts as seen only ${scrollTo ? 'once' : 'if'} it is scrolled to (TASK-UI-5)', (tester) async {
+      addTearDown(tester.view.reset);
+      final places = FakePlaces((q) => q == 'omakase'
+          ? [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar'), _place('c', 'Example Broth Shop')]
+          : <Restaurant>[])
+        ..matched = false;
+      await _homeWith(tester, places);
+      // Short before the answer arrives, so no row is ever on a tall screen.
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+      await _settle(tester);
+      await tester.enterText(find.byKey(const Key('craving-input')), 'omakase');
+      await _tapVisible(tester, find.byTooltip('Search'));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(places.queries, ['omakase']);
+      final last = find.text('Example Broth Shop');
+      final view = tester.getRect(find.ancestor(of: last, matching: find.byType(SingleChildScrollView)).first);
+      expect(tester.getRect(last).top, greaterThan(view.bottom), reason: 'the test needs the last row below the fold');
+      if (scrollTo) {
+        await tester.ensureVisible(last);
+        await _settle(tester);
+      }
+      await tester.enterText(find.widgetWithText(TextField, 'Tell me more…'), 'cheaper');
+      await _tapVisible(tester, find.byTooltip('Search again'));
+      await _settle(tester);
+      expect(places.queries, hasLength(2));
+      expect((places.excluded.last ?? const <String>[]).contains('c'), scrollTo,
+          reason: scrollTo ? 'seen once scrolled to' : 'never on screen, so still eligible');
+    });
+  }
+
   testWidgets('a row that has not appeared yet cannot be used by touch or keyboard: no place opens and no search is sent (TASK-UI-5)', (tester) async {
     final gate = Completer<List<Restaurant>>();
     final places = FakePlaces((_) => gate.future)..matched = false;

@@ -1643,7 +1643,9 @@ class _Appear extends StatefulWidget {
   final Duration delay;
   final Widget child;
 
-  /// Called once, when the child has become visible and usable.
+  /// Called once, when the child has become visible and usable, and at
+  /// least half of it is inside the visible part of its scroll view (a row
+  /// below the fold has not been seen until it is scrolled to).
   final VoidCallback? onShown;
   const _Appear({super.key, this.delay = Duration.zero, this.onShown, required this.child});
 
@@ -1668,15 +1670,44 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   /// The same point from which the child takes touches and focus.
   bool get _usable => _shown.value >= 0.5;
 
+  /// The scroll view this piece sits in (the chat thread), if any.
+  ScrollableState? _scrollable;
+  bool _checking = false;
+
+  /// Whether at least half of the child is inside the scroll view's visible part.
+  bool get _inView {
+    final view = _scrollable?.context.findRenderObject();
+    final box = context.findRenderObject();
+    if (_scrollable == null) return true;
+    if (view is! RenderBox || !view.hasSize || box is! RenderBox || !box.hasSize) return false;
+    final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
+    final bottom = top + box.size.height;
+    final visible = (bottom < view.size.height ? bottom : view.size.height) - (top > 0 ? top : 0);
+    return visible >= box.size.height / 2;
+  }
+
+  /// Looks again once this frame is laid out: after an animation step, a
+  /// scroll, or a rebuild (the keyboard resizing the view).
   void _report() {
-    if (_reported || !_usable) return;
-    _reported = true;
-    widget.onShown?.call();
+    if (_reported || widget.onShown == null || _checking) return;
+    _checking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      if (!mounted || _reported || !_usable || !_inView) return;
+      _reported = true;
+      widget.onShown?.call();
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final scrollable = Scrollable.maybeOf(context);
+    if (scrollable != _scrollable) {
+      _scrollable?.position.removeListener(_report);
+      _scrollable = scrollable;
+      scrollable?.position.addListener(_report);
+    }
     if (_started) return;
     _started = true;
     _controller.addListener(_report);
@@ -1689,12 +1720,14 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _scrollable?.position.removeListener(_report);
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _report(); // the view may have been resized
     return FadeTransition(
       opacity: _shown,
       child: AnimatedBuilder(
