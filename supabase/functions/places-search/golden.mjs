@@ -4,7 +4,8 @@
 //   node golden.mjs                 every craving
 //   node golden.mjs omakase thai    only these ids
 //
-// Reads SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY from mobile/Cravera/.env.
+// Reads SUPABASE_PUBLISHABLE_KEY from mobile/Cravera/.env, and SUPABASE_URL from
+// there too or else from the app's constants (lib/core/constants.dart).
 // Prints, per craving: PASS/FAIL, the reason, and the top results.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,10 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const envText = readFileSync(join(here, "../../../mobile/Cravera/.env"), "utf8");
 const env = Object.fromEntries(envText.split(/\r?\n/).filter((l) => /^\w+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+if (!env.SUPABASE_URL) {
+  const constants = readFileSync(join(here, "../../../mobile/Cravera/lib/core/constants.dart"), "utf8");
+  env.SUPABASE_URL = constants.match(/supabaseUrl = '([^']+)'/)?.[1];
+}
 const golden = JSON.parse(readFileSync(join(here, "golden.json"), "utf8"));
 const only = process.argv.slice(2);
 const cravings = golden.cravings.filter((c) => only.length === 0 || only.includes(c.id));
