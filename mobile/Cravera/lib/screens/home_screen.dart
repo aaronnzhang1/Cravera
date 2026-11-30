@@ -1185,7 +1185,12 @@ class _LocationChip extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Searching near',
+                          // A name picked from Google's suggestions is Google's
+                          // text: it is credited wherever it is shown (in a
+                          // space this small, Google allows its name in words).
+                          location?.matchedByGoogle == true && !session.isLocating
+                              ? 'Searching near · Google Maps'
+                              : 'Searching near',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: text.labelSmall?.copyWith(color: AppColors.textMuted, fontWeight: FontWeight.w500),

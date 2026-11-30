@@ -140,6 +140,7 @@ void main() {
       expect(session.searchLocation?.latitude, 7);
       expect(session.searchLocation?.label, '1 Example Street');
       expect(find.text('1 Example Street'), findsOneWidget, reason: 'the chip names the pick');
+      expect(find.text('Searching near · Google Maps'), findsOneWidget, reason: "Google's name stays credited on Home");
       expect(tester.takeException(), isNull, reason: 'no overflow');
     });
   }
@@ -238,6 +239,8 @@ void main() {
     await tester.tap(find.text('Search here'));
     await _settle(tester);
     expect(session.searchLocation?.label, 'Example Corner');
+    expect(find.text('Searching near'), findsOneWidget, reason: "a place the phone matched carries no Google credit");
+    expect(find.textContaining('Google Maps'), findsNothing);
   });
 
   testWidgets('without the server key there are no suggestions and the sheet says only what it does', (tester) async {
