@@ -251,17 +251,21 @@ void main() {
   });
 
   /// A guest, in an app that has accounts, on the sign-in form opened from Profile.
-  Future<AppSession> guestOnSignIn(WidgetTester tester) async {
+  Future<AppSession> guestOnSignIn(WidgetTester tester, {String? search}) async {
     final session = AppSession(
       auth: FakeAuth(),
       locationService: const _FoundLocation(),
-      search: CravingSearch(places: FakePlaces((_) => [_place('a', 'Test Noodle House')])),
+      search: CravingSearch(places: FakePlaces((q) => q == 'ramen' ? [_place('a', 'Test Noodle House')] : [])),
     );
     await tester.pumpWidget(MyApp(session: session));
     await tester.pump();
     await tester.tap(find.text('Continue as guest'));
     await _settle(tester);
-    await tester.enterText(find.byKey(const Key('craving-input')), 'a guest draft');
+    if (search != null) {
+      await _searchFor(tester, search);
+    } else {
+      await tester.enterText(find.byKey(const Key('craving-input')), 'a guest draft');
+    }
     await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Profile')));
     await _settle(tester);
     await _scrollToAndTap(tester, find.text('Sign in'));
@@ -274,6 +278,18 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Password'), password);
     await _tapVisible(tester, find.widgetWithText(FilledButton, 'Sign in'));
   }
+
+  testWidgets('a guest who signs in keeps where they were searching and the search they left open (maintainer, 2026-11-29)', (tester) async {
+    // Intended: the guest session lives only in the running app, so whoever
+    // holds the phone could already see this; nothing of it is sent to the account.
+    final session = await guestOnSignIn(tester, search: 'qzxv');
+    final placeBefore = session.searchLocation;
+    await submitSignIn(tester, FakeAuth.knownPassword);
+    expect(session.isSignedIn, isTrue);
+    expect(session.searchLocation, placeBefore);
+    expect(session.search.status, SearchStatus.exhausted);
+    expect(find.text('New search'), findsOneWidget, reason: 'the search the guest left open is still there');
+  });
 
   testWidgets('a wrong password on the sign-in a guest opened grants nothing: still a guest, with the way back', (tester) async {
     final session = await guestOnSignIn(tester);
