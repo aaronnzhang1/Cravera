@@ -434,3 +434,10 @@ test("hours: today's line only in a shift that began today; unknown periods hide
   assert.equal(shiftStartedToday([{ open: { day: 0, hour: 0, minute: 0 } }], "2026-06-02T12:00"), true, "open around the clock");
   assert.equal(shiftStartedToday([{ open: { hour: 9 }, close: { hour: 17 } }], "2026-06-02T12:00"), false, "no dates: unknown");
 });
+
+test("hours: a truncated opening (Google clipped the start of its week) is an unknown start: no today line", () => {
+  const clipped = { ...shift("2026-06-02", 0, "2026-06-02", 2), open: { ...shift("2026-06-02", 0, "2026-06-02", 2).open, truncated: true } };
+  const periods = [clipped, shift("2026-06-02", 18, "2026-06-02", 23)];
+  assert.equal(shiftStartedToday(periods, "2026-06-02T00:30"), false);
+  assert.equal(shiftStartedToday(periods, "2026-06-02T19:00"), true, "the evening shift really began today");
+});

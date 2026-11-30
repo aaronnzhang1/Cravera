@@ -434,7 +434,8 @@ export function hoursOf(
  * Whether the opening period the place is in at [nowWall] (its own wall
  * time, "2026-06-02T00:30") began on that same date. Google's current
  * periods carry dates. A period with no close (open around the clock)
- * counts as today's. Anything unknown is false, so the line is hidden.
+ * counts as today's. Anything unknown (a truncated opening included) is
+ * false, so the line is hidden.
  */
 export function shiftStartedToday(periods: unknown, nowWall: string): boolean {
   if (!Array.isArray(periods)) return false;
@@ -450,7 +451,9 @@ export function shiftStartedToday(periods: unknown, nowWall: string): boolean {
     const open = wallOf(p?.open);
     const close = wallOf(p?.close);
     if (open === null || close === null) continue;
-    if (open <= nowWall && nowWall < close) return open.slice(0, 10) === nowWall.slice(0, 10);
+    // A clipped opening (Google cuts periods at the start of its week and
+    // marks them truncated) hides when the shift really began: unknown.
+    if (open <= nowWall && nowWall < close) return p.open.truncated !== true && open.slice(0, 10) === nowWall.slice(0, 10);
   }
   return false;
 }
