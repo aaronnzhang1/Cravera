@@ -1652,7 +1652,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _match = null;
     });
     final found = await widget.session.findSuggestedPlace(picked, token);
-    if (!mounted || lookup != _lookup) return;
+    if (!_live || lookup != _lookup) return;
     setState(() {
       _finding = false;
       _match = found;
@@ -1670,7 +1670,8 @@ class _PlaceSheetState extends State<_PlaceSheet> {
 
   Future<void> _find() async {
     final words = _controller.text.trim();
-    if (words.isEmpty || _finding) return;
+    // Not from a sheet that is closing, or once someone else is in the app.
+    if (words.isEmpty || _finding || !_live) return;
     // "Find" asks the phone, not Google: a suggestion request still waiting
     // for the pause is dropped (it would be paid for and never shown), and a
     // late answer to one already sent is ignored. The next edit asks again.
@@ -1685,7 +1686,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _match = null;
     });
     final found = await widget.session.findTypedPlace(words);
-    if (!mounted || lookup != _lookup) return;
+    if (!_live || lookup != _lookup) return;
     setState(() {
       _finding = false;
       _match = found;

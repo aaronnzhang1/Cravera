@@ -358,6 +358,20 @@ void main() {
     expect(suggest.asked.map((a) => a.$1), ['Example Corne']);
   });
 
+  testWidgets('"Find" from a sheet that is closing, by the keyboard’s search key, asks nobody', (tester) async {
+    final (_, suggest, phone) = await _openSheet(tester);
+    await tester.enterText(_field, 'Example Corner');
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 50)); // still on screen, closing
+    expect(find.text('Where should I search?'), findsOneWidget, reason: 'the test needs the sheet mid-close');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 500));
+    await _settle(tester);
+    expect(phone.lookUps, isEmpty);
+    expect(suggest.asked, isEmpty);
+  });
+
   testWidgets('closing the sheet before the pause ends sends nothing', (tester) async {
     final (_, suggest, _) = await _openSheet(tester);
     await tester.enterText(_field, 'Example');
