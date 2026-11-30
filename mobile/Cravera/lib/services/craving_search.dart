@@ -56,6 +56,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     return server.add(watched > walled ? watched : walled);
   }
 
+  /// The earliest the true time can be: the server's clock plus the
+  /// stopwatch alone (a phone clock moved forward can't advance it). Used
+  /// where being early would mislead, like "Closes soon"; [now] decides expiry.
+  DateTime get earliestNow {
+    final server = _serverTime;
+    return server == null ? _now() : server.add(_elapsed() - _sentAt);
+  }
+
   DateTime? _serverTime;
   Duration _sentAt = Duration.zero;
   DateTime _sentPhone = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
@@ -596,27 +604,31 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// soon" begins, the place on screen closes, or the results expire.
   /// Null when nothing is shown.
   DateTime? get nextChange {
+    final wait = untilNextChange;
+    return wait == null ? null : now.add(wait);
+  }
+
+  /// How long until the next change, each judged by the clock its check
+  /// uses: expiry, closing and the end of the day by [now] (the latest the
+  /// time can be), "Closes soon" by [earliestNow] (the earliest).
+  Duration? get untilNextChange {
     final at = _searchedAt;
     if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
     final shown = _status == SearchStatus.showing ? _results[_index] : null;
     final closes = shown?.closesAt;
-    final moments = [
-      at.add(freshFor),
-      if (closes != null) ...[closes.subtract(closesSoonWithin), closes],
-      // Google's "today" line stops being today at the place's midnight.
-      ?shown?.dayEndsAt,
+    final dayEnds = shown?.dayEndsAt; // Google's "today" line stops at the place's midnight
+    final late = now;
+    final early = earliestNow;
+    final waits = [
+      at.add(freshFor).difference(late),
+      if (closes != null) ...[closes.difference(late), closes.subtract(closesSoonWithin).difference(early)],
+      if (dayEnds != null) dayEnds.difference(late),
     ];
-    DateTime? next;
-    for (final m in moments) {
-      if (m.isAfter(now) && (next == null || m.isBefore(next))) next = m;
+    Duration? next;
+    for (final w in waits) {
+      if (w > Duration.zero && (next == null || w < next)) next = w;
     }
     return next;
-  }
-
-  /// How long until [nextChange], by this search's own clock.
-  Duration? get untilNextChange {
-    final at = nextChange;
-    return at?.difference(now);
   }
 
   bool checkFresh() {

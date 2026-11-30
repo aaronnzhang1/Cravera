@@ -73,9 +73,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _wake?.cancel();
     _wakeAt = at;
     if (at == null) return;
-    // A moment later than the change itself, so the check sees it as past.
+    // At the change itself: closing and the end of the day count as reached
+    // at that very moment. Should a timer fire a hair early, the rebuild
+    // schedules again for the little that is left.
     final wait = search.untilNextChange ?? Duration.zero;
-    _wake = Timer(wait + const Duration(seconds: 1), () {
+    _wake = Timer(wait, () {
       if (!mounted) return;
       _wakeAt = null;
       if (search.checkFresh()) setState(() {});
@@ -2059,8 +2061,10 @@ class _HoursRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = restaurant;
+    final search = AppSessionScope.of(context).search;
     final line = hoursLine(
-      now: AppSessionScope.of(context).search.now,
+      now: search.now,
+      earliestNow: search.earliestNow,
       closesAt: r.closesAt,
       closesLocal: r.closesLocal,
       hoursDate: r.hoursDate,

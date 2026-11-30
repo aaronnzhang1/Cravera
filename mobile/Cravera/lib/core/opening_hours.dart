@@ -23,9 +23,12 @@ const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /// [hoursDate] is the place's date when it was searched, [dayEndsAt] the
 /// moment that date ends there, and [today] Google's line for that date,
 /// left out from [dayEndsAt] on. Without the clock time or the dates, no
-/// clock time is promised. A closing time already past gives no line at all.
+/// clock time is promised. A closing time already past (by [now], the latest
+/// the time can be) gives no line at all; "Closes soon" waits for
+/// [earliestNow], the earliest it can be.
 HoursLine? hoursLine({
   required DateTime now,
+  DateTime? earliestNow,
   DateTime? closesAt,
   String? closesLocal,
   String? hoursDate,
@@ -39,7 +42,9 @@ HoursLine? hoursLine({
   final left = closesAt.difference(now);
   if (left <= Duration.zero) return null;
   final when = _closingWhen(closesLocal, searchedDay, use24h);
-  if (left <= closesSoonWithin) {
+  // "Closes soon" only when even the earliest the time can be is that close:
+  // a clock running ahead must not announce it early.
+  if ((earliestNow == null ? left : closesAt.difference(earliestNow)) <= closesSoonWithin) {
     return (label: when == null ? 'Closes soon' : 'Closes soon · $when', closesSoon: true, today: todayLine);
   }
   return (label: when == null ? 'Open now' : 'Open until $when', closesSoon: false, today: todayLine);

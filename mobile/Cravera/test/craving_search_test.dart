@@ -485,6 +485,20 @@ void main() {
     expect(places.queries, ['ramen'], reason: 'no new search');
   });
 
+  test('a phone clock jumped forward wakes the card at "closes soon" by the stopwatch, not early', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    final closes = server.add(const Duration(minutes: 50));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    phone = phone.add(const Duration(minutes: 10));
+    expect(search.now, server.add(const Duration(minutes: 10)), reason: 'expiry stays cautious');
+    expect(search.earliestNow, server);
+    expect(search.untilNextChange, const Duration(minutes: 5), reason: '"closes soon" at 45 min to go by the stopwatch');
+  });
+
   test('a place closed on the way to the app is never shown', () async {
     final server = DateTime.utc(2026, 1, 1, 20);
     final places = FakePlaces((_) => [
@@ -502,13 +516,13 @@ void main() {
     final closes = now.add(const Duration(hours: 1));
     final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
       ..serverClock = () => now;
-    final search = CravingSearch(places: places, clock: () => now);
+    final search = CravingSearch(places: places, clock: () => now, elapsed: () => Duration.zero);
     await search.start('ramen', here);
     expect(search.nextChange, now.add(CravingSearch.freshFor), reason: 'the 15 minutes come before "closes soon" at 15 min to go');
 
     final late = FakePlaces((_) => [Restaurant(placeId: 'b', name: 'Test Place b', latitude: 10.001, longitude: 20.001, closesAt: now.add(const Duration(minutes: 50)))])
       ..serverClock = () => now;
-    final search2 = CravingSearch(places: late, clock: () => now);
+    final search2 = CravingSearch(places: late, clock: () => now, elapsed: () => Duration.zero);
     await search2.start('ramen', here);
     expect(search2.nextChange, now.add(const Duration(minutes: 5)), reason: '"closes soon" starts 45 minutes before closing');
   });

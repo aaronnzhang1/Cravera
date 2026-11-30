@@ -260,6 +260,26 @@ void main() {
     expect(find.text('Test Late House'), findsNothing, reason: 'gone at closing, without waiting out the pre-sleep timer');
   });
 
+  testWidgets('the card goes at the closing moment itself, not a second later', (tester) async {
+    final searchedAt = DateTime.utc(2026, 1, 1, 20);
+    var phone = searchedAt;
+    var watch = Duration.zero;
+    final place = Restaurant(
+      placeId: 'x', name: 'Test Exact House', latitude: 10.001, longitude: 20.001,
+      closesAt: searchedAt.add(const Duration(minutes: 2)),
+    );
+    await _card(tester, (_) => null,
+        results: [place],
+        serverClock: () => searchedAt,
+        makeSearch: (places) => CravingSearch(places: places, clock: () => phone, elapsed: () => watch));
+    expect(find.text('Test Exact House'), findsOneWidget);
+    phone = phone.add(const Duration(minutes: 2));
+    watch += const Duration(minutes: 2);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pump();
+    expect(find.text('Test Exact House'), findsNothing);
+  });
+
   testWidgets('a normal answer shows no closest-matches note', (tester) async {
     await _card(tester, (_) => _full);
     expect(find.text(closest), findsNothing);

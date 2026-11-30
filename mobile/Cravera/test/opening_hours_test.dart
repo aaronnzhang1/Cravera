@@ -50,6 +50,14 @@ void main() {
     expect(afterMidnight?.label, 'Closes soon · Sun 12:05 AM', reason: 'the same words before and after midnight: always true');
   });
 
+  test('"Closes soon" waits for the earliest the time can be: a clock jumped forward cannot announce it early', () {
+    final closes = DateTime.utc(2026, 6, 1, 20, 50);
+    // The cautious clock reads 20:10 (40 min left); the earliest is 20:00 (50 min left).
+    final l = hoursLine(now: DateTime.utc(2026, 6, 1, 20, 10), earliestNow: now, closesAt: closes, closesLocal: '2026-06-01T13:50', hoursDate: '2026-06-01', dayEndsAt: dayEnds);
+    expect(l?.label, 'Open until 1:50 PM');
+    expect(l?.closesSoon, false);
+  });
+
   test('without the clock time or the dates, no time is promised', () {
     expect(line(closesAt: DateTime.utc(2026, 6, 2, 6))?.label, 'Open now');
     expect(line(closesAt: DateTime.utc(2026, 6, 1, 20, 30))?.label, 'Closes soon');
