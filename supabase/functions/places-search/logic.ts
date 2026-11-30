@@ -325,7 +325,7 @@ export function isRestaurant(types: unknown): boolean {
  * the search circle.
  * A missing optional field becomes null, never a made-up value.
  */
-export function mapPlaces(data: unknown, input: SearchInput, now = Date.now()): RestaurantResult[] {
+export function mapPlaces(data: unknown, input: SearchInput, now = Date.now(), counts?: { justClosed: number }): RestaurantResult[] {
   const places = (data as { places?: unknown })?.places;
   if (!Array.isArray(places)) return [];
   const results: RestaurantResult[] = [];
@@ -338,7 +338,12 @@ export function mapPlaces(data: unknown, input: SearchInput, now = Date.now()): 
     if (p?.currentOpeningHours?.openNow !== true) continue;
     // Google said open, but its own closing time has already passed: closed.
     const closing = typeof p.currentOpeningHours.nextCloseTime === "string" ? Date.parse(p.currentOpeningHours.nextCloseTime) : NaN;
-    if (Number.isFinite(closing) && closing <= now) continue;
+    if (Number.isFinite(closing) && closing <= now) {
+      // Counted (not shown): "few open places" must not change because one
+      // closed in flight, or it could cost an extra Places call.
+      if (counts) counts.justClosed++;
+      continue;
+    }
     if (!isRestaurant(p?.types)) continue;
     const distance = distanceMeters(input.latitude, input.longitude, lat, lng);
     if (distance > input.radiusMeters) continue;
@@ -659,7 +664,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const altQuery = understood ? intent.altQueries?.[0] : undefined;
   // Not for Cheaper / Closer: their narrower search is thin by design, and it
   // must not cost more calls than the search it narrows.
-  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length < THIN_RESULTS;
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
@@ -890,7 +895,7 @@ async function searchPlaces(
   fetchFn: FetchFn,
   timeoutMs: number,
   withPrice: boolean,
-): Promise<{ results: RestaurantResult[]; googleEmpty: boolean } | null> {
+): Promise<{ results: RestaurantResult[]; justClosed: number; googleEmpty: boolean } | null> {
   if (timeoutMs <= 0) return null;
   let upstream: Response;
   try {
@@ -930,7 +935,9 @@ async function searchPlaces(
     }
     if (raw !== undefined && !Array.isArray(raw)) throw new Error("places is not a list");
     if (Array.isArray(raw) && raw.some((p) => typeof p !== "object" || p === null || Array.isArray(p))) throw new Error("bad entry");
-    return { results: mapPlaces(data, input), googleEmpty: raw === undefined || raw.length === 0 };
+    const counts = { justClosed: 0 };
+    const results = mapPlaces(data, input, undefined, counts);
+    return { results, justClosed: counts.justClosed, googleEmpty: raw === undefined || raw.length === 0 };
   } catch {
     console.error("places-search: upstream returned invalid JSON");
     return null;
