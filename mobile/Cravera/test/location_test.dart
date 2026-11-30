@@ -174,6 +174,50 @@ void main() {
     expect(session.searchLocation?.label, 'Springfield, Testshire');
   });
 
+  testWidgets('on a short sideways phone at 2x text with the keyboard up, a place can still be typed, found and confirmed', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final session = AppSession(locationService: FakeLocationService(const LocationResult.found(_nearby)));
+    await _enterAsGuest(tester, session);
+    await tester.pump();
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+    tester.view.padding = const FakeViewPadding(top: 48); // 24 dp status bar
+    tester.view.viewPadding = const FakeViewPadding(top: 48);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    tester.takeException(); // Home behind the sheet is not this test's subject
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    // The field takes focus as the sheet opens, so the keyboard comes up: 200 of 320 dp.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    const keyboardTop = 320.0 - 200.0;
+    final field = find.byType(TextField).last;
+    final sheet = find.ancestor(of: field, matching: find.byType(SingleChildScrollView)).first;
+    expect(tester.getRect(sheet).top, greaterThanOrEqualTo(24), reason: 'below the status bar');
+    expect(tester.getRect(sheet).bottom, lessThanOrEqualTo(keyboardTop), reason: 'above the keyboard');
+    await tester.ensureVisible(field);
+    await _settle(tester);
+    expect(field.hitTestable(), findsOneWidget, reason: 'the field can be reached');
+    await tester.enterText(field, 'Springfield');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester);
+    expect(find.text('Your phone matched'), findsOneWidget);
+    for (final control in [find.text('Search here'), find.byTooltip('Close')]) {
+      await tester.ensureVisible(control);
+      await _settle(tester);
+      expect(control.hitTestable(), findsOneWidget, reason: 'can be scrolled to, above the keyboard');
+      expect(tester.getRect(control).bottom, lessThanOrEqualTo(keyboardTop));
+    }
+    await tester.ensureVisible(find.text('Search here'));
+    await _settle(tester);
+    await tester.tap(find.text('Search here'));
+    await _settle(tester);
+    expect(session.searchLocation?.label, 'Springfield, Testshire');
+  });
+
   testWidgets('a match belongs to the words it was found for: editing them drops it, and a slow answer is ignored (TASK-UI-5)', (tester) async {
     final fake = FakeLocationService(const LocationResult.found(_nearby));
     final session = AppSession(locationService: fake);
