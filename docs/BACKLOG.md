@@ -42,7 +42,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.
 - The typed place is the phone's first geocoder match, never shown (the chip repeats the typed words). PR C shows the matched address; TASK-009a adds Google's suggestions.
-- No craving is known that makes the live server answer `matched: false` with places, so the closest-places chat is proven by tests only until one turns up.
+- "kangaroo steak" (San Francisco) makes the live server answer `matched: false` with places: use it to see the closest-places chat. The places it lists (bars, a sandwich chain) show how weak "closest" is today: part of the search work below.
 
 ## Platform facts
 
