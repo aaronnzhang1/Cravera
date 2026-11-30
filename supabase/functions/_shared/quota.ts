@@ -14,8 +14,8 @@
 
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
-export type FunctionName = "places-search" | "place-details" | "place-photo" | "saved-places";
-export type DailyBucket = "places.searchText" | "places.getPlace" | "places.getPhoto" | "gemini";
+export type FunctionName = "places-search" | "place-details" | "place-photo" | "saved-places" | "place-suggest";
+export type DailyBucket = "places.searchText" | "places.getPlace" | "places.getPhoto" | "places.autocomplete" | "gemini";
 
 /** Ten minutes: the window for a caller's own limit. */
 export const CLIENT_WINDOW_SECONDS = 600;
@@ -30,6 +30,8 @@ export const CLIENT_LIMITS: Record<FunctionName, number> = {
   "place-details": 60,
   "place-photo": 120,
   "saved-places": 150,
+  // Suggestions arrive as the guest types (the app waits for a pause), plus one lookup for the pick.
+  "place-suggest": 120,
 };
 
 /**
@@ -42,6 +44,9 @@ export const DAILY_LIMITS: Record<DailyBucket, number> = {
   "places.searchText": 225,
   "places.getPlace": 225,
   "places.getPhoto": 225,
+  // Autocomplete has 10,000 free requests a month (Google's price list,
+  // checked 2026-11-29): 300 a day stays inside that.
+  "places.autocomplete": 300,
   "gemini": 1000,
 };
 

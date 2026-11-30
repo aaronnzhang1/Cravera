@@ -1,0 +1,271 @@
+// TASK-009a: Google's suggestions in the "Where should I search?" sheet.
+// Fictional places only; the network, GPS and geocoder are faked.
+import 'dart:async';
+
+import 'package:cravera/core/session.dart';
+import 'package:cravera/main.dart';
+import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/location_service.dart';
+import 'package:cravera/services/places_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'auth_test.dart' show FakeAuth;
+
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+
+class _Phone extends LocationService {
+  final lookUps = <String>[];
+  @override
+  Future<LocationResult> current() async => const LocationResult.found(_nearby);
+
+  @override
+  Future<SearchLocation?> lookUp(String place) async {
+    lookUps.add(place.trim());
+    return SearchLocation(latitude: 1, longitude: 2, label: place.trim());
+  }
+}
+
+/// Stands in for the place-suggest function.
+class _Suggest extends PlacesService {
+  _Suggest() : super(publishableKey: 'sb_publishable_test');
+
+  /// (words, session token, where the search is) of each request for suggestions.
+  final asked = <(String, String, SearchLocation?)>[];
+
+  /// (place ID, session token) of each pick looked up.
+  final resolved = <(String, String)>[];
+
+  /// False: suggestions can't be had (offline, rate limited).
+  bool up = true;
+
+  /// Holds back the answer for "Slowtown" and the lookup of "fake-slow".
+  final slow = Completer<void>();
+
+  @override
+  Future<List<PlaceSuggestion>?> suggestPlaces(String input, {required String sessionToken, SearchLocation? near}) async {
+    asked.add((input.trim(), sessionToken, near));
+    if (!up) return null;
+    if (input.trim() == 'Slowtown') {
+      await slow.future;
+      return const [PlaceSuggestion(placeId: 'fake-slow', title: 'Slowtown Hall')];
+    }
+    return const [
+      PlaceSuggestion(placeId: 'fake-place-1', title: '1 Example Street', subtitle: 'Exampleville, Testland'),
+      PlaceSuggestion(placeId: 'fake-place-2', title: 'Example Square'),
+      PlaceSuggestion(placeId: 'fake-slow', title: 'Example Slow Lane', subtitle: 'Exampleville'),
+    ];
+  }
+
+  @override
+  Future<({double latitude, double longitude, String? address})?> resolveSuggestion(String placeId, {required String sessionToken}) async {
+    resolved.add((placeId, sessionToken));
+    if (placeId == 'fake-place-2') return null;
+    if (placeId == 'fake-slow') await slow.future;
+    return (latitude: 7.0, longitude: 8.0, address: '1 Example Street, Exampleville, Testland');
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  // The logo animates forever, so pumpAndSettle never finishes. Step time instead.
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<(AppSession, _Suggest, _Phone)> _openSheet(WidgetTester tester, {bool withSuggestions = true}) async {
+  final suggest = _Suggest();
+  final phone = _Phone();
+  final session = AppSession(
+    locationService: phone,
+    search: withSuggestions ? CravingSearch(places: suggest) : null,
+  );
+  await tester.pumpWidget(MyApp(session: session));
+  await tester.pump();
+  await tester.tap(find.text('Continue as guest'));
+  await _settle(tester);
+  await tester.tap(find.byTooltip('Change location'));
+  await _settle(tester);
+  return (session, suggest, phone);
+}
+
+Finder get _field => find.byType(TextField).last;
+
+void main() {
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('typing shows Google\'s suggestions; a pick is shown as the match and set only by "Search here" (${scale}x text)', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final (session, suggest, phone) = await _openSheet(tester);
+      if (scale != 1) {
+        tester.view.devicePixelRatio = 2;
+        tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await _settle(tester);
+      }
+      expect(find.textContaining('What you type goes to Google for suggestions'), findsOneWidget, reason: 'said before anything is sent');
+
+      await tester.enterText(_field, 'Exam');
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(suggest.asked.single.$1, 'Exam');
+      expect(suggest.asked.single.$3?.label, 'Near you', reason: 'the search area goes along (the server passes on only a rough spot)');
+      expect(find.text('1 Example Street'), findsOneWidget);
+      expect(find.text('Exampleville, Testland'), findsOneWidget);
+      expect(find.text('Example Square'), findsOneWidget);
+      expect(find.bySemanticsLabel('1 Example Street, Exampleville, Testland'), findsOneWidget, reason: 'one button for a screen reader');
+      expect(find.bySemanticsLabel('Google Maps'), findsOneWidget, reason: "Google's logo is shown with its suggestions");
+      for (final row in ['1 Example Street', 'Example Square']) {
+        final size = tester.getSize(find.ancestor(of: find.text(row), matching: find.byType(InkWell)).first);
+        expect(size.height, greaterThanOrEqualTo(48), reason: '$row is a 48 dp target');
+      }
+      expect(session.searchLocation?.label, 'Near you');
+
+      await tester.ensureVisible(find.text('1 Example Street'));
+      await tester.tap(find.text('1 Example Street'));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(find.text('Google matched'), findsOneWidget);
+      expect(find.text('1 Example Street, Exampleville, Testland'), findsOneWidget, reason: "Google's address for the pick");
+      expect(find.text('Example Square'), findsNothing, reason: 'the other suggestions are gone');
+      expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
+      expect(suggest.resolved.single.$1, 'fake-place-1');
+      expect(suggest.resolved.single.$2, suggest.asked.single.$2, reason: 'the pick ends the session its suggestions belonged to');
+      expect(phone.lookUps, isEmpty, reason: "the phone's map service was not asked");
+
+      await tester.ensureVisible(find.text('Search here'));
+      await tester.tap(find.text('Search here'));
+      await _settle(tester);
+      expect(session.searchLocation?.latitude, 7);
+      expect(session.searchLocation?.label, '1 Example Street');
+      expect(find.text('1 Example Street'), findsOneWidget, reason: 'the chip names the pick');
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+    });
+  }
+
+  testWidgets('one request per pause in typing, none under three letters, and a late answer for earlier words is dropped', (tester) async {
+    final (_, suggest, _) = await _openSheet(tester);
+    await tester.enterText(_field, 'Ex');
+    await _settle(tester);
+    expect(suggest.asked, isEmpty, reason: 'two letters ask nothing');
+
+    // Three quick edits, then a pause: one request, for the last words.
+    for (final words in ['Exa', 'Exam', 'Examp']) {
+      await tester.enterText(_field, words);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _settle(tester);
+    expect(suggest.asked.map((a) => a.$1), ['Examp']);
+
+    // Moving the cursor is not an edit.
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'Examp', selection: TextSelection.collapsed(offset: 2)));
+    await _settle(tester);
+    expect(suggest.asked, hasLength(1));
+
+    // A slow answer for words that were replaced never shows.
+    await tester.enterText(_field, 'Slowtown');
+    await _settle(tester);
+    await tester.enterText(_field, 'Example');
+    await _settle(tester);
+    expect(find.text('Example Square'), findsOneWidget);
+    suggest.slow.complete();
+    await _settle(tester);
+    expect(find.text('Slowtown Hall'), findsNothing);
+    expect(find.text('Example Square'), findsOneWidget);
+    expect({for (final a in suggest.asked) a.$2}, hasLength(1), reason: 'one session until a pick');
+
+    // Fewer than three letters again: the suggestions go.
+    await tester.enterText(_field, 'E');
+    await _settle(tester);
+    expect(find.text('Example Square'), findsNothing);
+  });
+
+  testWidgets('after a pick, typing again starts a new session; editing the words drops the match', (tester) async {
+    final (session, suggest, _) = await _openSheet(tester);
+    await tester.enterText(_field, 'Exam');
+    await _settle(tester);
+    await tester.tap(find.text('1 Example Street'));
+    await _settle(tester);
+    expect(find.text('Google matched'), findsOneWidget);
+
+    await tester.enterText(_field, 'Examp');
+    await _settle(tester);
+    expect(find.text('Google matched'), findsNothing, reason: 'a match belongs to the words it was found for');
+    expect(suggest.asked, hasLength(2));
+    expect(suggest.asked[1].$2, isNot(suggest.asked[0].$2), reason: 'a new session after the pick');
+    expect(session.searchLocation?.label, 'Near you');
+  });
+
+  testWidgets('a pick that can\'t be looked up says so and sets nothing; a slow one is dropped when the words change', (tester) async {
+    final (session, suggest, _) = await _openSheet(tester);
+    await tester.enterText(_field, 'Exam');
+    await _settle(tester);
+    await tester.tap(find.text('Example Square'));
+    await _settle(tester);
+    expect(find.textContaining("Couldn't find that place"), findsOneWidget);
+    expect(find.text('Search here'), findsNothing);
+    expect(session.searchLocation?.label, 'Near you');
+
+    await tester.enterText(_field, 'Exampl');
+    await _settle(tester);
+    await tester.tap(find.text('Example Slow Lane'));
+    await tester.pump();
+    expect(find.text('Looking it up…'), findsOneWidget);
+    await tester.enterText(_field, 'Example');
+    await _settle(tester);
+    suggest.slow.complete();
+    await _settle(tester);
+    expect(find.text('Google matched'), findsNothing, reason: 'the late lookup was for other words');
+    expect(session.searchLocation?.label, 'Near you');
+  });
+
+  testWidgets('when suggestions can\'t be had, the sheet shows none and "Find" still works', (tester) async {
+    final (session, suggest, phone) = await _openSheet(tester);
+    suggest.up = false;
+    await tester.enterText(_field, 'Example Corner');
+    await _settle(tester);
+    expect(suggest.asked, hasLength(1));
+    expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+    expect(find.textContaining("Couldn't"), findsNothing, reason: 'no error for a missing convenience');
+
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(phone.lookUps, ['Example Corner']);
+    expect(find.text('Your phone found a spot'), findsOneWidget);
+    await tester.ensureVisible(find.text('Search here'));
+    await tester.tap(find.text('Search here'));
+    await _settle(tester);
+    expect(session.searchLocation?.label, 'Example Corner');
+  });
+
+  testWidgets('without the server key there are no suggestions and the sheet says only what it does', (tester) async {
+    await _openSheet(tester, withSuggestions: false);
+    expect(find.textContaining("Your phone's map service looks up what you type"), findsOneWidget);
+    expect(find.textContaining('Google'), findsNothing);
+    await tester.enterText(_field, 'Example');
+    await _settle(tester);
+    expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+  });
+
+  test('a lookup or suggestions that finish after sign out, or for another account, give nothing', () async {
+    final suggest = _Suggest();
+    final auth = FakeAuth();
+    final session = AppSession(auth: auth, locationService: _Phone(), search: CravingSearch(places: suggest));
+    session.continueAsGuest();
+    const picked = PlaceSuggestion(placeId: 'fake-slow', title: 'Example Slow Lane');
+
+    final lookup = session.findSuggestedPlace(picked, 'session-0000-0000-0001');
+    final typed = session.suggestPlaces('Slowtown', 'session-0000-0000-0001');
+    await auth.signIn(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await Future<void>.delayed(Duration.zero);
+    auth.switchTo('other@example.test');
+    await Future<void>.delayed(Duration.zero);
+    suggest.slow.complete();
+    expect(await lookup, isNull, reason: 'a place one person picked is not handed to another');
+    expect(await typed, isNull, reason: 'nor are the suggestions for what they typed');
+
+    // The same calls with nobody changing: answered.
+    expect((await session.findSuggestedPlace(const PlaceSuggestion(placeId: 'fake-place-1', title: '1 Example Street'), 'session-0000-0000-0001'))?.matchedByGoogle, isTrue);
+    expect(await session.suggestPlaces('Example', 'session-0000-0000-0001'), hasLength(3));
+  });
+}

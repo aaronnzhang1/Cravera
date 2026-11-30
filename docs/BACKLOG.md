@@ -50,6 +50,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Local Postgres (supabase/postgres 17.6.1.111): calling a function whose execute is revoked crashes the server inside `supautils`. Tests use `has_function_privilege` instead; never try it on the hosted project.
 - If sign-up returns 500, check Logs → Auth first (once it was Auth's own migrations; a project restart fixed it).
 - The Supabase logs CLI doesn't work for counting calls; use the Google Cloud console's API metrics.
+- The `secrets` check reads every commit on a branch, so a made-up value that looks like a secret (for example a UUID in a variable named `token`) fails it for good: use plainly fake values such as `00000000-0000-4000-8000-000000000001` (seen on #60, 2026-11-29; the branch was rebuilt as `feat/place-suggestions`).
 - Edge Function tests run locally, not in CI: `node --test supabase/functions/<name>/*.test.ts` (Node 24 on the PC; Node 22 on the Mac needs `--experimental-strip-types`).
 - Web builds ignore `followRedirects = false`; web isn't a target.
 - PC: `adb` and `emulator` live under `%LOCALAPPDATA%\Android\Sdk` (not on PATH); in Git Bash set `MSYS_NO_PATHCONV=1` for `adb shell` paths. Supabase CLI at `~/bin/supabase.exe`.

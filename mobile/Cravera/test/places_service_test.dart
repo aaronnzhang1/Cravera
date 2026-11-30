@@ -626,4 +626,107 @@ void detailsTests() {
       expect(calls, before);
     });
   });
+
+  group('suggestions (TASK-009a)', () {
+    const session = '00000000-0000-4000-8000-000000000001';
+
+    test('a session token is a version 4 UUID, new each time', () {
+      final a = PlacesService.newSessionToken();
+      final b = PlacesService.newSessionToken();
+      expect(a, matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+      expect(a, isNot(b));
+    });
+
+    test('suggestions: the words, the session token and the search area go to our function; rows are parsed strictly', () async {
+      late http.Request sent;
+      final service = serviceWith(MockClient((request) async {
+        sent = request;
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'suggestions': [
+              {'placeId': 'fake-place-1', 'title': ' 1 Example Street ', 'subtitle': 'Exampleville, Testland'},
+              {'placeId': 'fake-place-2', 'title': 'Example Square', 'subtitle': ''},
+              {'placeId': 'bad id!', 'title': 'Bad'},
+              {'placeId': 'fake-place-3', 'title': '  '},
+              {'placeId': 7, 'title': 'Not a string id'},
+              'nonsense',
+            ],
+          })),
+          200,
+        );
+      }));
+      final found = await service.suggestPlaces(
+        '  1 example st ',
+        sessionToken: session,
+        near: const SearchLocation(latitude: 37.7749, longitude: -122.4194, label: 'Near you'),
+      );
+      expect(sent.url, PlacesService.suggestEndpoint);
+      expect(sent.url.path, endsWith('/functions/v1/place-suggest'));
+      expect(sent.headers['apikey'], isNotEmpty);
+      expect(sent.followRedirects, isFalse);
+      expect(jsonDecode(sent.body), {
+        'input': '1 example st',
+        'sessionToken': session,
+        'near': {'latitude': 37.7749, 'longitude': -122.4194},
+      });
+      expect(found!.map((s) => (s.placeId, s.title, s.subtitle)), [
+        ('fake-place-1', '1 Example Street', 'Exampleville, Testland'),
+        ('fake-place-2', 'Example Square', null),
+      ]);
+    });
+
+    test('suggestions: too short or too long asks nothing; any failure is null, never an error', () async {
+      var calls = 0;
+      final counting = serviceWith(MockClient((_) async {
+        calls++;
+        return http.Response('{"suggestions":[]}', 200);
+      }));
+      expect(await counting.suggestPlaces('ab', sessionToken: session), isNull);
+      expect(await counting.suggestPlaces('x' * 121, sessionToken: session), isNull);
+      expect(calls, 0);
+      expect(await counting.suggestPlaces('abc', sessionToken: session), isEmpty);
+
+      for (final response in [
+        http.Response('{"error":"Too many requests. Try again in a few minutes.","limit":"client"}', 429),
+        http.Response('{"error":"Not available right now. Try again."}', 503),
+        http.Response('', 502),
+        http.Response('not json', 200),
+        http.Response('{"suggestions":"nope"}', 200),
+        http.Response('[]', 200),
+      ]) {
+        expect(await serviceWith(MockClient((_) async => response)).suggestPlaces('example', sessionToken: session), isNull,
+            reason: '${response.statusCode} ${response.body}');
+      }
+      expect(await serviceWith(MockClient((_) async => throw http.ClientException('offline'))).suggestPlaces('example', sessionToken: session), isNull);
+    });
+
+    test('a pick: its ID and the session token go to our function; only a real spot comes back', () async {
+      late http.Request sent;
+      final service = serviceWith(MockClient((request) async {
+        sent = request;
+        return http.Response.bytes(
+            utf8.encode(jsonEncode({'latitude': 37.7749, 'longitude': -122.4194, 'address': '1 Example Street, Exampleville, Testland'})), 200);
+      }));
+      final spot = await service.resolveSuggestion('fake-place-1', sessionToken: session);
+      expect(jsonDecode(sent.body), {'mode': 'resolve', 'placeId': 'fake-place-1', 'sessionToken': session});
+      expect(spot, (latitude: 37.7749, longitude: -122.4194, address: '1 Example Street, Exampleville, Testland'));
+
+      var calls = 0;
+      final counting = serviceWith(MockClient((_) async {
+        calls++;
+        return http.Response('{}', 200);
+      }));
+      expect(await counting.resolveSuggestion('../etc', sessionToken: session), isNull);
+      expect(calls, 0, reason: 'only place IDs are sent');
+
+      for (final body in ['{}', '{"latitude":"37","longitude":-122}', '{"latitude":95,"longitude":0}', '{"latitude":0,"longitude":181}', 'not json', '[]']) {
+        expect(await serviceWith(MockClient((_) async => http.Response(body, 200))).resolveSuggestion('fake-place-1', sessionToken: session), isNull,
+            reason: body);
+      }
+      expect(await serviceWith(MockClient((_) async => http.Response('', 404))).resolveSuggestion('fake-place-1', sessionToken: session), isNull);
+      final noAddress = await serviceWith(MockClient((_) async => http.Response('{"latitude":1,"longitude":2,"address":null}', 200)))
+          .resolveSuggestion('fake-place-1', sessionToken: session);
+      expect(noAddress, (latitude: 1.0, longitude: 2.0, address: null));
+    });
+  });
 }
