@@ -357,6 +357,41 @@ void main() {
     expect(places.queries, ['ramen', 'ramen']);
   });
 
+  test("a pick expires at Google's closing time, before the 15 minutes are up", () async {
+    var now = DateTime.utc(2026, 1, 1, 20);
+    final closes = now.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [
+          Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes),
+          place('b'),
+        ]);
+    final search = CravingSearch(places: places, clock: () => now);
+    await search.start('ramen', here);
+    expect(search.nextChange, closes, reason: 'already within "closes soon": the next change is closing');
+    expect(search.untilNextChange, const Duration(minutes: 10));
+
+    now = closes.subtract(const Duration(seconds: 1));
+    expect(search.isFresh, isTrue);
+    now = closes;
+    expect(search.isFresh, isFalse, reason: 'closed now, though only 10 minutes old');
+    expect(search.checkFresh(), isFalse);
+    expect(search.status, SearchStatus.expired);
+    expect(search.current, isNull, reason: "Let's go can't send anyone there");
+  });
+
+  test('the next change is "closes soon", then closing, then the 15 minutes', () async {
+    final now = DateTime.utc(2026, 1, 1, 20);
+    final closes = now.add(const Duration(hours: 1));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)]);
+    final search = CravingSearch(places: places, clock: () => now);
+    await search.start('ramen', here);
+    expect(search.nextChange, now.add(CravingSearch.freshFor), reason: 'the 15 minutes come before "closes soon" at 15 min to go');
+
+    final late = FakePlaces((_) => [Restaurant(placeId: 'b', name: 'Test Place b', latitude: 10.001, longitude: 20.001, closesAt: now.add(const Duration(minutes: 50)))]);
+    final search2 = CravingSearch(places: late, clock: () => now);
+    await search2.start('ramen', here);
+    expect(search2.nextChange, now.add(const Duration(minutes: 5)), reason: '"closes soon" starts 45 minutes before closing');
+  });
+
   test('a craving longer than the server accepts fails without a request', () async {
     final places = FakePlaces((_) => [place('a')]);
     final search = CravingSearch(places: places);

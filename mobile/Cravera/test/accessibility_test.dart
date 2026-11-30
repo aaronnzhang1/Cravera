@@ -177,6 +177,15 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a screen reader can open the profile from the avatar', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _home(tester);
+    tester.semantics.tap(find.semantics.byLabel('Your profile'));
+    await _settle(tester);
+    expect(find.byTooltip('Your profile'), findsNothing, reason: 'Home was left for the profile');
+    handle.dispose();
+  });
+
   testWidgets('at large text on a small phone the location and profile stay on one row', (tester) async {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

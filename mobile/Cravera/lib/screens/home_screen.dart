@@ -62,6 +62,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// for; any new search, even with the same words, can show it again.
   int? _narrowHiddenFor;
 
+  /// Wakes the screen at the shown pick's next change with no tap ("Closes
+  /// soon", closing, the 15 minutes): see [CravingSearch.nextChange].
+  Timer? _wake;
+  DateTime? _wakeAt;
+
+  void _scheduleWake(CravingSearch search) {
+    final at = search.nextChange;
+    if (at == _wakeAt) return;
+    _wake?.cancel();
+    _wakeAt = at;
+    if (at == null) return;
+    // A moment later than the change itself, so the check sees it as past.
+    final wait = search.untilNextChange ?? Duration.zero;
+    _wake = Timer(wait + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      _wakeAt = null;
+      if (search.checkFresh()) setState(() {});
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _wake?.cancel();
     _promptController.dispose();
     _repromptController.dispose();
     super.dispose();
@@ -113,6 +134,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
       }
     }
+    _scheduleWake(search);
     return switch (search.status) {
       SearchStatus.idle => _buildIdle(context, session),
       SearchStatus.loading => _buildLoading(context),
@@ -1077,15 +1099,19 @@ class _AvatarButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = _Greeting.nameOf(session);
+    void open() => context.go(AppRoutes.appProfile);
     return Tooltip(
       message: 'Your profile',
+      // The tap goes on the semantics node too: excluding the avatar's own
+      // semantics would otherwise leave screen readers a button they can't press.
       child: Semantics(
         button: true,
         label: 'Your profile',
+        onTap: open,
         excludeSemantics: true,
         child: InkWell(
           customBorder: const CircleBorder(),
-          onTap: () => context.go(AppRoutes.appProfile),
+          onTap: open,
           child: Container(
             width: 48,
             height: 48,
@@ -1124,7 +1150,7 @@ class _Greeting extends StatelessWidget {
 
   static String? nameOf(AppSession session) {
     if (!session.isSignedIn) return null;
-    // First name only: "Aaron Zhang" greets as "Aaron" (seen on Pixel_10_Pro, 2026-11-29).
+    // First name only: "Sam Rivera" greets as "Sam".
     final name = session.displayName.trim().split(RegExp(r'\s+')).first;
     return name.isEmpty || name.toLowerCase() == 'there' ? null : name;
   }
@@ -2040,20 +2066,22 @@ class _HoursRow extends StatelessWidget {
     return Semantics(
       label: today == null ? line.label : '${line.label}. Today: $today',
       excludeSemantics: true,
-      child: Row(
+      // Wraps instead of cutting: on a narrow card or at large text, today's
+      // hours (maybe two service windows) go on their own line, whole.
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Icon(line.closesSoon ? Icons.schedule_rounded : Icons.circle, size: line.closesSoon ? 16 : 9, color: color),
-          const SizedBox(width: 6),
-          Text(line.label, style: style?.copyWith(color: color, fontWeight: FontWeight.w600)),
-          if (today != null)
-            Expanded(
-              child: Text(
-                '  ·  Today $today',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style?.copyWith(color: AppColors.textMuted),
-              ),
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(line.closesSoon ? Icons.schedule_rounded : Icons.circle, size: line.closesSoon ? 16 : 9, color: color),
+              const SizedBox(width: 6),
+              Flexible(child: Text(line.label, style: style?.copyWith(color: color, fontWeight: FontWeight.w600))),
+            ],
+          ),
+          if (today != null) Text('Today $today', style: style?.copyWith(color: AppColors.textMuted)),
         ],
       ),
     );

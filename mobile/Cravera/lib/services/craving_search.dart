@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/opening_hours.dart' show closesSoonWithin;
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
@@ -526,12 +527,43 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// so a screen can read it while building.
   bool get isFresh {
     final at = _searchedAt;
-    return at == null || _now().difference(at) <= freshFor;
+    return (at == null || _now().difference(at) <= freshFor) && !_shownHasClosed;
+  }
+
+  /// Google's closing time for the place on screen has passed: it is no
+  /// longer open now, whatever the search's age.
+  bool get _shownHasClosed {
+    if (_status != SearchStatus.showing) return false;
+    final closes = _results[_index].closesAt;
+    return closes != null && !_now().isBefore(closes);
+  }
+
+  /// The next moment the screen must look again without any tap: "Closes
+  /// soon" begins, the place on screen closes, or the results expire.
+  /// Null when nothing is shown.
+  DateTime? get nextChange {
+    final at = _searchedAt;
+    if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
+    final now = _now();
+    final closes = _status == SearchStatus.showing ? _results[_index].closesAt : null;
+    final moments = [at.add(freshFor), if (closes != null) ...[closes.subtract(closesSoonWithin), closes]];
+    DateTime? next;
+    for (final m in moments) {
+      if (m.isAfter(now) && (next == null || m.isBefore(next))) next = m;
+    }
+    return next;
+  }
+
+  /// How long until [nextChange], by this search's own clock.
+  Duration? get untilNextChange {
+    final at = nextChange;
+    return at?.difference(_now());
   }
 
   bool checkFresh() {
     final at = _searchedAt;
-    if (at == null || _now().difference(at) <= freshFor) return true;
+    if (isFresh) return true;
+    if (at == null) return true;
     if (_status == SearchStatus.showing || _status == SearchStatus.exhausted) {
       _status = SearchStatus.expired;
       _results = const [];

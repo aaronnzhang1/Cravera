@@ -71,11 +71,11 @@ Future<void> _settle(WidgetTester tester) async {
 final _photo = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
 
 /// A guest searches "ramen"; [details] answers each place's details.
-Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details, {bool matched = true}) async {
+Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details, {bool matched = true, List<Restaurant>? results}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(412, 915);
   addTearDown(tester.view.reset);
-  final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
+  final places = FakePlaces((_) => results ?? [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
     ..detailsAnswer = details
     ..matched = matched;
   final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
@@ -208,6 +208,23 @@ void main() {
     await _settle(tester);
     expect(find.text('No more results from this search.'), findsOneWidget);
     expect(find.textContaining('every open match'), findsNothing);
+  });
+
+  testWidgets("hours wrap at 2x text on a small phone: both service windows stay whole", (tester) async {
+    const split = '11:30 AM – 2:30 PM, 5:00 – 9:30 PM';
+    final hours = Restaurant(
+      placeId: 'h', name: 'Test Split House', latitude: 10.001, longitude: 20.001,
+      closesAt: DateTime.now().add(const Duration(hours: 3)), utcOffsetMinutes: 0, hoursToday: split,
+    );
+    await _card(tester, (_) => null, results: [hours]);
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'nothing overflows');
+    expect(find.text('Today $split'), findsOneWidget, reason: 'the whole line, not cut');
+    expect(tester.getSize(find.text('Today $split')).width, lessThanOrEqualTo(320 - 40), reason: 'fits the card, wrapped');
+    expect(find.textContaining('Open until'), findsOneWidget);
   });
 
   testWidgets('a normal answer shows no closest-matches note', (tester) async {
