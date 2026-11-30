@@ -32,6 +32,11 @@ class SwipeDecision extends StatefulWidget {
   /// Share of the width the card must travel to count as a decision.
   static const threshold = 0.28;
 
+  /// The furthest the card travels, as a share of the width, however far the
+  /// finger goes: far enough to decide, never so far that the badge on the
+  /// card leaves the screen while the finger is still down.
+  static const maxTravel = 0.5;
+
   /// A flick faster than this (logical pixels a second) decides too.
   static const flickSpeed = 900.0;
 
@@ -75,7 +80,8 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 
   void _onUpdate(DragUpdateDetails d) {
-    setState(() => _dx += d.delta.dx);
+    final limit = _width * SwipeDecision.maxTravel;
+    setState(() => _dx = (_dx + d.delta.dx).clamp(-limit, limit));
     final armed = _dx.abs() > _width * SwipeDecision.threshold;
     if (armed != _armed) {
       _armed = armed;

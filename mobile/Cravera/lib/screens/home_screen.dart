@@ -172,8 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // Not behind large text, where they get in the way of reading.
-            if (MediaQuery.textScalerOf(context).scale(1) < 1.5) FloatingCards(key: _floatingCardsKey),
+            if (_drifting(context)) FloatingCards(key: _floatingCardsKey),
             // Fade the cards out toward the bottom, so the examples and the
             // input always sit on a calm background.
             IgnorePointer(
@@ -266,6 +265,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Whether the drifting cards are drawn behind Home and the loading view:
+  /// not at large text, where they get in the way of reading (TASK-UI-5).
+  static bool _drifting(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) < 1.5;
+
   /// Shows the out-of-date screen and records the expiry right after this
   /// frame, so everything listening (the nav bar too) updates together.
   Widget _expiredNow(BuildContext context, CravingSearch search) {
@@ -281,7 +284,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          FloatingCards(key: _floatingCardsKey),
+          if (_drifting(context)) FloatingCards(key: _floatingCardsKey),
           Center(
             child: _LoadingView(
               understanding: AppSessionScope.of(context).search.understanding,

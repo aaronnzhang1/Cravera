@@ -1,5 +1,7 @@
 // TASK-UI-5 part 2, PR B: the nav bar, the every-screen pass, swipe feedback.
 // Fictional data only; the network and GPS are faked.
+import 'dart:async';
+
 import 'package:cravera/core/routes.dart';
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
@@ -248,13 +250,24 @@ void main() {
     expect(find.text('What are you craving?'), findsOneWidget);
   });
 
-  testWidgets('at large text the drifting cards are not drawn behind Home', (tester) async {
+  testWidgets('at large text the drifting cards are not drawn behind Home or behind the loading view', (tester) async {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await _guestHome(tester);
+    final gate = Completer<List<Restaurant>>();
+    await _guestHome(tester, FakePlaces((_) => gate.future));
     expect(find.byType(FloatingCards), findsOneWidget);
+    await _searchFor(tester, 'ramen');
+    expect(find.text('Understanding your craving'), findsOneWidget, reason: 'the search is still loading');
+    expect(find.byType(FloatingCards), findsOneWidget, reason: 'at 1x they drift behind the loading view');
+
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     await _settle(tester);
-    expect(find.byType(FloatingCards), findsNothing);
+    expect(find.byType(FloatingCards), findsNothing, reason: 'loading view at 2x');
+    gate.complete([]);
+    await _settle(tester);
+    await tester.tap(find.text('New search'));
+    await _settle(tester);
+    expect(find.text('What are you craving?'), findsOneWidget);
+    expect(find.byType(FloatingCards), findsNothing, reason: 'Home at 2x');
     expect(tester.takeException(), isNull);
   });
 
@@ -275,6 +288,17 @@ void main() {
     await finger.moveBy(const Offset(300, 0));
     await tester.pump(const Duration(milliseconds: 200));
     expect(inBadge('swipe-badge-armed', find.text("Let's go")), findsOneWidget, reason: 'far enough: letting go decides');
+
+    // Dragged much further without letting go: the card stops short, so the
+    // badge that says what letting go will do stays on screen.
+    await finger.moveBy(const Offset(600, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    final card = tester.getRect(find.byType(SwipeDecision));
+    final badge = tester.getRect(find.byKey(const Key('swipe-badge-armed')));
+    expect(badge.left, greaterThanOrEqualTo(card.left), reason: 'the whole badge is inside the card area');
+    expect(badge.right, lessThanOrEqualTo(card.right), reason: 'the whole badge is inside the card area');
+    await finger.moveBy(const Offset(-600, 0)); // back to where the next step expects it
+    await tester.pump();
 
     await finger.moveBy(const Offset(-760, 0));
     await tester.pump(const Duration(milliseconds: 200));
