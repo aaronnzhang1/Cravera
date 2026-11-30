@@ -24,6 +24,7 @@ class _Phone extends LocationService {
   @override
   Future<SearchLocation?> lookUp(String place) async {
     lookUps.add(place.trim());
+    if (place.trim() == 'Example Nowhere') return null;
     return SearchLocation(latitude: 1, longitude: 2, label: place.trim());
   }
 }
@@ -406,6 +407,37 @@ void main() {
     expect(suggest.asked, isEmpty);
   });
 
+  testWidgets('when "Find" finds nothing, Google is asked for the same words and its suggestions can be picked without retyping', (tester) async {
+    final (session, suggest, phone) = await _openSheet(tester);
+    await tester.enterText(_field, 'Example Nowhere');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(phone.lookUps, ['Example Nowhere']);
+    expect(suggest.asked.map((a) => a.$1), ['Example Nowhere'], reason: 'asked once, after the phone found nothing');
+    expect(find.text("Your phone couldn't find that place. Google suggests:"), findsOneWidget);
+    expect(find.text('1 Example Street'), findsOneWidget);
+    expect(find.bySemanticsLabel('Google Maps'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('1 Example Street'));
+    await tester.tap(find.text('1 Example Street'));
+    await _settle(tester);
+    expect(find.text('Google matched'), findsOneWidget);
+    expect(find.textContaining("couldn't find"), findsNothing);
+    expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
+  });
+
+  testWidgets('when "Find" finds nothing and Google has nothing either, the sheet says so once', (tester) async {
+    final (_, suggest, _) = await _openSheet(tester);
+    suggest.up = false;
+    await tester.enterText(_field, 'Example Nowhere');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(find.text("Couldn't find that place. Try a fuller address or a city name."), findsOneWidget);
+    expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+  });
+
   testWidgets('closing the sheet before the pause ends sends nothing', (tester) async {
     final (_, suggest, _) = await _openSheet(tester);
     await tester.enterText(_field, 'Example');
@@ -428,8 +460,17 @@ void main() {
     await _settle(tester);
     await tester.enterText(_field, 'Example');
     await tester.pump(const Duration(milliseconds: 100));
+    final before = session.accountGeneration;
     auth.switchTo('other@example.test');
-    await tester.pump(const Duration(milliseconds: 400));
+    // Let the pause end with no frame in between, so nothing has been
+    // redrawn or animated away yet. Two things stop the request here, each
+    // enough alone: the app has already taken the sheet's route off the
+    // stack, and the account is no longer the one the sheet was opened for.
+    // (Removing either check alone leaves this test passing.)
+    await tester.binding.delayed(const Duration(milliseconds: 500));
+    expect(session.accountGeneration, isNot(before), reason: 'the test needs the account to have changed');
+    expect(find.text('Where should I search?'), findsOneWidget, reason: 'and the sheet still drawn');
+    expect(suggest.asked, isEmpty);
     await _settle(tester);
     expect(suggest.asked, isEmpty);
   });

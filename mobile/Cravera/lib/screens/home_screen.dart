@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
@@ -1692,6 +1692,10 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _match = found;
       _notFound = found == null;
     });
+    // The phone found nothing: Google may still know the place. Ask it for
+    // the same words, so the guest can pick without retyping (one request,
+    // out of the sheet's allowance like any other).
+    if (found == null && words.length >= 3 && words == _suggestedFor && widget.session.canSuggestPlaces) unawaited(_suggest());
   }
 
   void _editAgain() {
@@ -1717,7 +1721,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     // scrolling can separate the two. Only with almost
     // no room at all (a window barely taller than the keyboard) is it the
     // first row of the list instead, so the strip can never crowd out the list.
-    final showsSuggestions = !_finding && !_notFound && match == null && _suggestions.isNotEmpty;
+    final showsSuggestions = !_finding && match == null && _suggestions.isNotEmpty;
     final showsGoogleMatch = !_finding && !_notFound && match?.matchedByGoogle == true;
     final room = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.viewPaddingOf(context).top;
     final pinLogo = (showsSuggestions || showsGoogleMatch) && room >= 120;
@@ -1779,7 +1783,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                     ],
                   ),
                 )
-              else if (_notFound)
+              else if (_notFound && _suggestions.isEmpty)
                 // Never echoes what was typed.
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1843,6 +1847,15 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               // (The logo is pinned under the list, see above; here only when
               // there is no room to pin it.)
               else if (_suggestions.isNotEmpty) ...[
+                // The phone's own lookup found nothing; these are Google's.
+                if (_notFound)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      "Your phone couldn't find that place. Google suggests:",
+                      style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                    ),
+                  ),
                 if (!pinLogo)
                   const Align(
                     alignment: Alignment.centerLeft,
