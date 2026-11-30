@@ -134,7 +134,8 @@ void main() {
       expect(find.text('Google matched'), findsOneWidget);
       expect(find.text('1 Example Street, Exampleville, Testland'), findsOneWidget, reason: "Google's address for the pick");
       expect(find.text('Example Square'), findsNothing, reason: 'the other suggestions are gone');
-      expect(_logoInCard('Google matched'), findsOneWidget, reason: "Google's logo stays with the address it gave");
+      expect(find.byKey(const Key('google-credit')), findsOneWidget, reason: "Google's logo stays with the address it gave, pinned under the list");
+      expect(find.bySemanticsLabel('Google Maps'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('^Google matched 1 Example Street')), findsOneWidget, reason: 'and a screen reader hears who matched it');
       expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
       expect(suggest.resolved.single.$1, 'fake-place-1');
@@ -246,6 +247,7 @@ void main() {
     expect(phone.lookUps, ['Example Corner']);
     expect(find.text('Your phone found a spot'), findsOneWidget);
     expect(_logoInCard('Your phone found a spot'), findsNothing, reason: "the phone's match is not Google's");
+    expect(find.byKey(const Key('google-credit')), findsNothing);
     await tester.ensureVisible(find.text('Search here'));
     await tester.tap(find.text('Search here'));
     await _settle(tester);
@@ -325,20 +327,47 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 480); // 240 dp of keyboard: 56 dp left
     await _settle(tester);
     tester.takeException();
-    expect(find.byKey(const Key('suggestions-credit')), findsNothing);
+    expect(find.byKey(const Key('google-credit')), findsNothing);
     expect(find.descendant(of: list, matching: find.bySemanticsLabel('Google Maps')), findsOneWidget);
 
-    // A match Google made carries the logo inside its own card.
-    tester.view.viewInsets = FakeViewPadding.zero;
-    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    // A match Google made: the same pinned logo, on screen wherever the card is scrolled to.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await _settle(tester);
+    tester.takeException();
     await tester.ensureVisible(find.text('1 Example Street'));
     await tester.tap(find.text('1 Example Street'));
     await _settle(tester);
+    expect(find.text('Google matched'), findsOneWidget);
+    expectLogoOnScreen('with the match showing');
+    await tester.ensureVisible(find.text('Not the right place? Edit'));
+    await _settle(tester);
+    expectLogoOnScreen('scrolled to the end of the match');
+    await tester.ensureVisible(find.text('1 Example Street, Exampleville, Testland'));
+    await _settle(tester);
+    expect(tester.getRect(find.text('1 Example Street, Exampleville, Testland')).overlaps(tester.getRect(list)), isTrue,
+        reason: 'the address is in view');
+    expectLogoOnScreen('with the address in view');
+
+    // With no room to pin it, the logo is inside the card that shows the address.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 480);
+    await _settle(tester);
+    tester.takeException();
+    expect(find.byKey(const Key('google-credit')), findsNothing);
     final card = tester.getRect(find.ancestor(of: find.text('Google matched'), matching: find.byType(Glass)).first);
-    final inCard = tester.getRect(_logoInCard('Google matched'));
-    expect(card.expandToInclude(inCard), card, reason: 'the logo is part of the card that shows the address');
-    expect(find.byKey(const Key('suggestions-credit')), findsNothing);
+    expect(card.expandToInclude(tester.getRect(_logoInCard('Google matched'))), card);
+  });
+
+  testWidgets('the field itself says the words go to Google, before a letter is typed; without suggestions it does not', (tester) async {
+    await _openSheet(tester);
+    final decoration = tester.widget<TextField>(_field).decoration!;
+    expect(decoration.hintText, 'City or address (Google suggests as you type)');
+    expect(decoration.hintMaxLines, 2, reason: 'not cut at large text');
+    expect(find.text('City or address (Google suggests as you type)').hitTestable(), findsOneWidget, reason: 'on screen with the field, before any request');
+  });
+
+  testWidgets('without the server key the field says nothing of Google', (tester) async {
+    await _openSheet(tester, withSuggestions: false);
+    expect(tester.widget<TextField>(_field).decoration!.hintText, 'A city, neighborhood or address');
   });
 
   testWidgets('"Find" before the pause ends asks the phone only: no suggestion request is sent or shown', (tester) async {

@@ -1711,14 +1711,16 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     final named = match?.matchedAddress;
     final near = named == null ? null : match?.matchedNear;
     final who = match?.matchedByGoogle == true ? 'Google' : 'Your phone';
-    // Google's logo must be on screen whenever its suggestions are. It is
-    // pinned in a strip under the list (above the keyboard), outside the
-    // scrolling part, so no scrolling can separate the two. Only with almost
+    // Google's logo must be on screen whenever its words are: its
+    // suggestions, or the address of a pick. It is pinned in a strip under
+    // the list (above the keyboard), outside the scrolling part, so no
+    // scrolling can separate the two. Only with almost
     // no room at all (a window barely taller than the keyboard) is it the
     // first row of the list instead, so the strip can never crowd out the list.
     final showsSuggestions = !_finding && !_notFound && match == null && _suggestions.isNotEmpty;
+    final showsGoogleMatch = !_finding && !_notFound && match?.matchedByGoogle == true;
     final room = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.viewPaddingOf(context).top;
-    final pinLogo = showsSuggestions && room >= 120;
+    final pinLogo = (showsSuggestions || showsGoogleMatch) && room >= 120;
     return SafeArea(
       child: Padding(
         // Above the keyboard.
@@ -1751,7 +1753,12 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                 autofocus: true,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'A city, neighborhood or address',
+                  // Said in the field itself, where it is read before the
+                  // first letter is typed and so before anything is sent.
+                  hintText: widget.session.canSuggestPlaces
+                      ? 'City or address (Google suggests as you type)'
+                      : 'A city, neighborhood or address',
+                  hintMaxLines: 2,
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -1814,7 +1821,8 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                                   Text('Near $near', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
                                 // Google's address carries Google's logo, in
                                 // the same card, so one is never seen without the other.
-                                if (match.matchedByGoogle) const _GoogleMapsCredit(topPadding: 6),
+                                // (Pinned under the list when there is room, see above.)
+                                if (match.matchedByGoogle && !pinLogo) const _GoogleMapsCredit(topPadding: 6),
                               ],
                             ),
                           ),
@@ -1874,7 +1882,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
             ),
             if (pinLogo)
               const Padding(
-                key: Key('suggestions-credit'),
+                key: Key('google-credit'),
                 padding: EdgeInsets.fromLTRB(24, 4, 24, 8),
                 child: Align(alignment: Alignment.centerLeft, child: _GoogleMapsCredit(topPadding: 0)),
               ),
