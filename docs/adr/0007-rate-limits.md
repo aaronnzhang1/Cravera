@@ -11,8 +11,8 @@
 
 Before each Google or Gemini call, a function asks one database function, `public.consume_quota`, through `_shared/quota.ts`:
 
-1. **The caller's own limit**, per function, in ten-minute windows: 60 requests for `places-search` (30 searches: the app sends "understand", then "search"), 60 for `place-details`, 120 for `place-photo`, 150 place lookups for `saved-places`.
-2. **A ceiling per Google API per day**, for everyone together: 225 each for Text Search, Place Details and Place Photo (Google's own quota is 250 a day while testing), 1,000 for Gemini. The day is Pacific time, as Google's quotas are.
+1. **The caller's own limit**, per function, in ten-minute windows: 60 requests for `places-search` (30 searches: the app sends "understand", then "search"), 60 for `place-details`, 120 for `place-photo`, 150 place lookups for `saved-places`, 120 for `place-suggest` (TASK-009a: suggestions as the guest types, and the lookup of the pick).
+2. **A ceiling per Google API per day**, for everyone together: 225 each for Text Search, Place Details and Place Photo (Google's own quota is 250 a day while testing), 300 for Autocomplete (10,000 a month are free, Google's price list on 2026-11-29), 1,000 for Gemini. Looking up a picked suggestion is a Place Details call: it counts against that ceiling and against one of its own, 50 a day, and it is refused once the Place Details count is within 50 of its ceiling, so address picks can neither use up what restaurant cards and saved places need nor take the day's last calls from them. The day is Pacific time, as Google's quotas are.
 
 Over a limit: `429`, with `limit: "client"` or `"daily"`, and nothing upstream is called. The app says "wait a few minutes" or "try again tomorrow".
 

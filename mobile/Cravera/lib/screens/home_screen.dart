@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
@@ -661,7 +661,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       isScrollControlled: true,
       // However tall it grows (a short window, large text), it stays below the status bar.
       useSafeArea: true,
-      builder: (_) => _PlaceSheet(session: session, offerDeviceLocation: session.searchLocation?.label != 'Near you'),
+      builder: (_) => _PlaceSheet(
+        session: session,
+        // The same account as the check below: taken before the sheet opens.
+        openedFor: opened,
+        offerDeviceLocation: session.searchLocation?.label != 'Near you',
+      ),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.
     if (choice == null || !mounted || session.accountGeneration != opened) return false;
@@ -1154,6 +1159,7 @@ class _LocationChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final location = session.searchLocation;
     final text = Theme.of(context).textTheme;
+    final byGoogle = location?.matchedByGoogle == true && !session.isLocating;
     return Tooltip(
       message: 'Change location',
       child: Glass(
@@ -1185,9 +1191,14 @@ class _LocationChip extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Searching near',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          // A name picked from Google's suggestions is Google's
+                          // text: it is credited wherever it is shown (in a
+                          // space this small, Google allows its name in words).
+                          byGoogle ? 'Searching near · Google\u00A0Maps' : 'Searching near',
+                          // The credit is never cut: with it, the line wraps
+                          // instead (the two words of the name stay together).
+                          maxLines: byGoogle ? null : 1,
+                          overflow: byGoogle ? TextOverflow.visible : TextOverflow.ellipsis,
                           style: text.labelSmall?.copyWith(color: AppColors.textMuted, fontWeight: FontWeight.w500),
                         ),
                         Text(
@@ -1522,8 +1533,12 @@ class _PlaceChoice {
 /// (TASK-009a puts Google's suggestions in this same sheet.)
 class _PlaceSheet extends StatefulWidget {
   final AppSession session;
+
+  /// The account generation the sheet was opened for, read before it opened.
+  /// What is typed here is that person's: nothing is sent for anyone else.
+  final int openedFor;
   final bool offerDeviceLocation;
-  const _PlaceSheet({required this.session, required this.offerDeviceLocation});
+  const _PlaceSheet({required this.session, required this.openedFor, required this.offerDeviceLocation});
   @override
   State<_PlaceSheet> createState() => _PlaceSheetState();
 }
@@ -1540,6 +1555,39 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   /// The match for the words now in the field, once found.
   SearchLocation? _match;
 
+  /// Google's suggestions for the words now in the field (TASK-009a).
+  List<PlaceSuggestion> _suggestions = const [];
+
+  /// The words suggestions were last asked for (or are about to be).
+  String _suggestedFor = '';
+  Timer? _suggestSoon;
+
+  /// Numbers each request for suggestions, so a slow answer for earlier words is dropped.
+  int _suggestRequest = 0;
+
+  /// One Autocomplete session: the suggestions for one place, and the lookup
+  /// of the pick, which ends it. A new one starts after each pick.
+  String _sessionToken = PlacesService.newSessionToken();
+
+  /// After the guest stops typing for this long, suggestions are asked for:
+  /// one request per pause, not one per letter.
+  static const _typingPause = Duration(milliseconds: 400);
+
+  /// The most suggestion requests one opening of the sheet may send. Each is
+  /// a billable Google call out of a daily allowance everyone shares, and a
+  /// slow typist pauses after every letter: after this many the sheet stops
+  /// asking and "Find" (the phone's own map service) is the way on.
+  static const _maxSuggestRequests = 12;
+  int _suggestSent = 0;
+  bool get _suggestSpent => _suggestSent >= _maxSuggestRequests;
+
+  ModalRoute<Object?>? _route;
+
+  /// False once the sheet is closing or closed (it stays on screen for its
+  /// closing animation), or someone other than the person it was opened for
+  /// is in the app: then nothing more is sent.
+  bool get _live => mounted && (_route?.isCurrent ?? true) && widget.session.accountGeneration == widget.openedFor;
+
   @override
   void initState() {
     super.initState();
@@ -1547,10 +1595,25 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     _controller.addListener(_edited);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
   String _foundFor = '';
 
   void _edited() {
-    if (_controller.text.trim() == _foundFor) return;
+    final words = _controller.text.trim();
+    // The listener also fires when only the cursor moves: ask again only for new words.
+    if (words != _suggestedFor) {
+      _suggestedFor = words;
+      _suggestSoon?.cancel();
+      _suggestRequest++;
+      if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+      if (words.length >= 3 && widget.session.canSuggestPlaces && !_suggestSpent) _suggestSoon = Timer(_typingPause, _suggest);
+    }
+    if (words == _foundFor) return;
     if (_match == null && !_notFound && !_finding) return;
     _lookup++;
     setState(() {
@@ -1560,8 +1623,53 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     });
   }
 
+  Future<void> _suggest() async {
+    // The pause ended after the sheet began to close, or after the account
+    // changed: what was typed is not sent.
+    if (!_live || _suggestSpent) return;
+    final request = _suggestRequest;
+    final words = _suggestedFor;
+    _suggestSent++;
+    // Google has now been asked for these words: they are not asked for twice.
+    _askedFor = words;
+    final found = await widget.session.suggestPlaces(words, _sessionToken);
+    if (!_live || request != _suggestRequest) return;
+    setState(() => _suggestions = found ?? const []);
+  }
+
+  /// The words of the last request to Google that was sent, or null. An edit
+  /// makes them stale by changing the words; "Find" does not.
+  String? _askedFor;
+
+  /// A suggestion was tapped: look up where it is and show it as the match.
+  Future<void> _pick(PlaceSuggestion picked) async {
+    if (_finding || !_live) return;
+    _suggestSoon?.cancel();
+    _suggestRequest++;
+    final lookup = ++_lookup;
+    final token = _sessionToken;
+    // The lookup ends this session: whatever is typed next starts a new one.
+    _sessionToken = PlacesService.newSessionToken();
+    // The match belongs to the words in the field, as with "Find".
+    _foundFor = _controller.text.trim();
+    setState(() {
+      _suggestions = const [];
+      _finding = true;
+      _notFound = false;
+      _match = null;
+    });
+    final found = await widget.session.findSuggestedPlace(picked, token);
+    if (!_live || lookup != _lookup) return;
+    setState(() {
+      _finding = false;
+      _match = found;
+      _notFound = found == null;
+    });
+  }
+
   @override
   void dispose() {
+    _suggestSoon?.cancel();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -1569,7 +1677,14 @@ class _PlaceSheetState extends State<_PlaceSheet> {
 
   Future<void> _find() async {
     final words = _controller.text.trim();
-    if (words.isEmpty || _finding) return;
+    // Not from a sheet that is closing, or once someone else is in the app.
+    if (words.isEmpty || _finding || !_live) return;
+    // "Find" asks the phone, not Google: a suggestion request still waiting
+    // for the pause is dropped (if the phone finds the place it would be paid
+    // for and never shown). Suggestions Google already gave for these words,
+    // or is about to, are kept: they are hidden while the phone looks and
+    // while its match shows, and are there again if it finds nothing.
+    _suggestSoon?.cancel();
     final lookup = ++_lookup;
     _foundFor = words;
     setState(() {
@@ -1578,12 +1693,18 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _match = null;
     });
     final found = await widget.session.findTypedPlace(words);
-    if (!mounted || lookup != _lookup) return;
+    if (!_live || lookup != _lookup) return;
     setState(() {
       _finding = false;
       _match = found;
       _notFound = found == null;
     });
+    // The phone found nothing: Google may still know the place. Unless it
+    // was already asked for these very words, ask it now, so the guest can
+    // pick without retyping (one request, out of the sheet's allowance).
+    if (found == null && words.length >= 3 && words == _suggestedFor && _askedFor != words && widget.session.canSuggestPlaces) {
+      unawaited(_suggest());
+    }
   }
 
   void _editAgain() {
@@ -1602,10 +1723,26 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     final match = _match;
     final named = match?.matchedAddress;
     final near = named == null ? null : match?.matchedNear;
+    final who = match?.matchedByGoogle == true ? 'Google' : 'Your phone';
+    // Google's logo must be on screen whenever its words are: its
+    // suggestions, or the address of a pick. It is pinned in a strip under
+    // the list (above the keyboard), outside the scrolling part, so no
+    // scrolling can separate the two. Only with almost
+    // no room at all (a window barely taller than the keyboard) is it the
+    // first row of the list instead, so the strip can never crowd out the list.
+    final showsSuggestions = !_finding && match == null && _suggestions.isNotEmpty;
+    final showsGoogleMatch = !_finding && !_notFound && match?.matchedByGoogle == true;
+    final room = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.viewPaddingOf(context).top;
+    final pinLogo = (showsSuggestions || showsGoogleMatch) && room >= 120;
     return SafeArea(
       child: Padding(
         // Above the keyboard.
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
           child: Column(
@@ -1629,7 +1766,12 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                 autofocus: true,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'A city, neighborhood or address',
+                  // Said in the field itself, where it is read before the
+                  // first letter is typed and so before anything is sent.
+                  hintText: widget.session.canSuggestPlaces
+                      ? 'City or address (Google suggests as you type)'
+                      : 'A city, neighborhood or address',
+                  hintMaxLines: 2,
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -1650,7 +1792,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                     ],
                   ),
                 )
-              else if (_notFound)
+              else if (_notFound && _suggestions.isEmpty)
                 // Never echoes what was typed.
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1665,7 +1807,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   liveRegion: true,
                   label: named == null
                       ? "Your phone found a spot for this, but couldn't name it."
-                      : 'Your phone matched $named${near == null ? '' : ', near $near'}',
+                      : '$who matched $named${near == null ? '' : ', near $near'}',
                   child: ExcludeSemantics(
                     child: Glass(
                       radius: AppRadius.medium,
@@ -1680,7 +1822,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  named == null ? 'Your phone found a spot' : 'Your phone matched',
+                                  named == null ? 'Your phone found a spot' : '$who matched',
                                   style: text.bodySmall?.copyWith(color: AppColors.textMuted),
                                 ),
                                 Text(
@@ -1690,6 +1832,10 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                                 // The exact spot, when the address above is only an area.
                                 if (near != null)
                                   Text('Near $near', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                                // Google's address carries Google's logo, in
+                                // the same card, so one is never seen without the other.
+                                // (Pinned under the list when there is room, see above.)
+                                if (match.matchedByGoogle && !pinLogo) const _GoogleMapsCredit(topPadding: 6),
                               ],
                             ),
                           ),
@@ -1704,7 +1850,37 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   child: const Text('Search here'),
                 ),
                 TextButton(onPressed: _editAgain, child: const Text('Not the right place? Edit')),
-              ],
+              ]
+              // Google's suggestions for the words so far. Every word in a row
+              // is Google's, and its logo says so (its terms ask for that).
+              // (The logo is pinned under the list, see above; here only when
+              // there is no room to pin it.)
+              else if (_suggestions.isNotEmpty) ...[
+                // The phone's own lookup found nothing; these are Google's.
+                if (_notFound)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      "Your phone couldn't find that place. Google suggests:",
+                      style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                    ),
+                  ),
+                if (!pinLogo)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 0)),
+                  ),
+                for (final s in _suggestions) _SuggestionRow(suggestion: s, onTap: () => _pick(s)),
+              ]
+              // The sheet has asked as often as it may: say what still works.
+              else if (_suggestSpent && !_finding && !_notFound)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'No more suggestions for now. "Find" looks up what you typed.',
+                    style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                  ),
+                ),
               if (widget.offerDeviceLocation) ...[
                 const SizedBox(height: 4),
                 OutlinedButton.icon(
@@ -1716,11 +1892,68 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               const SizedBox(height: 12),
               // Say where the text goes before it is sent (Android's geocoder may use the network).
               Text(
-                "Your phone's map service looks up what you type. Nothing is saved.",
+                widget.session.canSuggestPlaces
+                    ? 'What you type goes to Google for suggestions, and to your phone\'s map service for "Find". Nothing is saved.'
+                    : "Your phone's map service looks up what you type. Nothing is saved.",
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: AppColors.textMuted),
               ),
             ],
+          ),
+        ),
+            ),
+            if (pinLogo)
+              const Padding(
+                key: Key('google-credit'),
+                padding: EdgeInsets.fromLTRB(24, 4, 24, 8),
+                child: Align(alignment: Alignment.centerLeft, child: _GoogleMapsCredit(topPadding: 0)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One of Google's suggestions in the place sheet: a whole-row button, at
+/// least 48 dp tall, read as one thing by a screen reader.
+class _SuggestionRow extends StatelessWidget {
+  final PlaceSuggestion suggestion;
+  final VoidCallback onTap;
+  const _SuggestionRow({required this.suggestion, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final subtitle = suggestion.subtitle;
+    return Semantics(
+      button: true,
+      label: subtitle == null ? suggestion.title : '${suggestion.title}, $subtitle',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.medium),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(
+              children: [
+                const Icon(Icons.place_outlined, size: 20, color: AppColors.textMuted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(suggestion.title, style: text.bodyLarge),
+                      if (subtitle != null) Text(subtitle, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2752,12 +2985,13 @@ class _WhyChip extends StatelessWidget {
 }
 
 class _GoogleMapsCredit extends StatelessWidget {
-  const _GoogleMapsCredit();
+  final double topPadding;
+  const _GoogleMapsCredit({this.topPadding = 20});
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 20, bottom: 5),
+      padding: EdgeInsets.only(top: topPadding, bottom: 5),
       child: Semantics(
         label: 'Google Maps',
         image: true,
