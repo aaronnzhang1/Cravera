@@ -8,7 +8,7 @@
 // (it can hide or reorder places we found, never add one); open-now, the
 // radius, the restaurant check and names to leave out are set here, in code.
 
-import { enforce, type Quota } from "../_shared/quota.ts";
+import { enforce, isDailyRefusal, type Quota } from "../_shared/quota.ts";
 import {
   type Candidate,
   DEFAULT_GEMINI_MODEL,
@@ -606,7 +606,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const budget = input.budgetMs === null ? REQUEST_BUDGET_MS : Math.min(REQUEST_BUDGET_MS, Math.max(0, input.budgetMs - 1000));
   const deadline = now() + budget;
   const left = () => deadline - now();
-  const gemini: GeminiConfig | null = env.geminiKey
+  let gemini: GeminiConfig | null = env.geminiKey
     ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
 
@@ -618,10 +618,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Here: the caller's own limit, and the Gemini call that reads the craving
   // (not made when the app already did, or without Gemini).
   const given = input.understoodIntent;
-  const refused = await enforce(env.quota, req, "places-search", {
-    daily: { gemini: gemini && (input.mode === "understand" || !given) ? 1 : 0 },
-  });
-  if (refused) return refused;
+  const reads = Boolean(gemini) && (input.mode === "understand" || !given);
+  const refused = await enforce(env.quota, req, "places-search", { daily: { gemini: reads ? 1 : 0 } });
+  if (refused) {
+    // The caller's own limit, or a counter that can't be checked: that answer.
+    if (!(reads && await isDailyRefusal(refused))) return refused;
+    // Only the day's Gemini ceiling is reached (the caller was counted): this
+    // request goes on without Gemini, on the guest's own words, as when
+    // Gemini fails. Search must not stop for the day while Places has room.
+    gemini = null;
+  }
 
   // "understand" mode: only the intent, shown while the app searches. No
   // Places call; falls back to the guest's words like the full search does.

@@ -88,6 +88,19 @@ function tooMany(limit: "client" | "daily"): Response {
 }
 
 /**
+ * Whether an answer from [Quota.check] is a day's ceiling being reached, as
+ * opposed to the caller's own limit or a counter that couldn't be asked.
+ */
+export async function isDailyRefusal(refused: Response): Promise<boolean> {
+  if (refused.status !== 429) return false;
+  try {
+    return ((await refused.clone().json()) as { limit?: unknown })?.limit === "daily";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Asks the function's quota, failing closed when there is none: a function
  * that was started without one makes no upstream call.
  */
