@@ -177,16 +177,20 @@ void main() {
     test('keeps Google\'s hours only when they are well formed', () {
       final [good, bad] = PlacesService.parseResults(jsonEncode({
         'results': [
-          {...result(), 'closesAt': '2026-06-02T06:00:00Z', 'utcOffsetMinutes': -420, 'hoursToday': '11:00 AM – 11:00 PM'},
-          {...result(), 'placeId': 'fake-2', 'closesAt': 'soon', 'utcOffsetMinutes': 5000, 'hoursToday': 'x' * 61},
+          {...result(), 'closesAt': '2026-06-02T06:00:00Z', 'utcOffsetMinutes': -420, 'hoursToday': '11:00 AM – 11:00 PM', 'hoursDate': '2026-06-01', 'closesLocal': '2026-06-01T23:00'},
+          {...result(), 'placeId': 'fake-2', 'closesAt': 'soon', 'utcOffsetMinutes': 5000, 'hoursToday': 'x' * 61, 'hoursDate': 'Monday', 'closesLocal': '11 PM'},
         ],
       }));
       expect(good.closesAt, DateTime.utc(2026, 6, 2, 6));
       expect(good.utcOffsetMinutes, -420);
       expect(good.hoursToday, '11:00 AM – 11:00 PM');
+      expect(good.hoursDate, '2026-06-01');
+      expect(good.closesLocal, '2026-06-01T23:00');
       expect(bad.closesAt, isNull);
       expect(bad.utcOffsetMinutes, isNull);
       expect(bad.hoursToday, isNull);
+      expect(bad.hoursDate, isNull);
+      expect(bad.closesLocal, isNull);
     });
 
     test('keeps the photo author, and only an https author link', () {

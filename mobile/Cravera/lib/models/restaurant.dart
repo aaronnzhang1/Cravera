@@ -43,6 +43,13 @@ class Restaurant {
   /// (for example "11:00 AM – 10:00 PM" or "Open 24 hours").
   final String? hoursToday;
 
+  /// The place's own date that [hoursToday] is for ("2026-11-29").
+  final String? hoursDate;
+
+  /// [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
+  /// zone; null when the server couldn't work it out.
+  final String? closesLocal;
+
   const Restaurant({
     required this.placeId,
     required this.name,
@@ -63,6 +70,8 @@ class Restaurant {
     this.closesAt,
     this.utcOffsetMinutes,
     this.hoursToday,
+    this.hoursDate,
+    this.closesLocal,
   });
 
   /// Who to credit for the photo: [photoAuthors], or the single

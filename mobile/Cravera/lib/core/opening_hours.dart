@@ -14,63 +14,70 @@ const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /// The hours line for a place that Google says is open now.
 ///
-/// [closesAt] is Google's next closing time; [utcOffsetMinutes] is the
-/// place's own offset, so a place in another timezone shows its local time.
-/// A closing time on a later day says so ("2 AM tomorrow", "Tue 2 AM").
-/// [today] is Google's line for the place's day when it was searched at
-/// [searchedAt]; after the place's midnight it is no longer today, so it is
-/// left out. Without a closing time the label is just "Open now". A closing
-/// time already past gives no line at all: the result is stale.
+/// [closesAt] is Google's next closing time (when the pick expires);
+/// [closesLocal] is the same moment on the place's own clock
+/// ("2026-11-30T02:00"), worked out by the server from the place's time
+/// zone, so a daylight-saving change can't shift it. Without it the label
+/// gives no clock time. A closing on a later day says so ("2 AM tomorrow",
+/// "Tue 2 AM").
+///
+/// [today] is Google's line for the place's date [hoursDate]; once the
+/// place's date is past it (by [utcOffsetMinutes]), it is left out.
+/// A closing time already past gives no line at all: the result is stale.
 HoursLine? hoursLine({
   required DateTime now,
   DateTime? closesAt,
-  int? utcOffsetMinutes,
+  String? closesLocal,
+  String? hoursDate,
   String? today,
-  DateTime? searchedAt,
+  int? utcOffsetMinutes,
   bool use24h = false,
 }) {
-  final stillToday = searchedAt == null || _sameDay(placeTime(searchedAt, utcOffsetMinutes), placeTime(now, utcOffsetMinutes));
-  final todayLine = stillToday ? today : null;
+  final placeToday = _date(placeTime(now, utcOffsetMinutes));
+  final todayLine = hoursDate != null && hoursDate == placeToday ? today : null;
   if (closesAt == null) return (label: 'Open now', closesSoon: false, today: todayLine);
   final left = closesAt.difference(now);
   if (left <= Duration.zero) return null;
-  final time = _closingWhen(closesAt, now, utcOffsetMinutes, use24h);
-  if (left <= closesSoonWithin) return (label: 'Closes soon · $time', closesSoon: true, today: todayLine);
-  return (label: 'Open until $time', closesSoon: false, today: todayLine);
+  final when = _closingWhen(closesLocal, placeToday, use24h);
+  if (left <= closesSoonWithin) {
+    return (label: when == null ? 'Closes soon' : 'Closes soon · $when', closesSoon: true, today: todayLine);
+  }
+  return (label: when == null ? 'Open now' : 'Open until $when', closesSoon: false, today: todayLine);
 }
 
-/// [moment] as the place's wall-clock time (or the phone's, without an offset).
+/// [moment] as the place's wall-clock time by its current offset (or the
+/// phone's, without one). Used for the date only.
 DateTime placeTime(DateTime moment, int? utcOffsetMinutes) =>
     utcOffsetMinutes == null ? moment.toLocal() : moment.toUtc().add(Duration(minutes: utcOffsetMinutes));
 
-/// The next midnight at the place after [moment], as a real moment in time.
-DateTime nextPlaceMidnight(DateTime moment, int? utcOffsetMinutes) {
-  final local = placeTime(moment, utcOffsetMinutes);
-  final toMidnight = DateTime.utc(local.year, local.month, local.day + 1)
-      .difference(DateTime.utc(local.year, local.month, local.day, local.hour, local.minute, local.second, local.millisecond));
-  return moment.add(toMidnight);
+/// The moment the place's date [hoursDate] ends (its next midnight), by its
+/// current offset; null if either is unknown.
+DateTime? endOfPlaceDate(String? hoursDate, int? utcOffsetMinutes) {
+  final d = hoursDate == null ? null : DateTime.tryParse('${hoursDate}T00:00:00Z');
+  if (d == null || utcOffsetMinutes == null) return null;
+  return d.add(const Duration(days: 1)).subtract(Duration(minutes: utcOffsetMinutes));
 }
 
-bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+String _date(DateTime t) =>
+    '${t.year.toString().padLeft(4, '0')}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
 
-String _closingWhen(DateTime closesAt, DateTime now, int? offset, bool use24h) {
-  final close = placeTime(closesAt, offset);
-  final here = placeTime(now, offset);
-  final days = DateTime.utc(close.year, close.month, close.day).difference(DateTime.utc(here.year, here.month, here.day)).inDays;
-  final time = formatClock(closesAt, utcOffsetMinutes: offset, use24h: use24h);
+/// "11 PM", "2 AM tomorrow" or "Tue 2 AM" from the place's own clock time.
+String? _closingWhen(String? closesLocal, String placeToday, bool use24h) {
+  final close = closesLocal == null ? null : DateTime.tryParse('$closesLocal:00Z');
+  final today = DateTime.tryParse('${placeToday}T00:00:00Z');
+  if (close == null || today == null) return null;
+  final days = DateTime.utc(close.year, close.month, close.day).difference(today).inDays;
+  final time = formatWallClock(close.hour, close.minute, use24h: use24h);
   if (days <= 0) return time;
   if (days == 1) return '$time tomorrow';
   return '${_weekdays[close.weekday - 1]} $time';
 }
 
-/// [moment] as a clock time at the place: "11 PM", "11:30 PM" or "23:30".
-/// With no [utcOffsetMinutes], the phone's own timezone is used.
-String formatClock(DateTime moment, {int? utcOffsetMinutes, bool use24h = false}) {
-  final local = placeTime(moment, utcOffsetMinutes);
-  final h = local.hour;
-  final m = local.minute.toString().padLeft(2, '0');
-  if (use24h) return '${h.toString().padLeft(2, '0')}:$m';
-  final h12 = h % 12 == 0 ? 12 : h % 12;
-  final suffix = h < 12 ? 'AM' : 'PM';
-  return local.minute == 0 ? '$h12 $suffix' : '$h12:$m $suffix';
+/// A wall-clock time: "11 PM", "11:30 PM" or "23:30".
+String formatWallClock(int hour, int minute, {bool use24h = false}) {
+  final m = minute.toString().padLeft(2, '0');
+  if (use24h) return '${hour.toString().padLeft(2, '0')}:$m';
+  final h12 = hour % 12 == 0 ? 12 : hour % 12;
+  final suffix = hour < 12 ? 'AM' : 'PM';
+  return minute == 0 ? '$h12 $suffix' : '$h12:$m $suffix';
 }

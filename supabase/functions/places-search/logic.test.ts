@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildRequestBody,
+  zoneWall,
   DEFAULT_RADIUS_M,
   distanceMeters,
   handle,
@@ -316,7 +317,9 @@ test("hours: Google's next closing time, offset and today's line, by the place's
   const now = Date.parse("2026-06-01T03:00:00Z");
   const week = ["Monday: 9:00 AM – 9:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: 10:00 AM – 11:00 PM"];
   const p = { currentOpeningHours: { openNow: true, nextCloseTime: "2026-06-01T06:00:00Z", weekdayDescriptions: week }, utcOffsetMinutes: -420 };
-  assert.deepEqual(hoursOf(p, now), { closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM" });
+  assert.deepEqual(hoursOf(p, now), {
+    closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM", hoursDate: "2026-05-31", closesLocal: null,
+  }, "no time zone: no closing clock time, the date from the offset");
   assert.equal(hoursOf({ ...p, utcOffsetMinutes: 0 }, now).hoursToday, "9:00 AM – 9:00 PM", "Monday at UTC");
 });
 
@@ -352,4 +355,29 @@ test("hours: the field mask asks for them, and they reach the card data", () => 
   const close = new Date(now + 3_600_000).toISOString();
   const [r] = mapPlaces({ places: [place({ currentOpeningHours: { openNow: true, nextCloseTime: close } })] }, input, now);
   assert.equal(r.closesAt, close);
+});
+
+test("hours: across the fall daylight-saving change, the closing time is the place's real clock", () => {
+  // Sat 31 Oct 2026, 22:00 PDT (UTC-7) in Los Angeles; clocks fall back at 2 AM on Sunday.
+  const now = Date.parse("2026-11-01T05:00:00Z");
+  // Closes Sunday 3:00 AM PST (UTC-8) = 11:00 UTC. With the current -420 offset it would read 4 AM.
+  const p = {
+    currentOpeningHours: { openNow: true, nextCloseTime: "2026-11-01T11:00:00Z", weekdayDescriptions: Array(7).fill("Day: 5:00 PM – 3:00 AM") },
+    utcOffsetMinutes: -420,
+    timeZone: { id: "America/Los_Angeles" },
+  };
+  const h = hoursOf(p, now);
+  assert.equal(h.closesLocal, "2026-11-01T03:00");
+  assert.equal(h.hoursDate, "2026-10-31", "Saturday at the place");
+});
+
+test("hours: the line is for the place's date at mapping time, sent with it", () => {
+  const justBefore = Date.parse("2026-06-02T06:59:59Z"); // 23:59:59 Monday in Los Angeles (PDT)
+  const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["Monday: 9:00 AM – 2:00 AM", "Tuesday: 9:00 AM – 10:00 PM", "x", "x", "x", "x", "x"] }, timeZone: { id: "America/Los_Angeles" } };
+  assert.deepEqual([hoursOf(p, justBefore).hoursToday, hoursOf(p, justBefore).hoursDate], ["9:00 AM – 2:00 AM", "2026-06-01"]);
+  assert.deepEqual([hoursOf(p, justBefore + 2000).hoursToday, hoursOf(p, justBefore + 2000).hoursDate], ["9:00 AM – 10:00 PM", "2026-06-02"]);
+});
+
+test("hours: an unknown time zone gives no clock time rather than a guess", () => {
+  assert.equal(zoneWall(Date.now(), "Not/AZone"), null);
 });

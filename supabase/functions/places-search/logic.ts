@@ -47,6 +47,7 @@ export const FIELD_MASK = [
   "places.currentOpeningHours.nextCloseTime",
   "places.currentOpeningHours.weekdayDescriptions",
   "places.utcOffsetMinutes",
+  "places.timeZone",
 ].join(",");
 
 export const DEFAULT_RADIUS_M = 5000;
@@ -166,6 +167,13 @@ export type RestaurantResult = {
   utcOffsetMinutes: number | null;
   /** Google's hours for today at the place, without the weekday ("11:00 AM – 10:00 PM"). */
   hoursToday: string | null;
+  /** The place's own date that [hoursToday] is for ("2026-11-29"). */
+  hoursDate: string | null;
+  /**
+   * [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
+   * zone, so a daylight-saving change can't shift it. Null without a zone.
+   */
+  closesLocal: string | null;
   /** Places types, for curation only; removed before the answer is sent. */
   types?: string[];
   /**
@@ -363,21 +371,53 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
  * time if it is ahead and within a week, the place's UTC offset, and today's
  * line of Google's weekly hours (Monday first), picked by the place's own day.
  */
-export function hoursOf(p: Record<string, any>, now: number): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday"> {
+export function hoursOf(
+  p: Record<string, any>,
+  now: number,
+): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday" | "hoursDate" | "closesLocal"> {
   const hours = p?.currentOpeningHours;
   const close = typeof hours?.nextCloseTime === "string" ? Date.parse(hours.nextCloseTime) : NaN;
   const closesAt = Number.isFinite(close) && close > now && close - now <= WEEK_MS ? new Date(close).toISOString() : null;
   const offset = p?.utcOffsetMinutes;
   const utcOffsetMinutes = Number.isInteger(offset) && Math.abs(offset) <= 14 * 60 ? offset as number : null;
+  const zone = typeof p?.timeZone?.id === "string" ? p.timeZone.id : null;
+  // The place's own clock: its time zone when Google gives one (right across
+  // daylight-saving changes), else its current offset (for the date only).
+  const wall = (t: number) => zone ? zoneWall(t, zone) : utcOffsetMinutes !== null ? offsetWall(t, utcOffsetMinutes) : null;
+  const today = wall(now);
+  const closesLocal = closesAt && zone ? zoneWall(close, zone) : null;
   let hoursToday: string | null = null;
+  let hoursDate: string | null = null;
   const week = hours?.weekdayDescriptions;
-  if (utcOffsetMinutes !== null && Array.isArray(week) && week.length === 7) {
-    const day = (new Date(now + utcOffsetMinutes * 60_000).getUTCDay() + 6) % 7; // Monday = 0
+  if (today && Array.isArray(week) && week.length === 7) {
+    const [y, m, d] = today.slice(0, 10).split("-").map(Number);
+    const day = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // Monday = 0
     const line = week[day];
     const text = typeof line === "string" ? line.slice(line.indexOf(":") + 1).replace(/\s+/g, " ").trim() : "";
-    if (text.length > 0 && text.length <= 60) hoursToday = text;
+    if (text.length > 0 && text.length <= 60) {
+      hoursToday = text;
+      hoursDate = today.slice(0, 10);
+    }
   }
-  return { closesAt, utcOffsetMinutes, hoursToday };
+  return { closesAt, utcOffsetMinutes, hoursToday, hoursDate, closesLocal };
+}
+
+/** [t] on the wall clock of IANA zone [zone] ("2026-11-30T02:00"), or null for an unknown zone. */
+export function zoneWall(t: number, zone: string): string | null {
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(new Date(t)).map((x) => [x.type, x.value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  } catch {
+    return null;
+  }
+}
+
+function offsetWall(t: number, offsetMinutes: number): string {
+  return new Date(t + offsetMinutes * 60_000).toISOString().slice(0, 16);
 }
 
 /** Google text of a localized-text field ({ text }), whitespace collapsed, cut to [max]. */

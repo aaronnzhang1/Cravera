@@ -468,6 +468,8 @@ class PlacesService {
         closesAt: _time(item['closesAt']),
         utcOffsetMinutes: _offset(item['utcOffsetMinutes']),
         hoursToday: _shortText(item['hoursToday']),
+        hoursDate: _pattern(item['hoursDate'], _dateOnly),
+        closesLocal: _pattern(item['closesLocal'], _wallTime),
       ));
     }
     // Rows that all fail mean the response changed shape: that is a server
@@ -579,6 +581,12 @@ class PlacesService {
     final m = _int(v);
     return m != null && m.abs() <= 14 * 60 ? m : null;
   }
+
+  static final _dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+  static final _wallTime = RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$');
+
+  /// [v] when it is a string matching [format] exactly, else null.
+  static String? _pattern(Object? v, RegExp format) => v is String && format.hasMatch(v) ? v : null;
 
   /// A short single line of display text (at most 60 characters), or null.
   static String? _shortText(Object? v) {

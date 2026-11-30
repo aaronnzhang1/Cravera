@@ -212,9 +212,13 @@ void main() {
 
   testWidgets("hours wrap at 2x text on a small phone: both service windows stay whole", (tester) async {
     const split = '11:30 AM – 2:30 PM, 5:00 – 9:30 PM';
+    // A place on UTC, closing in 3 hours; its clock time and date as the server sends them.
+    final nowUtc = DateTime.now().toUtc();
+    final closes = nowUtc.add(const Duration(hours: 3));
     final hours = Restaurant(
       placeId: 'h', name: 'Test Split House', latitude: 10.001, longitude: 20.001,
-      closesAt: DateTime.now().add(const Duration(hours: 3)), utcOffsetMinutes: 0, hoursToday: split,
+      closesAt: closes, closesLocal: closes.toIso8601String().substring(0, 16), utcOffsetMinutes: 0,
+      hoursToday: split, hoursDate: nowUtc.toIso8601String().substring(0, 10),
     );
     await _card(tester, (_) => null, results: [hours]);
     tester.view.physicalSize = const Size(320, 568);
