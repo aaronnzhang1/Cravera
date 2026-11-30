@@ -30,25 +30,21 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - **Search anywhere.** "smashburgers in LA" from San Francisco finds nothing: the search is a hard box around the location chip (`logic.ts`, `locationRestriction`) and the intent prompt drops a named city (`gemini.ts`). The maintainer wants to browse places in another area from home. Checked live: plain "smashburgers" returns 20 places in San Francisco, so only the named area fails.
 - **Deeper understanding.** The maintainer wants Cravera to read a craving "like a waiter" (what was meant, not only what was said), beyond simple prompts, and to browse several places, including ones seen on TikTok. Cravera has no TikTok data and restaurant facts stay Google's, so "seen on TikTok" can only mean searching a place by name.
 - **Cravera's take is too generic** (TASK-008). Both picks seen in the app on 2026-11-29 showed the template sentence ("Here's a … restaurant where you can eat in…"), which is the fallback when the AI take fails or is rejected: find out why first (function logs). Wanted: an answer to the craving, for example that reviewers mention the mango sticky rice asked for, still only from that place's Google data (ADR 0005).
-- **Swipe feedback.** Mid-swipe, "Let's go" / "Not this" look too dull: make the direction obvious. PR B of step 3.
-- **A new craving from the card.** Once the card is scrolled, "New craving" is out of reach and only the refine chips remain. Keep it in reach. PR B of step 3.
 
 ## Data integrity
 
 - `profiles` (#35, round 3) and `saved_places` notes (TASK-004 part 1, round 4): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
+- Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` only the link did this, since phone Back closed the app; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 
 ## App and UI (TASK-UI-5 part 2; each item's PR or reason is in [the plan](plans/v0.4-execution.md), step 3)
 
-- After "New craving", Home's field keeps the old search text, so new typing lands inside it.
-- Sign-up and sign-in have no Back for a guest, and Android Back from them closes the app and drops the guest session (seen 2026-11-29). PR B.
-- Guest Profile shows a red "Sign Out"; the nav bar's active tab differs only by colour. PR B.
-- At 2x text, the faint drifting cards pass behind some text.
 - The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
+- Keyboard: Tab forward does not scroll a page up to a link that is above the view (Flutter reveals downward on Tab, upward on Shift+Tab), so focus can land out of sight on the scrolled card (#57).
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.
 - The typed place is the phone's first geocoder match, never shown (the chip repeats the typed words). PR C shows the matched address; TASK-009a adds Google's suggestions.
-- No craving is known that makes the live server answer `matched: false` with places, so the closest-places chat is proven by tests only until one turns up.
+- "kangaroo steak" (San Francisco) makes the live server answer `matched: false` with places: use it to see the closest-places chat. The places it lists (bars, a sandwich chain) show how weak "closest" is today: part of the search work below.
 
 ## Platform facts
 

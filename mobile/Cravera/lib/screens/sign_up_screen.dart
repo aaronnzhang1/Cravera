@@ -7,6 +7,7 @@ import '../core/session.dart';
 import '../services/auth_service.dart';
 import '../widgets/cravera_background.dart';
 import '../widgets/cravera_logo.dart';
+import '../widgets/guest_back.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -59,7 +60,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GuestBack(
+      child: Scaffold(
       body: CraveraBackground(
         child: SafeArea(
           child: Center(
@@ -101,7 +103,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: () => context.go(AppRoutes.signIn),
+                      // Keeps a guest's way back, like the link below.
+                      onPressed: () => GuestBack.swap(context, AppRoutes.signIn),
                       child: const Text('Go to sign in'),
                     ),
                   ] else ...[
@@ -161,7 +164,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   ],
                   const SizedBox(height: 10),
                   TextButton(
-                    onPressed: () => context.go(AppRoutes.signIn),
+                    onPressed: () => GuestBack.swap(context, AppRoutes.signIn),
                                         child: const Text('Already have an account? Sign in'),
                   ),
                 ],
@@ -170,6 +173,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

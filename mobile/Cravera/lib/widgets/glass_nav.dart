@@ -15,11 +15,13 @@ class GlassNav extends StatefulWidget {
 
   const GlassNav({super.key, required this.currentIndex, required this.onTap});
 
+  /// Outlined while idle, filled when selected, so the current tab is told
+  /// by shape as well as by colour (TASK-UI-5).
   static const _items = [
-    (Icons.home_rounded, 'Home'),
-    (Icons.bookmark_rounded, 'Saved'),
-    (Icons.group_rounded, 'Friends'),
-    (Icons.person_rounded, 'Profile'),
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
+    (Icons.bookmark_border_rounded, Icons.bookmark_rounded, 'Saved'),
+    (Icons.group_outlined, Icons.group_rounded, 'Friends'),
+    (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
   ];
 
   @override
@@ -100,8 +102,8 @@ class _GlassNavState extends State<GlassNav> with SingleTickerProviderStateMixin
                             for (var i = 0; i < GlassNav._items.length; i++)
                               Expanded(
                                 child: _NavItem(
-                                  icon: GlassNav._items[i].$1,
-                                  label: GlassNav._items[i].$2,
+                                  icon: widget.currentIndex == i ? GlassNav._items[i].$2 : GlassNav._items[i].$1,
+                                  label: GlassNav._items[i].$3,
                                   // Light up as the lens arrives, not after it lands.
                                   glow: (1 - (_position - i).abs()).clamp(0.0, 1.0),
                                   selected: widget.currentIndex == i,

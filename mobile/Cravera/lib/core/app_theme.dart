@@ -38,6 +38,10 @@ class AppTheme {
           borderSide: BorderSide(color: color, width: width),
         );
 
+    // Dialogs, sheets and chips share the glass look (TASK-UI-5): the glass
+    // fill over the cream background, with the same faint edge as Glass.
+    final glassSolid = Color.alphaBlend(AppColors.glassBase, AppColors.background);
+
     return base.copyWith(
       scaffoldBackgroundColor: AppColors.background,
       colorScheme: const ColorScheme.light(
@@ -71,13 +75,20 @@ class AppTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.surface2,
+        backgroundColor: glassSolid,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.large)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.large),
+          side: const BorderSide(color: AppColors.glassEdge),
+        ),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.surface2,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: glassSolid,
         surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.large)),
+          side: BorderSide(color: AppColors.glassEdge),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -117,8 +128,8 @@ class AppTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: AppColors.surface2,
-        side: const BorderSide(color: AppColors.border),
+        backgroundColor: glassSolid,
+        side: const BorderSide(color: AppColors.glassEdge),
         shape: const StadiumBorder(),
         labelStyle: GoogleFonts.outfit(color: AppColors.textPrimary, fontWeight: FontWeight.w500),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
