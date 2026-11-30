@@ -187,6 +187,9 @@ const TAKE_SYSTEM_NO_CRAVING = TAKE_SYSTEM
 const MENTIONS_CRAVING =
   /\byour crav|\b(?:just |exactly )?what you(?:'re| are| were)? (?:looking for|want|wanted|need|needed|asked for|had in mind|were after)\b|\byou (?:asked for|wanted|requested)\b|\byour (?:request|wish)\b|\b(?:match(?:es)?|fits?|suits?) your\b|\bperfect (?:match|fit) for you\b/i;
 
+/** With less time than this left, Gemini isn't asked: the template take is used. */
+export const MIN_TAKE_MS = 500;
+
 /** Asks Gemini for the take; every part is checked, and any failure falls back. */
 export async function explain(
   config: GeminiConfig | null,
@@ -195,7 +198,7 @@ export async function explain(
   timeoutMs: number,
 ): Promise<{ take: Take; why: Fact[]; reviewOrder: unknown }> {
   const fallback = { take: { text: templateTake(d, input), source: "template" as const }, why: [] as Fact[], reviewOrder: null };
-  if (!config || timeoutMs < 500) return fallback;
+  if (!config || timeoutMs < MIN_TAKE_MS) return fallback;
   const place = {
     type: d.typeName,
     description: d.editorialSummary,

@@ -1002,3 +1002,37 @@ test("Closer from a card under 500 m searches only that close", async () => {
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
   assert.ok(halfHeightM > 100 && halfHeightM < 110, String(halfHeightM));
 });
+
+// Rate limits (v0.4 step 2): the judge's Gemini call is charged just before it is made.
+test("the judge is charged one Gemini call, to the day's ceiling only", async () => {
+  const mine = allowAll();
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [place("a"), place("b")] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ judgements: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "partial" }] })],
+  );
+  const res = await handle(request({ query: "protein bowl", ...here }), { ...env, quota: mine }, g.fn);
+  assert.equal(res.status, 200);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [
+    { daily: { gemini: 1 } },
+    { clientCost: 0, daily: { "places.searchText": 2 } },
+    { clientCost: 0, daily: { gemini: 1 } },
+  ]);
+  assert.equal(g.geminiCalls().length, 2);
+});
+
+test("the day's Gemini ceiling reached before the judge (or its counter down): no judge call, and the places still come", async () => {
+  for (const status of [429, 503]) {
+    let asked = 0;
+    // The first Gemini charge (reading the craving) is allowed, the judge's is not.
+    const judgeRefused = {
+      check: (_req: Request, _fn: string, charges: { clientCost?: number; daily: Record<string, number | undefined> }) =>
+        Promise.resolve(charges.daily.gemini && charges.clientCost === 0 && ++asked ? new Response("{}", { status }) : null),
+    };
+    const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer(gymIntent)]);
+    const res = await handle(request({ query: "protein bowl", ...here }), { ...env, quota: judgeRefused }, g.fn);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).results.length, 2);
+    assert.equal(g.geminiCalls().length, 1, "only the call that read the craving");
+    assert.equal(asked, 1);
+  }
+});

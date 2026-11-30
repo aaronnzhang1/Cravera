@@ -183,16 +183,45 @@ test("over the limit, or the counter can't be checked: that answer, and neither 
   assert.equal(res.status, 503, "a function started without a quota calls nothing");
 });
 
-test("details are charged as one Places lookup, plus one Gemini call when Gemini is set up", async () => {
+test("details are charged one Places lookup with the caller, then one Gemini call just before it is made", async () => {
   const mine = allowAll();
   await handle(request({ placeId: "../etc" }), { ...env, quota: mine }, mustNotFetch);
   await handle(request({ placeId: PLACE }, {}), { ...env, quota: mine }, mustNotFetch);
   assert.equal(mine.asked.length, 0, "a refused request spends nothing");
+
+  // Places fails: Gemini is never reached, so never charged.
   const down = async () => new Response("", { status: 500 });
-  await handle(request({ placeId: PLACE }), { ...env, quota: mine }, down);
   await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: mine }, down);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [{ daily: { "places.getPlace": 1 } }]);
+
+  // Places answers: without Gemini set up nothing more is charged; with it, one Gemini call.
+  const placesOnly = async (url: string) =>
+    url.includes("places.googleapis.com") ? new Response(JSON.stringify({ id: PLACE })) : new Response("", { status: 500 });
+  mine.asked.length = 0;
+  await handle(request({ placeId: PLACE }), { ...env, quota: mine }, placesOnly);
+  await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: mine }, placesOnly);
   assert.deepEqual(mine.asked.map((a) => a.charges), [
-    { daily: { "places.getPlace": 1, gemini: 0 } },
-    { daily: { "places.getPlace": 1, gemini: 1 } },
+    { daily: { "places.getPlace": 1 } },
+    { daily: { "places.getPlace": 1 } },
+    { clientCost: 0, daily: { gemini: 1 } },
   ]);
+});
+
+test("the day's Gemini ceiling reached (or its counter down): details still come, with the template take and no Gemini call", async () => {
+  for (const status of [429, 503]) {
+    const urls: string[] = [];
+    const fetchFn = async (url: string) => {
+      urls.push(url);
+      if (url.includes("places.googleapis.com")) return new Response(JSON.stringify({ id: PLACE }));
+      throw new Error("Gemini must not be called");
+    };
+    const noGemini = {
+      check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) =>
+        Promise.resolve(charges.daily.gemini ? new Response("{}", { status }) : null),
+    };
+    const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: noGemini }, fetchFn);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).take.source, "template");
+    assert.equal(urls.length, 1);
+  }
 });

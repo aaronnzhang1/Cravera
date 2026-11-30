@@ -2,8 +2,9 @@
 //
 // Every function asks here before its first Google or Gemini call:
 //   1. the caller's own limit for that function (ten-minute windows), then
-//   2. the day's ceiling for each Google API the request may call.
-// Refused: 429, and no upstream call is made. If the counter can't be
+//   2. the day's ceiling for each Google API it is about to call.
+// A function asks again, for the ceiling only, before a later call to another
+// API. Refused: 429, and that upstream call is not made. If the counter can't be
 // checked (not configured, database down, slow), nothing is called either:
 // 503, and the app offers "Try again". The counting is one database function,
 // public.consume_quota, which only the service role may call.
@@ -34,8 +35,8 @@ export const CLIENT_LIMITS: Record<FunctionName, number> = {
 /**
  * Calls a day, for everyone together, per Google API. Each sits below
  * Google's own quota for that API (250 a day while testing, BACKLOG.md), so
- * Cravera refuses calmly before Google does. A request is charged the most
- * calls it could make, so the count is never under the real number.
+ * Cravera refuses calmly before Google does. Calls are charged as they are
+ * about to be made, so the count is never under the real number.
  */
 export const DAILY_LIMITS: Record<DailyBucket, number> = {
   "places.searchText": 225,
@@ -50,9 +51,12 @@ export const DAILY_TIMEZONE = "America/Los_Angeles";
 const RPC_TIMEOUT_MS = 1500;
 
 export interface Charges {
-  /** Units against the caller's own limit; 1 unless a request is worth more. */
+  /**
+   * Units against the caller's own limit: 1 unless the request is worth more,
+   * 0 when it was already counted (a later check in the same request).
+   */
   clientCost?: number;
-  /** The most calls this request could make to each API. */
+  /** The calls about to be made to each API. */
   daily: Partial<Record<DailyBucket, number>>;
 }
 
@@ -168,27 +172,6 @@ export function createQuota(env: QuotaEnv, fetchFn: FetchFn): Quota {
   const base = env.supabaseUrl?.replace(/\/+$/, "");
   const salt = env.salt;
 
-  // True: counted. False: over the limit. Null: couldn't be checked.
-  const consume = async (bucket: string, key: string, limit: number, windowSeconds: number, cost: number, timezone: string): Promise<boolean | null> => {
-    try {
-      const res = await fetchFn(`${base}/rest/v1/rpc/consume_quota`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", apikey: secret!, Authorization: `Bearer ${secret}` },
-        body: JSON.stringify({ p_bucket: bucket, p_key: key, p_limit: limit, p_window_seconds: windowSeconds, p_cost: cost, p_timezone: timezone }),
-        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        console.error("quota: counter status", res.status);
-        return null;
-      }
-      const answer: unknown = await res.json();
-      return typeof answer === "boolean" ? answer : null;
-    } catch (e) {
-      console.error("quota: counter failed", (e as Error)?.name);
-      return null;
-    }
-  };
-
   return {
     async check(req, fn, charges) {
       // A 16-character minimum keeps a forgotten or placeholder salt from passing.
@@ -197,31 +180,58 @@ export function createQuota(env: QuotaEnv, fetchFn: FetchFn): Quota {
         return unavailable();
       }
       const clientCost = charges.clientCost ?? 1;
-      const daily = (Object.entries(charges.daily) as [DailyBucket, number][]).filter(([, cost]) => cost > 0);
-      if (!Number.isInteger(clientCost) || clientCost < 1 || daily.some(([, cost]) => !Number.isInteger(cost))) {
+      const daily = (Object.entries(charges.daily) as [DailyBucket, number][]).filter(([, cost]) => cost !== 0);
+      const whole = (n: number) => Number.isInteger(n) && n >= 0;
+      // A check that charges nothing would be a way around the limits.
+      if (!whole(clientCost) || daily.some(([, cost]) => !whole(cost)) || (clientCost === 0 && daily.length === 0)) {
         console.error(`${fn}: bad quota charges`);
         return unavailable();
       }
 
-      // The caller's own limit first: someone over it must not be able to
-      // spend the ceiling everyone shares.
-      const caller = await hashedCaller(callerAddress(req), salt);
-      const own = await consume(`${fn}:client`, caller, CLIENT_LIMITS[fn], CLIENT_WINDOW_SECONDS, clientCost, "UTC");
-      if (own === null) return unavailable();
-      if (!own) {
-        console.log(`${fn}: refused, caller limit`);
-        return tooMany("client");
+      // One call: the caller's own limit first (someone over it must not be
+      // able to spend what everyone shares), then the day's ceilings, all or
+      // nothing (a refused request must not use up another ceiling).
+      const own = clientCost === 0 ? null : {
+        bucket: `${fn}:client`,
+        key: await hashedCaller(callerAddress(req), salt),
+        limit: CLIENT_LIMITS[fn],
+        window_seconds: CLIENT_WINDOW_SECONDS,
+        cost: clientCost,
+      };
+      const shared = daily.map(([bucket, cost]) => ({
+        bucket: `${bucket}:day`,
+        limit: DAILY_LIMITS[bucket],
+        window_seconds: 86400,
+        cost,
+        timezone: DAILY_TIMEZONE,
+      }));
+      let answer: unknown;
+      try {
+        const res = await fetchFn(`${base}/rest/v1/rpc/consume_quota`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", apikey: secret, Authorization: `Bearer ${secret}` },
+          body: JSON.stringify({ p_own: own, p_shared: shared }),
+          signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          console.error("quota: counter status", res.status);
+          return unavailable();
+        }
+        answer = await res.json();
+      } catch (e) {
+        console.error("quota: counter failed", (e as Error)?.name);
+        return unavailable();
       }
-
-      const ceilings = await Promise.all(
-        daily.map(([bucket, cost]) => consume(`${bucket}:day`, "", DAILY_LIMITS[bucket], 86400, cost, DAILY_TIMEZONE)),
-      );
-      if (ceilings.includes(null)) return unavailable();
-      if (ceilings.includes(false)) {
-        console.log(`${fn}: refused, daily ceiling`, daily.filter((_, i) => ceilings[i] === false).map(([bucket]) => bucket).join(","));
-        return tooMany("daily");
+      // Only an explicit yes lets a request through.
+      const a = (typeof answer === "object" && answer !== null ? answer : {}) as { ok?: unknown; bucket?: unknown };
+      if (a.ok === true) return null;
+      if (a.ok !== false || typeof a.bucket !== "string") {
+        console.error("quota: unexpected counter answer");
+        return unavailable();
       }
-      return null;
+      const limit = own !== null && a.bucket === own.bucket ? "client" : "daily";
+      console.log(`${fn}: refused,`, limit === "client" ? "caller limit" : `daily ceiling ${shared.some((c) => c.bucket === a.bucket) ? a.bucket : "?"}`);
+      return tooMany(limit);
     },
   };
 }

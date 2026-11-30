@@ -9,7 +9,7 @@
 
 ## Decision
 
-Before its first Google or Gemini call, each function asks one database function, `public.consume_quota`, through `_shared/quota.ts`:
+Before each Google or Gemini call, a function asks one database function, `public.consume_quota`, through `_shared/quota.ts`:
 
 1. **The caller's own limit**, per function, in ten-minute windows: 60 requests for `places-search` (30 searches: the app sends "understand", then "search"), 60 for `place-details`, 120 for `place-photo`, 150 place lookups for `saved-places`.
 2. **A ceiling per Google API per day**, for everyone together: 225 each for Text Search, Place Details and Place Photo (Google's own quota is 250 a day while testing), 1,000 for Gemini. The day is Pacific time, as Google's quotas are.
@@ -17,14 +17,15 @@ Before its first Google or Gemini call, each function asks one database function
 Over a limit: `429`, with `limit: "client"` or `"daily"`, and nothing upstream is called. The app says "wait a few minutes" or "try again tomorrow".
 
 - **Fail closed.** No salt, no secret key, the database down, slow (1.5 s) or answering anything but `true`/`false`: `503`, and nothing upstream is called. A function started without a quota at all does the same.
-- **The caller's limit is checked first**, so someone over their own limit can't spend the ceiling everyone shares.
-- **A request is charged the most calls it could make** (a search: 2 Text Search calls and up to 2 Gemini calls), once, up front. The count is never under Google's; it can be over, so a ceiling can be reached a little early.
+- **The caller's limit is counted first**, so someone over their own limit can't spend the ceiling everyone shares. **The ceilings named in one check are all or nothing**, so a refused request can't use up another API's ceiling. Both happen inside the one database call.
+- **A call is charged just before it is made**, so a request that calls nothing spends nothing (no time left, an invalid request, an answer known without Google). A search asks up to three times: the caller with the Gemini call that reads the craving; then Text Search, where it reserves both calls it may make (one for Cheaper / Closer); then Gemini again for the judge. The count is never under Google's; it can be a little over (a reserved second call that wasn't needed).
+- **When Gemini's ceiling is reached mid-request, the request goes on without Gemini** (no judge; the template take on a card), as it already does when Gemini fails. When a search can't start (the caller's limit, or the first ceiling), it is refused.
 - **Who the caller is:** a keyed hash (HMAC-SHA256 with the secret `RATE_LIMIT_SALT`) of the network address the platform reports. IPv6 is counted by its /64. The address itself is never stored or logged. A value that isn't an address shares one "unknown" count.
 - **Only the service role may count.** `consume_quota` is in `public` because the Data API must reach it, so it refuses every role but `service_role` in its first statement and runs with the caller's rights; the table has row level security, no policy and no grant for `anon` or `authenticated`. Execute is deliberately not revoked: calling a function whose execute is revoked crashes supabase/postgres 17.6.1.111 (BACKLOG.md, platform facts), and this function is reachable from outside.
 
 ## Alternatives
 
-- **Count each upstream call as it happens:** exact, but a database round trip before every Google call and a refusal in the middle of a search. Rejected for now.
+- **Charge a whole request up front, for the most calls it could make:** one round trip, but a caller could then spend the shared Text Search ceiling with requests that never reach Google (review round 1 on #59). Rejected.
 - **Supabase's or Cloudflare's own rate limiting:** not available for Edge Functions on this plan, and it can't know a request's cost in Google calls.
 - **Revoke execute and rely on privileges alone:** the usual way, ruled out by the crash above.
 

@@ -461,26 +461,55 @@ test("over the limit, or the counter can't be checked: that answer, and neither 
   }
 });
 
-test("a search is charged the most calls it could make; a refused request spends nothing", async () => {
+test("each call is charged just before it is made; a request that calls nothing spends nothing", async () => {
   const mine = allowAll();
   const down = async () => new Response("", { status: 500 });
-  await handle(request({ query: "", ...here }), { ...env, quota: mine }, mustNotFetch);
-  await handle(request({ query: "ramen", ...here }, {}), { ...env, quota: mine }, mustNotFetch);
-  assert.equal(mine.asked.length, 0);
-
-  const withGemini = { ...env, geminiKey: "fake-gemini-key", quota: mine };
+  const charged = async (body: Record<string, unknown>, gemini: boolean, fetchFn = down) => {
+    mine.asked.length = 0;
+    const res = await handle(request(body), { ...env, ...(gemini ? { geminiKey: "fake-gemini-key" } : {}), quota: mine }, fetchFn);
+    assert.ok(mine.asked.every((a) => a.fn === "places-search"));
+    return { status: res.status, charges: mine.asked.map((a) => a.charges) };
+  };
+  const search = { query: "ramen", ...here };
   const intent = { textQuery: "ramen", priceLevels: [], cuisines: ["ramen"] };
-  await handle(request({ query: "ramen", ...here }), { ...env, quota: mine }, down);
-  await handle(request({ query: "ramen", ...here }), withGemini, down);
-  await handle(request({ query: "ramen", ...here, mode: "understand" }), withGemini, down);
-  await handle(request({ query: "ramen", ...here, intent, intentUnderstood: true }), withGemini, down);
-  await handle(request({ query: "ramen", ...here, intent, intentUnderstood: false }), withGemini, down);
-  assert.deepEqual(mine.asked.map((a) => a.charges.daily), [
-    { "places.searchText": 2, gemini: 0 },
-    { "places.searchText": 2, gemini: 2 },
-    { gemini: 1 },
-    { "places.searchText": 2, gemini: 1 },
-    { "places.searchText": 2, gemini: 0 },
-  ]);
-  assert.ok(mine.asked.every((a) => a.fn === "places-search" && a.charges.clientCost === undefined));
+  const caller = (gemini: 0 | 1) => ({ daily: { gemini } });
+  const textSearch = (calls: 1 | 2) => ({ clientCost: 0, daily: { "places.searchText": calls } });
+
+  // Refused before any call: not a valid request, no key, or no time left at all.
+  assert.deepEqual((await charged({ query: "", ...here }, true, mustNotFetch)).charges, []);
+  mine.asked.length = 0;
+  await handle(request(search, {}), { ...env, quota: mine }, mustNotFetch);
+  assert.equal(mine.asked.length, 0);
+  const expired = await charged({ ...search, budgetMs: 1000, intent, intentUnderstood: false }, true, mustNotFetch);
+  assert.deepEqual(expired, { status: 502, charges: [] }, "a search with no time left calls nothing and spends nothing");
+  assert.deepEqual((await charged({ ...search, budgetMs: 400, mode: "understand" }, true, mustNotFetch)).charges, []);
+
+  // A search: the caller (with the Gemini call that reads the craving, when one is made), then both Places calls it may make.
+  assert.deepEqual((await charged(search, false)).charges, [caller(0), textSearch(2)]);
+  assert.deepEqual((await charged(search, true)).charges, [caller(1), textSearch(2)]);
+  assert.deepEqual((await charged({ ...search, mode: "understand" }, true)).charges, [caller(1)], "understand-only never touches Text Search");
+  assert.deepEqual((await charged({ ...search, intent, intentUnderstood: true }, true)).charges, [caller(0), textSearch(2)], "the app already read the craving");
+  // Cheaper / Closer make one Places call at most, or none when the answer is known without one.
+  assert.deepEqual((await charged({ ...search, intent, than: { distanceMeters: 500 } }, false)).charges, [caller(0), textSearch(1)]);
+  assert.deepEqual((await charged({ ...search, intent, than: { priceLevel: 2 } }, false)).charges, [caller(0), textSearch(1)]);
+  const free = await charged({ ...search, intent, than: { priceLevel: 0 } }, false, mustNotFetch);
+  assert.deepEqual(free, { status: 200, charges: [caller(0)] }, "nothing is cheaper than free: no Places call, no Text Search charge");
+  const here0 = await charged({ ...search, intent, than: { distanceMeters: 0 } }, false, mustNotFetch);
+  assert.deepEqual(here0, { status: 200, charges: [caller(0)] }, "nothing is closer than 0 m: the same");
+});
+
+test("the day's Text Search ceiling reached: 429 before Places is called, after the craving was read", async () => {
+  const urls: string[] = [];
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    if (url.includes("places.googleapis.com")) throw new Error("Places must not be called");
+    return new Response("", { status: 500 });
+  };
+  const noTextSearch = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) =>
+      Promise.resolve(charges.daily["places.searchText"] ? new Response(JSON.stringify({ limit: "daily" }), { status: 429 }) : null),
+  };
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, geminiKey: "fake-gemini-key", quota: noTextSearch }, fetchFn);
+  assert.equal(res.status, 429);
+  assert.equal(urls.length, 1, "only the Gemini call that was paid for");
 });

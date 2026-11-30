@@ -591,14 +591,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
 
-  // Rate limits, before any Google or Gemini call. Charged the most calls
-  // this request could make: "understand" is one Gemini call; a search is at
-  // most 2 Places calls, plus Gemini to understand (unless the app already
-  // did) and to judge (only an understood intent is judged).
+  // No time for any call (the app is about to stop waiting): nothing is
+  // called, so nothing is counted.
+  if (left() <= 0) return json(502, { error: "Search failed. Try again." });
+
+  // Rate limits (_shared/quota.ts), each just before the call it pays for.
+  // Here: the caller's own limit, and the Gemini call that reads the craving
+  // (not made when the app already did, or without Gemini).
   const given = input.understoodIntent;
-  const geminiCalls = !gemini ? 0 : input.mode === "understand" ? 1 : given ? (input.intentUnderstood ? 1 : 0) : 2;
   const refused = await enforce(env.quota, req, "places-search", {
-    daily: input.mode === "understand" ? { gemini: geminiCalls } : { "places.searchText": 2, gemini: geminiCalls },
+    daily: { gemini: gemini && (input.mode === "understand" || !given) ? 1 : 0 },
   });
   if (refused) return refused;
 
@@ -670,8 +672,19 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // A priced search leaves time for the relaxed retry it may need.
   // The same reserve with or without Cheaper/Closer, so they never make a
   // call the plain search wouldn't (the retry itself stays off for them).
-  const firstTimeout = Math.min(UPSTREAM_TIMEOUT_MS, priced ? left() - MIN_RETRY_MS : left());
-  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout, priced);
+  const firstTimeout = () => Math.min(UPSTREAM_TIMEOUT_MS, priced ? left() - MIN_RETRY_MS : left());
+  // No time left for Places: it isn't called, so it isn't counted.
+  if (firstTimeout() <= 0) return json(502, { error: "Search failed. Try again." });
+  // The day's Text Search ceiling, now that Places is about to be called:
+  // both calls this search may make (the relaxed-price retry or the extra
+  // search), or the one a Cheaper / Closer search makes. The caller was
+  // already counted above.
+  const refusedSearch = await enforce(env.quota, req, "places-search", {
+    clientCost: 0,
+    daily: { "places.searchText": relativeTo === null ? 2 : 1 },
+  });
+  if (refusedSearch) return refusedSearch;
+  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout(), priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";
   // Only Google's own empty answer counts, not places our filters dropped
@@ -769,7 +782,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    sees Places data (and Google's own summaries and review snippets)
   //    under refs we choose, and returns a fit and an order. It can hide a
   //    place ("none") or reorder, never add one; if it fails, code order stays.
-  if (gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS) {
+  //    Refused by the day's Gemini ceiling (or the counter can't be checked):
+  //    no Gemini call, and the search goes on as when the judge fails.
+  const mayJudge = gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS &&
+    (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
+  if (gemini && mayJudge) {
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,

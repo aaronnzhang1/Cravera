@@ -22,47 +22,52 @@ function request(headers: Record<string, string> = { "x-forwarded-for": "192.0.2
   return new Request("http://localhost/places-search", { method: "POST", headers });
 }
 
-type Call = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
+type Body = { p_own: Record<string, unknown> | null; p_shared: Record<string, unknown>[] };
+type Call = { url: string; headers: Record<string, string>; body: Body };
 
 /** A fake database: `answer` decides each consume_quota call. */
-function fakeDb(answer: (body: Record<string, unknown>) => Response | Error | Promise<Response>) {
+function fakeDb(answer: (body: Body) => Response | Error) {
   const calls: Call[] = [];
   const fn = async (url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body));
+    const body = JSON.parse(String(init.body)) as Body;
     calls.push({ url, headers: init.headers as Record<string, string>, body });
-    const out = await answer(body);
+    const out = answer(body);
     if (out instanceof Error) throw out;
     return out;
   };
   return { fn, calls };
 }
 
-const yes = () => new Response("true", { status: 200 });
-const no = () => new Response("false", { status: 200 });
+const yes = () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+const no = (bucket: string) => () => new Response(JSON.stringify({ ok: false, bucket }), { status: 200 });
 
-test("allowed: the caller's limit, then each day's ceiling, all through consume_quota as the service role", async () => {
+test("allowed: one call to consume_quota as the service role, the caller's limit and each day's ceiling in it", async () => {
   const db = fakeDb(yes);
   const refused = await createQuota(env, db.fn).check(request(), "places-search", { daily: { "places.searchText": 2, gemini: 1 } });
   assert.equal(refused, null);
-  assert.equal(db.calls.length, 3);
-  for (const c of db.calls) {
-    assert.equal(c.url, "http://db.test/rest/v1/rpc/consume_quota");
-    assert.equal(c.headers.apikey, "sb_secret_test");
-    assert.equal(c.headers.Authorization, "Bearer sb_secret_test");
-  }
-  const [own, ...ceilings] = db.calls.map((c) => c.body);
-  assert.deepEqual(own, {
-    p_bucket: "places-search:client",
-    p_key: await hashedCaller("192.0.2.7", SALT),
-    p_limit: CLIENT_LIMITS["places-search"],
-    p_window_seconds: CLIENT_WINDOW_SECONDS,
-    p_cost: 1,
-    p_timezone: "UTC",
+  assert.equal(db.calls.length, 1);
+  const [call] = db.calls;
+  assert.equal(call.url, "http://db.test/rest/v1/rpc/consume_quota");
+  assert.equal(call.headers.apikey, "sb_secret_test");
+  assert.equal(call.headers.Authorization, "Bearer sb_secret_test");
+  assert.deepEqual(call.body.p_own, {
+    bucket: "places-search:client",
+    key: await hashedCaller("192.0.2.7", SALT),
+    limit: CLIENT_LIMITS["places-search"],
+    window_seconds: CLIENT_WINDOW_SECONDS,
+    cost: 1,
   });
-  assert.deepEqual(ceilings, [
-    { p_bucket: "places.searchText:day", p_key: "", p_limit: DAILY_LIMITS["places.searchText"], p_window_seconds: 86400, p_cost: 2, p_timezone: DAILY_TIMEZONE },
-    { p_bucket: "gemini:day", p_key: "", p_limit: DAILY_LIMITS.gemini, p_window_seconds: 86400, p_cost: 1, p_timezone: DAILY_TIMEZONE },
+  assert.deepEqual(call.body.p_shared, [
+    { bucket: "places.searchText:day", limit: DAILY_LIMITS["places.searchText"], window_seconds: 86400, cost: 2, timezone: DAILY_TIMEZONE },
+    { bucket: "gemini:day", limit: DAILY_LIMITS.gemini, window_seconds: 86400, cost: 1, timezone: DAILY_TIMEZONE },
   ]);
+});
+
+test("a later check in the same request charges the ceiling only, not the caller again", async () => {
+  const db = fakeDb(yes);
+  assert.equal(await createQuota(env, db.fn).check(request(), "places-search", { clientCost: 0, daily: { gemini: 1 } }), null);
+  assert.equal(db.calls[0].body.p_own, null);
+  assert.equal(db.calls[0].body.p_shared.length, 1);
 });
 
 test("the address itself never leaves the function: only its keyed hash", async () => {
@@ -70,48 +75,50 @@ test("the address itself never leaves the function: only its keyed hash", async 
   await createQuota(env, db.fn).check(request({ "x-forwarded-for": "192.0.2.7" }), "place-photo", { daily: { "places.getPhoto": 1 } });
   const sent = JSON.stringify(db.calls);
   assert.ok(!sent.includes("192.0.2.7"));
-  const key = db.calls[0].body.p_key as string;
+  const key = db.calls[0].body.p_own?.key as string;
   assert.match(key, /^[0-9a-f]{32}$/);
   assert.notEqual(key, await hashedCaller("192.0.2.7", "another-salt-0123456789"), "the hash depends on the secret salt");
   assert.notEqual(key, await hashedCaller("192.0.2.8", SALT), "and on the address");
 });
 
-test("over the caller's limit: 429, and the shared ceilings are not touched", async () => {
-  const db = fakeDb((b) => (String(b.p_bucket).endsWith(":client") ? no() : yes()));
-  const refused = await createQuota(env, db.fn).check(request(), "places-search", { daily: { "places.searchText": 2, gemini: 2 } });
+test("over the caller's limit: 429 that says so", async () => {
+  const db = fakeDb(no("places-search:client"));
+  const refused = await createQuota(env, db.fn).check(request(), "places-search", { daily: { gemini: 1 } });
   assert.equal(refused?.status, 429);
   assert.equal(refused?.headers.get("Retry-After"), String(CLIENT_WINDOW_SECONDS));
   assert.deepEqual(await refused?.json(), { error: "Too many requests. Try again in a few minutes.", limit: "client" });
-  assert.equal(db.calls.length, 1, "someone over their own limit can't spend what everyone shares");
 });
 
-test("over a day's ceiling: 429 that says so", async () => {
-  const db = fakeDb((b) => (b.p_bucket === "places.getPlace:day" ? no() : yes()));
+test("over a day's ceiling: 429 that says so, and the caller is charged per place", async () => {
+  const db = fakeDb(no("places.getPlace:day"));
   const refused = await createQuota(env, db.fn).check(request(), "saved-places", { clientCost: 50, daily: { "places.getPlace": 50 } });
   assert.equal(refused?.status, 429);
+  assert.equal(refused?.headers.get("Retry-After"), null);
   assert.deepEqual(await refused?.json(), { error: "Cravera has reached today's limit. Try again tomorrow.", limit: "daily" });
-  assert.equal(db.calls[0].body.p_cost, 50, "the caller is charged per place");
-  assert.equal(db.calls[1].body.p_cost, 50);
+  assert.equal(db.calls[0].body.p_own?.cost, 50);
+  assert.equal(db.calls[0].body.p_shared[0].cost, 50);
 });
 
-test("fails closed: the counter down, slow, refusing or answering nonsense is 503, never 'go ahead'", async () => {
+test("fails closed: the counter down, slow, refusing or answering anything but a clear yes or no is 503", async () => {
   const charges = { daily: { "places.getPhoto": 1 } } as const;
-  const cases: [string, (b: Record<string, unknown>) => Response | Error][] = [
+  const cases: [string, () => Response | Error][] = [
     ["network error", () => new Error("boom")],
     ["timeout", () => Object.assign(new Error("slow"), { name: "TimeoutError" })],
     ["500", () => new Response("{}", { status: 500 })],
     ["401 (wrong key)", () => new Response(JSON.stringify({ code: "42501" }), { status: 401 })],
+    ["400 (bad arguments)", () => new Response(JSON.stringify({ code: "22023" }), { status: 400 })],
     ["not JSON", () => new Response("<html>", { status: 200 })],
     ["null", () => new Response("null", { status: 200 })],
-    ["a string", () => new Response('"true"', { status: 200 })],
-    ["1", () => new Response("1", { status: 200 })],
+    ["true", () => new Response("true", { status: 200 })],
+    ["an empty object", () => new Response("{}", { status: 200 })],
+    ['ok: "true"', () => new Response('{"ok":"true"}', { status: 200 })],
+    ["ok: 1", () => new Response('{"ok":1}', { status: 200 })],
+    ["a list", () => new Response('[{"ok":true}]', { status: 200 })],
+    ["a no without a bucket", () => new Response('{"ok":false}', { status: 200 })],
   ];
   for (const [name, answer] of cases) {
-    const first = await createQuota(env, fakeDb(answer).fn).check(request(), "place-photo", charges);
-    assert.equal(first?.status, 503, `${name} on the caller's limit`);
-    const later = await createQuota(env, fakeDb((b) => (String(b.p_bucket).endsWith(":client") ? yes() : answer(b))).fn)
-      .check(request(), "place-photo", charges);
-    assert.equal(later?.status, 503, `${name} on the day's ceiling`);
+    const refused = await createQuota(env, fakeDb(answer).fn).check(request(), "place-photo", charges);
+    assert.equal(refused?.status, 503, name);
   }
 });
 
@@ -133,18 +140,25 @@ test("fails closed when not configured: no salt, a short salt, no secret key, no
   assert.equal((await enforce(undefined, request(), "place-photo", charges))?.status, 503);
 });
 
-test("bad charges are refused, not rounded", async () => {
-  for (const charges of [{ clientCost: 0, daily: {} }, { clientCost: 1.5, daily: {} }, { daily: { gemini: 0.5 } }]) {
+test("bad charges are refused, not rounded; a check that charges nothing is refused too", async () => {
+  for (const charges of [
+    { clientCost: -1, daily: {} },
+    { clientCost: 1.5, daily: {} },
+    { daily: { gemini: 0.5 } },
+    { daily: { gemini: -1 } },
+    { clientCost: 0, daily: {} },
+    { clientCost: 0, daily: { gemini: 0 } },
+  ]) {
     const db = fakeDb(yes);
-    assert.equal((await createQuota(env, db.fn).check(request(), "place-details", charges))?.status, 503);
+    assert.equal((await createQuota(env, db.fn).check(request(), "place-details", charges))?.status, 503, JSON.stringify(charges));
     assert.equal(db.calls.length, 0);
   }
 });
 
-test("a charge of 0 asks nothing for that API", async () => {
+test("a charge of 0 leaves that API out", async () => {
   const db = fakeDb(yes);
   assert.equal(await createQuota(env, db.fn).check(request(), "places-search", { daily: { "places.searchText": 2, gemini: 0 } }), null);
-  assert.deepEqual(db.calls.map((c) => c.body.p_bucket), ["places-search:client", "places.searchText:day"]);
+  assert.deepEqual(db.calls[0].body.p_shared.map((c) => c.bucket), ["places.searchText:day"]);
 });
 
 test("the caller's address: the edge's header first, then the first forwarded entry", () => {

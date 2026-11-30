@@ -13,7 +13,7 @@ import { httpsUrl, parsePublishableKeys, photoAuthors, type PhotoAuthor } from "
 import { PHOTO_NAME } from "../place-photo/logic.ts";
 import { enforce, type Quota } from "../_shared/quota.ts";
 import { DEFAULT_GEMINI_MODEL, type GeminiConfig } from "../places-search/gemini.ts";
-import { ATTRIBUTES, explain, type Fact, orderReviews, parseTakeInput, type Take } from "./take.ts";
+import { ATTRIBUTES, explain, type Fact, MIN_TAKE_MS, orderReviews, parseTakeInput, type Take } from "./take.ts";
 
 export { ATTRIBUTES };
 
@@ -210,11 +210,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, now: () =
     return json(400, { error: "placeId must be a Places place ID." });
   }
 
-  // Rate limits, before any Google or Gemini call: one Places lookup, and
-  // one Gemini call for Cravera's take when Gemini is set up.
-  const refused = await enforce(env.quota, req, "place-details", {
-    daily: { "places.getPlace": 1, gemini: env.geminiKey ? 1 : 0 },
-  });
+  // Rate limits (_shared/quota.ts), before the Places call: the caller's own
+  // limit and the day's Place Details ceiling.
+  const refused = await enforce(env.quota, req, "place-details", { daily: { "places.getPlace": 1 } });
   if (refused) return refused;
 
   let upstream: Response;
@@ -245,8 +243,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, now: () =
   const details = mapDetails(data, placeId);
   // Cravera's take and "Why this pick" (ADR 0005): checked in take.ts; any
   // Gemini failure falls back to the template take and no extra facts.
-  const gemini: GeminiConfig | null = env.geminiKey
-    ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
+  const timeLeft = REQUEST_BUDGET_MS - (now() - started);
+  // The day's Gemini ceiling, just before Gemini would be called. Refused (or
+  // the counter can't be checked): no Gemini call, and the template take.
+  const useGemini = Boolean(env.geminiKey) && timeLeft >= MIN_TAKE_MS &&
+    (await enforce(env.quota, req, "place-details", { clientCost: 0, daily: { gemini: 1 } })) === null;
+  const gemini: GeminiConfig | null = useGemini
+    ? { key: env.geminiKey!, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
   const { take, why, reviewOrder } = await explain(gemini, details, parseTakeInput(body), REQUEST_BUDGET_MS - (now() - started));
   const answer: DetailsAnswer = { ...details, reviews: orderReviews(details.reviews, reviewOrder), take, why };
