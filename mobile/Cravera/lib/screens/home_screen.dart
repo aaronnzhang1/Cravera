@@ -654,9 +654,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// location again. Returns true once a location is set.
   Future<bool> _askForPlace(AppSession session, [int? generation]) async {
     final opened = generation ?? session.accountGeneration;
-    final choice = await showDialog<_PlaceChoice>(
+    final choice = await showModalBottomSheet<_PlaceChoice>(
       context: context,
-      builder: (_) => _PlaceDialog(offerDeviceLocation: session.searchLocation?.label != 'Near you'),
+      // Above the nav bar, and tall enough to stay clear of the keyboard.
+      useRootNavigator: true,
+      isScrollControlled: true,
+      // However tall it grows (a short window, large text), it stays below the status bar.
+      useSafeArea: true,
+      builder: (_) => _PlaceSheet(session: session, offerDeviceLocation: session.searchLocation?.label != 'Near you'),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.
     if (choice == null || !mounted || session.accountGeneration != opened) return false;
@@ -672,15 +677,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       return session.searchLocation != null;
     }
-    final place = choice.place.trim();
-    if (place.isEmpty) return false;
-    final found = await session.useTypedPlace(place);
-    if (!found && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't find that place. Try a fuller address or a city name.")),
-      );
-    }
-    return found;
+    // The place the guest saw named and confirmed in the sheet.
+    final place = choice.place;
+    if (place == null) return false;
+    session.useFoundPlace(place);
+    return true;
   }
 
 }
@@ -1503,63 +1504,224 @@ class _LocationProblemBanner extends StatelessWidget {
   }
 }
 
-/// What the user picked in the place dialog.
+/// What the guest chose in the place sheet: a place they confirmed, or the
+/// device location.
 class _PlaceChoice {
-  final String place;
+  final SearchLocation? place;
   final bool useDevice;
-  const _PlaceChoice.typed(this.place) : useDevice = false;
-  const _PlaceChoice.device() : place = '', useDevice = true;
+  const _PlaceChoice.found(SearchLocation this.place) : useDevice = false;
+  const _PlaceChoice.device() : place = null, useDevice = true;
 }
 
-class _PlaceDialog extends StatefulWidget {
+/// Where to search (TASK-UI-5): type a place, see the address the phone
+/// actually matched, then confirm. The phone's map service takes its own
+/// first match, so nothing is set until the guest has seen it and tapped
+/// "Search here". Nothing typed here is stored or sent to Cravera's server.
+/// (TASK-009a puts Google's suggestions in this same sheet.)
+class _PlaceSheet extends StatefulWidget {
+  final AppSession session;
   final bool offerDeviceLocation;
-  const _PlaceDialog({required this.offerDeviceLocation});
+  const _PlaceSheet({required this.session, required this.offerDeviceLocation});
   @override
-  State<_PlaceDialog> createState() => _PlaceDialogState();
+  State<_PlaceSheet> createState() => _PlaceSheetState();
 }
 
-class _PlaceDialogState extends State<_PlaceDialog> {
+class _PlaceSheetState extends State<_PlaceSheet> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
+
+  /// Numbers each lookup, so a slow answer for earlier words is dropped.
+  int _lookup = 0;
+  bool _finding = false;
+  bool _notFound = false;
+
+  /// The match for the words now in the field, once found.
+  SearchLocation? _match;
+
+  @override
+  void initState() {
+    super.initState();
+    // A match belongs to the words it was found for: editing them drops it.
+    _controller.addListener(_edited);
+  }
+
+  String _foundFor = '';
+
+  void _edited() {
+    if (_controller.text.trim() == _foundFor) return;
+    if (_match == null && !_notFound && !_finding) return;
+    _lookup++;
+    setState(() {
+      _match = null;
+      _notFound = false;
+      _finding = false;
+    });
+  }
 
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
-  void _submit() => Navigator.of(context).pop(_PlaceChoice.typed(_controller.text));
+  Future<void> _find() async {
+    final words = _controller.text.trim();
+    if (words.isEmpty || _finding) return;
+    final lookup = ++_lookup;
+    _foundFor = words;
+    setState(() {
+      _finding = true;
+      _notFound = false;
+      _match = null;
+    });
+    final found = await widget.session.findTypedPlace(words);
+    if (!mounted || lookup != _lookup) return;
+    setState(() {
+      _finding = false;
+      _match = found;
+      _notFound = found == null;
+    });
+  }
+
+  void _editAgain() {
+    _lookup++;
+    _foundFor = '';
+    setState(() {
+      _match = null;
+      _notFound = false;
+    });
+    _focus.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Where should I search?'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _controller,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'A city, neighborhood or address'),
-            onSubmitted: (_) => _submit(),
+    final text = Theme.of(context).textTheme;
+    final match = _match;
+    final named = match?.matchedAddress;
+    final near = named == null ? null : match?.matchedNear;
+    return SafeArea(
+      child: Padding(
+        // Above the keyboard.
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text('Where should I search?', style: text.headlineSmall)),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _controller,
+                focusNode: _focus,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'A city, neighborhood or address',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: TextButton(onPressed: _finding ? null : _find, child: const Text('Find')),
+                  ),
+                ),
+                onSubmitted: (_) => _find(),
+              ),
+              const SizedBox(height: 12),
+              if (_finding)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('Looking it up…')),
+                    ],
+                  ),
+                )
+              else if (_notFound)
+                // Never echoes what was typed.
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    "Couldn't find that place. Try a fuller address or a city name.",
+                    style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                  ),
+                )
+              else if (match != null) ...[
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  label: named == null
+                      ? "Your phone found a spot for this, but couldn't name it."
+                      : 'Your phone matched $named${near == null ? '' : ', near $near'}',
+                  child: ExcludeSemantics(
+                    child: Glass(
+                      radius: AppRadius.medium,
+                      padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const _RowIcon(Icons.location_on_rounded),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  named == null ? 'Your phone found a spot' : 'Your phone matched',
+                                  style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                                ),
+                                Text(
+                                  named ?? "It couldn't name it. Check the words, or search there anyway.",
+                                  style: named == null ? text.bodyMedium : text.titleMedium,
+                                ),
+                                // The exact spot, when the address above is only an area.
+                                if (near != null)
+                                  Text('Near $near', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(_PlaceChoice.found(match)),
+                  child: const Text('Search here'),
+                ),
+                TextButton(onPressed: _editAgain, child: const Text('Not the right place? Edit')),
+              ],
+              if (widget.offerDeviceLocation) ...[
+                const SizedBox(height: 4),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(const _PlaceChoice.device()),
+                  icon: const Icon(Icons.near_me_rounded, size: 20),
+                  label: const Text('Use my location'),
+                ),
+              ],
+              const SizedBox(height: 12),
+              // Say where the text goes before it is sent (Android's geocoder may use the network).
+              Text(
+                "Your phone's map service looks up what you type. Nothing is saved.",
+                textAlign: TextAlign.center,
+                style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          // Say where the text goes before it is sent (Android's geocoder may use the network).
-          Text(
-            "A city or neighborhood works fine. Your phone's map service looks up what you type.",
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
+        ),
       ),
-      actions: [
-        if (widget.offerDeviceLocation)
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(const _PlaceChoice.device()),
-            child: const Text('Use my location'),
-          ),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(onPressed: _submit, child: const Text('Search here')),
-      ],
     );
   }
 }

@@ -286,6 +286,29 @@ class AppSession extends ChangeNotifier {
     return true;
   }
 
+  /// Looks up a typed place and sets nothing: the sheet shows the match
+  /// first (TASK-UI-5). Null if it wasn't found, or if a newer location
+  /// choice, a sign-out or another account came while the phone was looking:
+  /// the answer was for someone or something else by then.
+  Future<SearchLocation?> findTypedPlace(String place) async {
+    final request = _locationRequest;
+    final generation = accountGeneration;
+    final found = await locationService.lookUp(place);
+    return request == _locationRequest && generation == accountGeneration ? found : null;
+  }
+
+  /// Searches around a place [findTypedPlace] returned, once the guest has
+  /// confirmed it. It replaces any device or typed lookup still running:
+  /// pressing "Search here" is the newest choice, so a device lookup that
+  /// started on its own while the sheet was open never undoes it.
+  void useFoundPlace(SearchLocation place) {
+    ++_locationRequest;
+    _locating = false;
+    _lookingUpPlace = false;
+    _setSearchLocation(place);
+    notifyListeners();
+  }
+
   /// Results belong to the area they were searched in: a new area drops the
   /// current search, including one still waiting for an answer.
   void _setSearchLocation(SearchLocation location) {
