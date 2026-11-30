@@ -2,10 +2,12 @@
 // Fictional data only. The network is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { handle, isSafePhotoUri, PHOTO_NAME } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
-const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 const NAME = "places/fake-place-1/photos/AbC_123-xyz";
 const GOOD_URI = "https://lh3.googleusercontent.com/places/fake-photo=s800";
 
@@ -114,4 +116,24 @@ test("Google errors and network failures are a 502 that doesn't echo Google", as
   assert.equal(res.status, 502);
   assert.ok(!(await res.text()).includes("fake-places-key"));
   assert.equal((await handle(request({ photoName: NAME }), env, fakeFetch(new Error("offline")).fn)).status, 502);
+});
+
+// Rate limits (v0.4 step 2).
+test("over the limit, or the counter can't be checked: that answer, and Google is not called", async () => {
+  for (const status of [429, 503] as const) {
+    const res = await handle(request({ photoName: NAME }), { ...env, quota: refuseAll(status) }, neverCalled);
+    assert.equal(res.status, status);
+  }
+  const res = await handle(request({ photoName: NAME }), { ...env, quota: undefined }, neverCalled);
+  assert.equal(res.status, 503, "a function started without a quota calls nothing");
+});
+
+test("a photo is charged as one Google photo call, only once the request is valid", async () => {
+  const mine = allowAll();
+  await handle(request({ photoName: "not a photo name" }), { ...env, quota: mine }, neverCalled);
+  await handle(request({ photoName: NAME }, {}), { ...env, quota: mine }, neverCalled);
+  assert.equal(mine.asked.length, 0, "a refused request spends nothing");
+  const { fn } = fakeFetch(new Response(JSON.stringify({ photoUri: GOOD_URI })));
+  await handle(request({ photoName: NAME }), { ...env, quota: mine }, fn);
+  assert.deepEqual(mine.asked, [{ fn: "place-photo", charges: { daily: { "places.getPhoto": 1 } } }]);
 });

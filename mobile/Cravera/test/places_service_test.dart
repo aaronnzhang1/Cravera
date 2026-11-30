@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:cravera/core/constants.dart';
 import 'package:cravera/models/place_details.dart';
 import 'package:cravera/services/location_service.dart';
+import 'package:cravera/screens/home_screen.dart' show searchErrorText;
 import 'package:cravera/services/places_service.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -335,6 +336,17 @@ void main() {
       expect(await forStatus(401), PlacesSearchError.notConfigured);
       expect(await forStatus(502), PlacesSearchError.server);
       expect(await forStatus(500), PlacesSearchError.server);
+      expect(await forStatus(503), PlacesSearchError.server, reason: 'the rate limiter failing closed is "try again"');
+    });
+
+    test('a rate-limited search says which limit: this connection for a few minutes, or everyone for the day', () async {
+      Future<PlacesSearchError?> forBody(String body) => errorFor(MockClient((_) async => http.Response(body, 429)));
+      expect(await forBody('{"error":"Too many requests. Try again in a few minutes.","limit":"client"}'), PlacesSearchError.tooMany);
+      expect(await forBody('{"error":"Cravera has reached today\'s limit. Try again tomorrow.","limit":"daily"}'), PlacesSearchError.dailyLimit);
+      expect(await forBody('{"error":"x"}'), PlacesSearchError.tooMany, reason: 'no reason given: the shorter wait');
+      expect(await forBody('not json'), PlacesSearchError.tooMany);
+      expect(searchErrorText(PlacesSearchError.tooMany).$2, 'Wait a few minutes, then try again.');
+      expect(searchErrorText(PlacesSearchError.dailyLimit).$2, 'Try again tomorrow.');
     });
 
     test('a redirect is never followed and counts as a server error', () async {

@@ -2,6 +2,7 @@
 // Fictional data only. The network is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import {
   buildRequestBody,
   zoneWall,
@@ -29,7 +30,8 @@ function shift(openDate: string, openHour: number, closeDate: string, closeHour:
 }
 
 const KEY = "sb_publishable_test_key";
-const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 const here = { latitude: 37.0, longitude: -122.0 };
 const input = { query: "ramen", ...here, radiusMeters: 5000 };
 
@@ -440,4 +442,45 @@ test("hours: a truncated opening (Google clipped the start of its week) is an un
   const periods = [clipped, shift("2026-06-02", 18, "2026-06-02", 23)];
   assert.equal(shiftStartedToday(periods, "2026-06-02T00:30"), false);
   assert.equal(shiftStartedToday(periods, "2026-06-02T19:00"), true, "the evening shift really began today");
+});
+
+// Rate limits (v0.4 step 2).
+const mustNotFetch = async () => {
+  throw new Error("nothing upstream may be called");
+};
+
+test("over the limit, or the counter can't be checked: that answer, and neither Google nor Gemini is called", async () => {
+  const withGemini = { ...env, geminiKey: "fake-gemini-key" };
+  for (const body of [{ query: "ramen", ...here }, { query: "ramen", ...here, mode: "understand" }]) {
+    for (const status of [429, 503] as const) {
+      const res = await handle(request(body), { ...withGemini, quota: refuseAll(status) }, mustNotFetch);
+      assert.equal(res.status, status);
+    }
+    const res = await handle(request(body), { ...withGemini, quota: undefined }, mustNotFetch);
+    assert.equal(res.status, 503, "a function started without a quota calls nothing");
+  }
+});
+
+test("a search is charged the most calls it could make; a refused request spends nothing", async () => {
+  const mine = allowAll();
+  const down = async () => new Response("", { status: 500 });
+  await handle(request({ query: "", ...here }), { ...env, quota: mine }, mustNotFetch);
+  await handle(request({ query: "ramen", ...here }, {}), { ...env, quota: mine }, mustNotFetch);
+  assert.equal(mine.asked.length, 0);
+
+  const withGemini = { ...env, geminiKey: "fake-gemini-key", quota: mine };
+  const intent = { textQuery: "ramen", priceLevels: [], cuisines: ["ramen"] };
+  await handle(request({ query: "ramen", ...here }), { ...env, quota: mine }, down);
+  await handle(request({ query: "ramen", ...here }), withGemini, down);
+  await handle(request({ query: "ramen", ...here, mode: "understand" }), withGemini, down);
+  await handle(request({ query: "ramen", ...here, intent, intentUnderstood: true }), withGemini, down);
+  await handle(request({ query: "ramen", ...here, intent, intentUnderstood: false }), withGemini, down);
+  assert.deepEqual(mine.asked.map((a) => a.charges.daily), [
+    { "places.searchText": 2, gemini: 0 },
+    { "places.searchText": 2, gemini: 2 },
+    { gemini: 1 },
+    { "places.searchText": 2, gemini: 1 },
+    { "places.searchText": 2, gemini: 0 },
+  ]);
+  assert.ok(mine.asked.every((a) => a.fn === "places-search" && a.charges.clientCost === undefined));
 });

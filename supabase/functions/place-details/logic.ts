@@ -11,6 +11,7 @@
 
 import { httpsUrl, parsePublishableKeys, photoAuthors, type PhotoAuthor } from "../places-search/logic.ts";
 import { PHOTO_NAME } from "../place-photo/logic.ts";
+import { enforce, type Quota } from "../_shared/quota.ts";
 import { DEFAULT_GEMINI_MODEL, type GeminiConfig } from "../places-search/gemini.ts";
 import { ATTRIBUTES, explain, type Fact, orderReviews, parseTakeInput, type Take } from "./take.ts";
 
@@ -44,6 +45,8 @@ export type Env = {
   publishableKeys: string | undefined;
   geminiKey?: string | undefined;
   geminiModel?: string | undefined;
+  /** Rate limits (_shared/quota.ts). Without one, nothing upstream is called. */
+  quota?: Quota;
 };
 
 /** Whole request budget, under the app's 15 s timeout: Places, then Gemini with what is left. */
@@ -206,6 +209,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, now: () =
   if (typeof placeId !== "string" || !PLACE_ID.test(placeId)) {
     return json(400, { error: "placeId must be a Places place ID." });
   }
+
+  // Rate limits, before any Google or Gemini call: one Places lookup, and
+  // one Gemini call for Cravera's take when Gemini is set up.
+  const refused = await enforce(env.quota, req, "place-details", {
+    daily: { "places.getPlace": 1, gemini: env.geminiKey ? 1 : 0 },
+  });
+  if (refused) return refused;
 
   let upstream: Response;
   try {

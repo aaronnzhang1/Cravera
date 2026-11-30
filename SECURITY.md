@@ -8,6 +8,10 @@
 
 Personal agent settings and memory stay in `~/.claude/` and `~/.codex/`. `.claude/settings.json` is tracked on purpose (the session-start hook).
 
+## Server secrets
+
+Supabase Edge Function secrets, never in the repo or `.env`: `GOOGLE_MAPS_API_KEY`, `GOOGLE_GEMINI_API_KEY`, and `RATE_LIMIT_SALT` (random, 16 characters or more; it keys the hash that stands for a caller's address in the rate limiter, [ADR 0007](docs/adr/0007-rate-limits.md)). Changing the salt only resets the callers' ten-minute counts.
+
 ## Scanning
 
 CI's `secrets` job runs gitleaks over full history and current files on every PR. To check locally: `gitleaks git --redact -v`.

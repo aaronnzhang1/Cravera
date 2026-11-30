@@ -7,6 +7,7 @@
 // in code because verify_jwt is off for these functions.
 
 import { parsePublishableKeys } from "../places-search/logic.ts";
+import { enforce, type Quota } from "../_shared/quota.ts";
 
 /** Only real Places photo names: no other path on Google's API is reachable. */
 export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{1,1000}$/;
@@ -16,6 +17,8 @@ const UPSTREAM_TIMEOUT_MS = 8000;
 export type Env = {
   placesKey: string | undefined;
   publishableKeys: string | undefined;
+  /** Rate limits (_shared/quota.ts). Without one, nothing upstream is called. */
+  quota?: Quota;
 };
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -61,6 +64,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (typeof name !== "string" || !PHOTO_NAME.test(name)) {
     return json(400, { error: "photoName must be a Places photo name." });
   }
+
+  // Rate limits, before the Google call.
+  const refused = await enforce(env.quota, req, "place-photo", { daily: { "places.getPhoto": 1 } });
+  if (refused) return refused;
 
   const url = `https://places.googleapis.com/v1/${name}/media?maxWidthPx=${MAX_WIDTH_PX}&skipHttpRedirect=true`;
   let upstream: Response;

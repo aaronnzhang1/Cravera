@@ -2,10 +2,12 @@
 // Fictional data only. The network is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { cleanText, FIELD_MASK, handle, mapDetails, MAX_PHOTOS, MAX_REVIEWS, webUrl } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
-const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 const PLACE = "fake-place_1";
 
 function request(body: unknown, headers: Record<string, string> = { apikey: KEY }, method = "POST") {
@@ -165,4 +167,32 @@ test("reviews are kept whole, never cut", () => {
   const long = "Fictional opening. ".repeat(120) + "But not for vegans.";
   const d = mapDetails({ reviews: [{ authorAttribution: { displayName: "A" }, text: { text: long } }] }, PLACE);
   assert.equal(d.reviews[0].text, long.trim());
+});
+
+// Rate limits (v0.4 step 2).
+const mustNotFetch = async () => {
+  throw new Error("nothing upstream may be called");
+};
+
+test("over the limit, or the counter can't be checked: that answer, and neither Google nor Gemini is called", async () => {
+  for (const status of [429, 503] as const) {
+    const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: refuseAll(status) }, mustNotFetch);
+    assert.equal(res.status, status);
+  }
+  const res = await handle(request({ placeId: PLACE }), { ...env, quota: undefined }, mustNotFetch);
+  assert.equal(res.status, 503, "a function started without a quota calls nothing");
+});
+
+test("details are charged as one Places lookup, plus one Gemini call when Gemini is set up", async () => {
+  const mine = allowAll();
+  await handle(request({ placeId: "../etc" }), { ...env, quota: mine }, mustNotFetch);
+  await handle(request({ placeId: PLACE }, {}), { ...env, quota: mine }, mustNotFetch);
+  assert.equal(mine.asked.length, 0, "a refused request spends nothing");
+  const down = async () => new Response("", { status: 500 });
+  await handle(request({ placeId: PLACE }), { ...env, quota: mine }, down);
+  await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: mine }, down);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [
+    { daily: { "places.getPlace": 1, gemini: 0 } },
+    { daily: { "places.getPlace": 1, gemini: 1 } },
+  ]);
 });

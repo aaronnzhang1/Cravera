@@ -3,13 +3,16 @@
 // is faked; nothing calls Google or Gemini.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { readFileSync } from "node:fs";
 import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
 import { fallbackRefine, fallbackText, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
+const quota = allowAll();
 const env = {
+  quota,
   placesKey: "fake-places-key",
   publishableKeys: JSON.stringify({ default: KEY }),
   geminiKey: "fake-gemini-key",

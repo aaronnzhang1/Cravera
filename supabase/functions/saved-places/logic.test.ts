@@ -2,11 +2,13 @@
 // Fictional data only. The network is faked; nothing calls Google or Supabase.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { cityOf, FIELD_MASK, handle, mapBasics } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
 const TOKEN = "fake.user.token-0123456789abcdef";
-const env = { supabaseUrl: "https://fake.supabase.test", placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { supabaseUrl: "https://fake.supabase.test", placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 
 function request(headers: Record<string, string> = { apikey: KEY, authorization: `Bearer ${TOKEN}` }, method = "POST", body: unknown = {}) {
   return new Request("http://localhost/saved-places", {
@@ -153,4 +155,32 @@ test("logs never carry a place ID, the caller's token or the Places key", async 
       assert.ok(!line.includes(secret), `log line carries ${secret}: ${line}`);
     }
   }
+});
+
+// Rate limits (v0.4 step 2).
+test("over the limit, or the counter can't be checked: that answer, and Google is not called", async () => {
+  for (const quotaForTest of [refuseAll(429), refuseAll(503), undefined]) {
+    const calls: string[] = [];
+    const fn = async (url: string) => {
+      calls.push(url);
+      if (url.includes("/rest/v1/saved_places")) return new Response(JSON.stringify([{ place_id: "fake-1" }, { place_id: "fake-2" }]));
+      throw new Error("Google must not be called");
+    };
+    const res = await handle(request(), { ...env, quota: quotaForTest }, fn);
+
+    assert.ok(res.status === 429 || res.status === 503);
+    assert.equal(calls.length, 1, "only the person's own list was read");
+  }
+});
+
+test("saved places are charged one Google lookup per place, to the caller and to the day; an empty list costs nothing", async () => {
+  const mine = allowAll();
+  const listOf = (n: number) => async (url: string) =>
+    url.includes("/rest/v1/saved_places")
+      ? new Response(JSON.stringify(Array.from({ length: n }, (_, i) => ({ place_id: `fake-${i}` }))))
+      : new Response("", { status: 500 });
+  await handle(request(), { ...env, quota: mine }, listOf(0));
+  assert.equal(mine.asked.length, 0);
+  await handle(request(), { ...env, quota: mine }, listOf(3));
+  assert.deepEqual(mine.asked, [{ fn: "saved-places", charges: { clientCost: 3, daily: { "places.getPlace": 3 } } }]);
 });

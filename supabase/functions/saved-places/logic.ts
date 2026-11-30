@@ -12,6 +12,7 @@
 import { parsePublishableKeys } from "../places-search/logic.ts";
 import { cleanText, PLACE_ID } from "../place-details/logic.ts";
 import { bearer } from "../delete-account/logic.ts";
+import { enforce, type Quota } from "../_shared/quota.ts";
 
 export const MAX_PLACES = 50;
 export const FIELD_MASK = "id,displayName,formattedAddress,location,addressComponents";
@@ -21,7 +22,13 @@ export const DEADLINE_MS = 10_000;
 /** At most this many Google requests at once. */
 const CONCURRENCY = 6;
 
-export type Env = { supabaseUrl: string | undefined; placesKey: string | undefined; publishableKeys: string | undefined };
+export type Env = {
+  supabaseUrl: string | undefined;
+  placesKey: string | undefined;
+  publishableKeys: string | undefined;
+  /** Rate limits (_shared/quota.ts). Without one, nothing upstream is called. */
+  quota?: Quota;
+};
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export type Basics =
@@ -119,6 +126,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   const ids = await ownPlaceIds(env.supabaseUrl.replace(/\/+$/, ""), apikey, token, fetchFn, left());
   if (ids === "unauthorized") return json(401, { error: "Sign in again." });
   if (ids === null) return json(502, { error: "Couldn't read your saved places." });
+
+  // Rate limits, before any Google call: one lookup per saved place, so the
+  // request is charged that many (nothing for an empty list, which calls nothing).
+  if (ids.length > 0) {
+    const refused = await enforce(env.quota, req, "saved-places", {
+      clientCost: ids.length,
+      daily: { "places.getPlace": ids.length },
+    });
+    if (refused) return refused;
+  }
 
   const out: Basics[] = ids.map((placeId) => ({ placeId, error: "unavailable" as const }));
   const stop = new AbortController();

@@ -1,0 +1,38 @@
+# 0007 · Rate limits and daily ceilings in the Edge Functions
+
+- **Status:** Proposed (built in v0.4 step 2; the maintainer said "be automatic" on 2026-11-29 and the numbers are the plan's examples, so they are his to change)
+- **Date:** 2026-11-29
+
+## Context
+
+`places-search`, `place-details`, `place-photo` and `saved-places` call Google Places and Gemini with Cravera's keys, and anyone holding the publishable key (it ships in the app) can call them. Nothing stopped one caller, or everyone together, from running up Google's bill or using up its daily quota. This is a release gate (BACKLOG.md).
+
+## Decision
+
+Before its first Google or Gemini call, each function asks one database function, `public.consume_quota`, through `_shared/quota.ts`:
+
+1. **The caller's own limit**, per function, in ten-minute windows: 60 requests for `places-search` (30 searches: the app sends "understand", then "search"), 60 for `place-details`, 120 for `place-photo`, 150 place lookups for `saved-places`.
+2. **A ceiling per Google API per day**, for everyone together: 225 each for Text Search, Place Details and Place Photo (Google's own quota is 250 a day while testing), 1,000 for Gemini. The day is Pacific time, as Google's quotas are.
+
+Over a limit: `429`, with `limit: "client"` or `"daily"`, and nothing upstream is called. The app says "wait a few minutes" or "try again tomorrow".
+
+- **Fail closed.** No salt, no secret key, the database down, slow (1.5 s) or answering anything but `true`/`false`: `503`, and nothing upstream is called. A function started without a quota at all does the same.
+- **The caller's limit is checked first**, so someone over their own limit can't spend the ceiling everyone shares.
+- **A request is charged the most calls it could make** (a search: 2 Text Search calls and up to 2 Gemini calls), once, up front. The count is never under Google's; it can be over, so a ceiling can be reached a little early.
+- **Who the caller is:** a keyed hash (HMAC-SHA256 with the secret `RATE_LIMIT_SALT`) of the network address the platform reports. IPv6 is counted by its /64. The address itself is never stored or logged. A value that isn't an address shares one "unknown" count.
+- **Only the service role may count.** `consume_quota` is in `public` because the Data API must reach it, so it refuses every role but `service_role` in its first statement and runs with the caller's rights; the table has row level security, no policy and no grant for `anon` or `authenticated`. Execute is deliberately not revoked: calling a function whose execute is revoked crashes supabase/postgres 17.6.1.111 (BACKLOG.md, platform facts), and this function is reachable from outside.
+
+## Alternatives
+
+- **Count each upstream call as it happens:** exact, but a database round trip before every Google call and a refusal in the middle of a search. Rejected for now.
+- **Supabase's or Cloudflare's own rate limiting:** not available for Edge Functions on this plan, and it can't know a request's cost in Google calls.
+- **Revoke execute and rely on privileges alone:** the usual way, ruled out by the crash above.
+
+## Consequences
+
+- `RATE_LIMIT_SALT` (16 characters or more) and the migration must be live **before** the functions that use them: a merge to `main` redeploys the functions about 30 s later, and without them every search answers 503.
+- Everyone behind one address (an office, a campus, a mobile carrier's gateway) shares one caller's limit.
+- One caller can still use up a day's ceiling (225 calls is under two hours at 30 searches per ten minutes). A per-caller daily limit would stop that; not built.
+- Not yet checked on the hosted project: which header carries the real address (`cf-connecting-ip`, else the first `x-forwarded-for` entry, is assumed), and whether a caller can forge it. Until checked, the per-caller limit may be weaker than it reads; the daily ceilings don't depend on it.
+- `delete-account` is not limited here: it calls neither Google nor Gemini, and needs a valid sign-in.
+- Changing a number is a code change in `_shared/quota.ts`, reviewed like any other.

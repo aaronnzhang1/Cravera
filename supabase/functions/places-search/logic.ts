@@ -8,6 +8,7 @@
 // (it can hide or reorder places we found, never add one); open-now, the
 // radius, the restaurant check and names to leave out are set here, in code.
 
+import { enforce, type Quota } from "../_shared/quota.ts";
 import {
   type Candidate,
   DEFAULT_GEMINI_MODEL,
@@ -196,6 +197,8 @@ export type Env = {
   geminiModel?: string | undefined;
   /** Milliseconds clock; tests replace it. */
   now?: () => number;
+  /** Rate limits (_shared/quota.ts). Without one, nothing upstream is called. */
+  quota?: Quota;
 };
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -588,6 +591,17 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     ? { key: env.geminiKey, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
 
+  // Rate limits, before any Google or Gemini call. Charged the most calls
+  // this request could make: "understand" is one Gemini call; a search is at
+  // most 2 Places calls, plus Gemini to understand (unless the app already
+  // did) and to judge (only an understood intent is judged).
+  const given = input.understoodIntent;
+  const geminiCalls = !gemini ? 0 : input.mode === "understand" ? 1 : given ? (input.intentUnderstood ? 1 : 0) : 2;
+  const refused = await enforce(env.quota, req, "places-search", {
+    daily: input.mode === "understand" ? { gemini: geminiCalls } : { "places.searchText": 2, gemini: geminiCalls },
+  });
+  if (refused) return refused;
+
   // "understand" mode: only the intent, shown while the app searches. No
   // Places call; falls back to the guest's words like the full search does.
   if (input.mode === "understand") {
@@ -608,7 +622,6 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    new words always fit and the previous text is shortened.
   //    A fallback intent from the app is used as is, without Gemini (as when
   //    the one-call search falls back).
-  const given = input.understoodIntent;
   const understood = given
     ? (input.intentUnderstood ? given : null)
     : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
