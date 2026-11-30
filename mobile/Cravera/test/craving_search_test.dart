@@ -499,6 +499,22 @@ void main() {
     expect(search.untilNextChange, const Duration(minutes: 5), reason: '"closes soon" at 45 min to go by the stopwatch');
   });
 
+  test('the earliest clock starts when the answer arrives: a slow search cannot make "Closes soon" early', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 45, seconds: 3));
+    final places = FakePlaces((_) {
+      watch += const Duration(seconds: 6); // the search takes 6 s; the server stamps at its end
+      return [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)];
+    })
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.earliestNow, server, reason: 'not server + 6 s');
+    expect(search.now, server.add(const Duration(seconds: 6)), reason: 'expiry stays cautious');
+    expect(search.untilNextChange, const Duration(seconds: 3), reason: '"closes soon" 3 s away by the earliest clock');
+  });
+
   test('a place closed on the way to the app is never shown', () async {
     final server = DateTime.utc(2026, 1, 1, 20);
     final places = FakePlaces((_) => [

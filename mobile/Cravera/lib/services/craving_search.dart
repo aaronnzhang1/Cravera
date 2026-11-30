@@ -57,15 +57,18 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   }
 
   /// The earliest the true time can be: the server's clock plus the
-  /// stopwatch alone (a phone clock moved forward can't advance it). Used
-  /// where being early would mislead, like "Closes soon"; [now] decides expiry.
+  /// stopwatch since the answer arrived (the server stamped it before
+  /// that), and nothing from the phone's clock (which may have been moved
+  /// forward). Used where being early would mislead, like "Closes soon";
+  /// [now] decides expiry.
   DateTime get earliestNow {
     final server = _serverTime;
-    return server == null ? _now() : server.add(_elapsed() - _sentAt);
+    return server == null ? _now() : server.add(_elapsed() - _receivedAt);
   }
 
   DateTime? _serverTime;
   Duration _sentAt = Duration.zero;
+  Duration _receivedAt = Duration.zero;
   DateTime _sentPhone = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   DateTime? _searchedAt;
 
@@ -501,6 +504,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Our own server over HTTPS: trusted however far the phone's date is off.
       _serverTime = answer.serverTime;
       _sentAt = sentAt;
+      _receivedAt = _elapsed();
       _sentPhone = sentPhone;
       final results = [
         for (final r in answer.results)
