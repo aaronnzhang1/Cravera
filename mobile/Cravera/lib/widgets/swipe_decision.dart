@@ -210,9 +210,10 @@ class _SwipeWash extends StatelessWidget {
 }
 
 /// The badge for a swipe in progress, in the middle of the view. At
-/// [progress] 1 it fills in and grows a little, so it is plain that letting
-/// go will decide. Its text grows with the system setting only up to 1.5x and
-/// shrinks to fit a narrow view, so the label is never cut.
+/// [progress] 1 it fills in and reaches its full size, so it is plain that
+/// letting go will decide. Its text grows with the system setting only up to
+/// 1.5x, and the whole badge shrinks to fit a narrow or short view. It is
+/// laid out at its full size and only ever drawn smaller, so it is never cut.
 class _SwipeBadge extends StatelessWidget {
   final String label;
   final bool positive;
@@ -226,12 +227,12 @@ class _SwipeBadge extends StatelessWidget {
     return Align(
       alignment: const Alignment(0, -0.45),
       child: Padding(
-        // Room for the armed badge's extra size.
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        padding: const EdgeInsets.all(8),
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: AnimatedScale(
-            scale: armed ? 1.12 : 0.72 + 0.28 * progress,
+            // Never above 1: the box it was fitted in is its largest size.
+            scale: armed ? 1 : 0.64 + 0.25 * progress,
             duration: still ? Duration.zero : const Duration(milliseconds: 120),
             curve: Curves.easeOutBack,
             child: Opacity(
@@ -266,15 +267,15 @@ class _DecisionBadge extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 76,
-          height: 76,
+          width: 84,
+          height: 84,
           decoration: BoxDecoration(
             color: fill,
             shape: BoxShape.circle,
             border: Border.all(color: color, width: 3),
             boxShadow: armed ? [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 22)] : null,
           ),
-          child: Icon(positive ? Icons.navigation_rounded : Icons.close_rounded, size: 38, color: ink),
+          child: Icon(positive ? Icons.navigation_rounded : Icons.close_rounded, size: 42, color: ink),
         ),
         const SizedBox(height: 8),
         DecoratedBox(

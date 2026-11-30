@@ -325,14 +325,19 @@ void main() {
     expect(places.queries, ['ramen']);
   });
 
-  for (final right in [true, false]) {
-    testWidgets('on a narrow phone at 2x text a long swipe ${right ? 'right' : 'left'} keeps the whole badge on screen', (tester) async {
+  for (final (right, size, shape) in [
+    (true, const Size(640, 1136), 'narrow'), // 320 x 568
+    (false, const Size(640, 1136), 'narrow'),
+    (true, const Size(1136, 640), 'short sideways'), // 568 x 320: little height above the buttons
+    (false, const Size(1136, 640), 'short sideways'),
+  ]) {
+    testWidgets('on a $shape phone at 2x text a long swipe ${right ? 'right' : 'left'} keeps the whole badge on screen', (tester) async {
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await _guestHome(tester);
       await _searchFor(tester, 'ramen');
       tester.view.devicePixelRatio = 2;
-      tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+      tester.view.physicalSize = size;
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       await _settle(tester);
       final finger = await tester.startGesture(tester.getCenter(find.byType(SwipeDecision)));
@@ -341,13 +346,13 @@ void main() {
       await finger.moveBy(Offset(290 * way, 0)); // nearly the whole width, finger still down
       await tester.pump(const Duration(milliseconds: 200));
       final view = tester.getRect(find.byType(SwipeDecision));
+      // Armed, the badge is drawn at exactly the size it is laid out at.
       final badge = tester.getRect(find.byKey(const Key('swipe-badge-armed')));
-      // The armed badge is drawn 12% larger than its layout box.
-      final grown = Rect.fromCenter(center: badge.center, width: badge.width * 1.12, height: badge.height * 1.12);
-      expect(grown.left, greaterThanOrEqualTo(view.left), reason: 'not cut on the left');
-      expect(grown.right, lessThanOrEqualTo(view.right), reason: 'not cut on the right');
-      expect(grown.top, greaterThanOrEqualTo(view.top), reason: 'not cut at the top');
-      expect(grown.bottom, lessThanOrEqualTo(view.bottom), reason: 'not cut at the bottom');
+      expect(badge.left, greaterThanOrEqualTo(view.left), reason: 'not cut on the left');
+      expect(badge.right, lessThanOrEqualTo(view.right), reason: 'not cut on the right');
+      expect(badge.top, greaterThanOrEqualTo(view.top), reason: 'not cut at the top');
+      expect(badge.bottom, lessThanOrEqualTo(view.bottom), reason: 'not cut at the bottom');
+      expect(badge.height, greaterThan(40), reason: 'still large enough to read');
       expect(find.descendant(of: find.byKey(const Key('swipe-badge-armed')), matching: find.text(right ? "Let's go" : 'Not this')),
           findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'no overflow');
