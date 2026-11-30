@@ -102,7 +102,7 @@ void main() {
     await _enterAsGuest(tester, session);
     await tester.pump();
 
-    await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'ramen');
+    await tester.enterText(find.byKey(const Key('craving-input')), 'ramen');
     await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
     await _settle(tester);
 

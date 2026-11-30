@@ -175,7 +175,7 @@ test("a prompt injection in a review can at worst reorder or hide: the answer ke
     [geminiAnswer({ order: [{ ref: "c2", fit: "strong", name: "Invented Place", address: "1 Fake St" }, ...["c1", "c3", "c4", "c5"].map((ref) => ({ ref, fit: "partial" }))], say: "hello" })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
-  assert.deepEqual(Object.keys(body).sort(), ["intent", "results"]);
+  assert.deepEqual(Object.keys(body).sort(), ["intent", "results", "serverTime"]);
   assert.equal(body.results[0].placeId, "p1");
   assert.ok(body.results.every((r: { name: string }) => r.name.startsWith("Test Place")), "names come from Places only");
 });
@@ -318,6 +318,25 @@ test("an older app never hears 'seen every open match' from unjudged extra-searc
   const res = await handle(search(omakase, { excludePlaceIds: ["seen"], closestOk: undefined }), env, g.fn);
   assert.equal(g.placesCalls().length, 2);
   assert.equal(res.status, 502);
+});
+
+test("when the only match closed in flight, the answer says so (out of date), with no closed place in it", async () => {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const { altQueries: _a, ...noAlt } = omakase;
+  const g = fakeGoogle([places({ ...place("gone"), currentOpeningHours: { openNow: true, nextCloseTime: past } })], []);
+  const body = await (await handle(search(noAlt), env, g.fn)).json();
+  assert.deepEqual(body.results, []);
+  assert.equal(body.closedInFlight, true);
+  assert.equal(g.placesCalls().length, 1);
+});
+
+test("a place that closed in flight is hidden but still counts: no extra Places call", async () => {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const five = many(THIN_RESULTS).map((p, i) => i === 0 ? { ...p, currentOpeningHours: { openNow: true, nextCloseTime: past } } : p);
+  const g = fakeGoogle([places(...five)], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+  const body = await (await handle(search(omakase), env, g.fn)).json();
+  assert.equal(g.placesCalls().length, 1, "5 open places from Google is not thin, though one closed in flight");
+  assert.ok(!body.results.some((r: { placeId: string }) => r.placeId === "p0"), "the closed one isn't shown");
 });
 
 test("names to leave out never cause the extra search", async () => {

@@ -341,7 +341,7 @@ void profileScreenTests() {
     expect(find.text(FakeAuth.knownEmail), findsOneWidget);
     await tester.ensureVisible(find.text('Help'));
     expect(find.text('Help'), findsOneWidget);
-    expect(find.text('5 km'), findsOneWidget, reason: 'the default distance shows');
+    expect(find.text('3.1 mi'), findsOneWidget, reason: 'the default distance (5 km) shows in miles on a US phone');
   });
 
   testWidgets('editing the name saves it and shows it', (tester) async {
@@ -362,16 +362,16 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('2 km'));
+    await tester.tap(find.text('2 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 2000);
+    expect(session.profile?.defaultRadiusMeters, 3219, reason: '2 miles, stored in meters');
 
     profiles.saveAnswer = ProfileSaveOutcome.network;
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('10 km'));
+    await tester.tap(find.text('10 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 2000);
+    expect(session.profile?.defaultRadiusMeters, 3219);
     expect(find.text(profileSaveMessage(ProfileSaveOutcome.network)), findsOneWidget);
   });
 
@@ -411,10 +411,10 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    expect(find.text('10 km'), findsOneWidget);
+    expect(find.text('10 mi'), findsOneWidget);
     auth.switchTo('third@example.test');
     await _settle(tester);
-    expect(find.text('10 km'), findsNothing);
+    expect(find.text('10 mi'), findsNothing);
     expect(profiles.saves, isEmpty, reason: 'nothing was saved by closing them');
   });
 

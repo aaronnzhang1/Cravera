@@ -43,6 +43,12 @@ export const FIELD_MASK = [
   "places.types",
   "places.photos",
   "places.currentOpeningHours.openNow",
+  // Card hours (TASK-UI-5): the same Enterprise tier as openNow, rating and price.
+  "places.currentOpeningHours.nextCloseTime",
+  "places.currentOpeningHours.weekdayDescriptions",
+  "places.currentOpeningHours.periods",
+  "places.utcOffsetMinutes",
+  "places.timeZone",
 ].join(",");
 
 export const DEFAULT_RADIUS_M = 5000;
@@ -156,6 +162,21 @@ export type RestaurantResult = {
    * intent (price, distance, rating). Never text from the model.
    */
   reasons: string[];
+  /** Google's next closing time (ISO, UTC), when it is ahead and within a week. */
+  closesAt: string | null;
+  /** The place's UTC offset in minutes, so the app shows its local time. */
+  utcOffsetMinutes: number | null;
+  /** Google's hours for today at the place, without the weekday ("11:00 AM – 10:00 PM"). */
+  hoursToday: string | null;
+  /** The place's own date that [hoursToday] is for ("2026-11-29"). */
+  hoursDate: string | null;
+  /** When that date ends at the place (ISO, UTC), from its time zone when known. */
+  dayEndsAt: string | null;
+  /**
+   * [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
+   * zone, so a daylight-saving change can't shift it. Null without a zone.
+   */
+  closesLocal: string | null;
   /** Places types, for curation only; removed before the answer is sent. */
   types?: string[];
   /**
@@ -305,7 +326,7 @@ export function isRestaurant(types: unknown): boolean {
  * the search circle.
  * A missing optional field becomes null, never a made-up value.
  */
-export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[] {
+export function mapPlaces(data: unknown, input: SearchInput, now = Date.now(), counts?: { justClosed: number }): RestaurantResult[] {
   const places = (data as { places?: unknown })?.places;
   if (!Array.isArray(places)) return [];
   const results: RestaurantResult[] = [];
@@ -316,6 +337,14 @@ export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[]
     const lng = p?.location?.longitude;
     if (!id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
     if (p?.currentOpeningHours?.openNow !== true) continue;
+    // Google said open, but its own closing time has already passed: closed.
+    const closing = typeof p.currentOpeningHours.nextCloseTime === "string" ? Date.parse(p.currentOpeningHours.nextCloseTime) : NaN;
+    if (Number.isFinite(closing) && closing <= now) {
+      // Counted (not shown): "few open places" must not change because one
+      // closed in flight, or it could cost an extra Places call.
+      if (counts) counts.justClosed++;
+      continue;
+    }
     if (!isRestaurant(p?.types)) continue;
     const distance = distanceMeters(input.latitude, input.longitude, lat, lng);
     if (distance > input.radiusMeters) continue;
@@ -334,12 +363,117 @@ export function mapPlaces(data: unknown, input: SearchInput): RestaurantResult[]
       latitude: lat,
       longitude: lng,
       reasons: [],
+      ...hoursOf(p, now),
       // For curation only (e.g. "seafood_restaurant"); not sent to the app.
       types: (p.types as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 12),
       evidence: evidenceOf(p),
     });
   }
   return results;
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Google's English weekday labels, by `getUTCDay()` (Sunday = 0). */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * Today's hours from Google's own fields only (TASK-UI-5): the next closing
+ * time if it is ahead and within a week, the place's UTC offset, and today's
+ * line of Google's weekly hours (Monday first), picked by the place's own day.
+ */
+export function hoursOf(
+  p: Record<string, any>,
+  now: number,
+): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday" | "hoursDate" | "dayEndsAt" | "closesLocal"> {
+  const hours = p?.currentOpeningHours;
+  const close = typeof hours?.nextCloseTime === "string" ? Date.parse(hours.nextCloseTime) : NaN;
+  const closesAt = Number.isFinite(close) && close > now && close - now <= WEEK_MS ? new Date(close).toISOString() : null;
+  const offset = p?.utcOffsetMinutes;
+  const utcOffsetMinutes = Number.isInteger(offset) && Math.abs(offset) <= 14 * 60 ? offset as number : null;
+  const zone = typeof p?.timeZone?.id === "string" ? p.timeZone.id : null;
+  // The place's own clock: its time zone when Google gives one (right across
+  // daylight-saving changes), else its current offset (for the date only).
+  const wall = (t: number) => zone ? zoneWall(t, zone) : utcOffsetMinutes !== null ? offsetWall(t, utcOffsetMinutes) : null;
+  const today = wall(now);
+  const closesLocal = closesAt && zone ? zoneWall(close, zone) : null;
+  let hoursToday: string | null = null;
+  let hoursDate: string | null = null;
+  const week = hours?.weekdayDescriptions;
+  if (today && Array.isArray(week)) {
+    const [y, m, d] = today.slice(0, 10).split("-").map(Number);
+    const name = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    // Found by its label, not its position: Google's order depends on the
+    // language. Exactly one line for the day, or none is shown.
+    const lines = week.filter((l): l is string => typeof l === "string" && l.startsWith(`${name}:`));
+    const text = lines.length === 1 ? lines[0].slice(name.length + 1).replace(/\s+/g, " ").trim() : "";
+    // Shown only when the place is open now in a shift that began today: in
+    // last night's shift (just after midnight), today's line alone would
+    // leave out the hours it is open right now.
+    if (text.length > 0 && text.length <= 60 && shiftStartedToday(hours?.periods, today)) hoursToday = text;
+  }
+  if (today) hoursDate = today.slice(0, 10);
+  // The first moment the place's wall clock shows a later date: found by
+  // halving (to the minute), so any daylight-saving rule of the zone holds.
+  let dayEndsAt: string | null = null;
+  if (today) {
+    const date = today.slice(0, 10);
+    let lo = now, hi = now + 26 * 3_600_000;
+    if ((wall(hi) ?? "") > date) {
+      while (hi - lo > 60_000) {
+        const mid = Math.floor((lo + hi) / 2);
+        if ((wall(mid) ?? "").slice(0, 10) > date) hi = mid; else lo = mid;
+      }
+      // Midnight is on a whole minute, and it lies in (lo, hi], less than a minute wide.
+      dayEndsAt = new Date(Math.floor(lo / 60_000) * 60_000 + 60_000).toISOString();
+    }
+  }
+  return { closesAt, utcOffsetMinutes, hoursToday, hoursDate, dayEndsAt, closesLocal };
+}
+
+/**
+ * Whether the opening period the place is in at [nowWall] (its own wall
+ * time, "2026-06-02T00:30") began on that same date. Google's current
+ * periods carry dates. A period with no close (open around the clock)
+ * counts as today's. Anything unknown (a truncated opening included) is
+ * false, so the line is hidden.
+ */
+export function shiftStartedToday(periods: unknown, nowWall: string): boolean {
+  if (!Array.isArray(periods)) return false;
+  const wallOf = (point: any): string | null => {
+    const d = point?.date;
+    if (!Number.isInteger(d?.year) || !Number.isInteger(d?.month) || !Number.isInteger(d?.day)) return null;
+    if (!Number.isInteger(point?.hour) || !Number.isInteger(point?.minute)) return null;
+    const two = (n: number) => String(n).padStart(2, "0");
+    return `${d.year}-${two(d.month)}-${two(d.day)}T${two(point.hour)}:${two(point.minute)}`;
+  };
+  for (const p of periods) {
+    if (p?.open && !p?.close && periods.length === 1) return true; // open 24/7
+    const open = wallOf(p?.open);
+    const close = wallOf(p?.close);
+    if (open === null || close === null) continue;
+    // A clipped opening (Google cuts periods at the start of its week and
+    // marks them truncated) hides when the shift really began: unknown.
+    if (open <= nowWall && nowWall < close) return p.open.truncated !== true && open.slice(0, 10) === nowWall.slice(0, 10);
+  }
+  return false;
+}
+
+/** [t] on the wall clock of IANA zone [zone] ("2026-11-30T02:00"), or null for an unknown zone. */
+export function zoneWall(t: number, zone: string): string | null {
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(new Date(t)).map((x) => [x.type, x.value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  } catch {
+    return null;
+  }
+}
+
+function offsetWall(t: number, offsetMinutes: number): string {
+  return new Date(t + offsetMinutes * 60_000).toISOString().slice(0, 16);
 }
 
 /** Google text of a localized-text field ({ text }), whitespace collapsed, cut to [max]. */
@@ -556,13 +690,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Places only the extra search found: shown only once the judge has checked them.
   const altOnly = new Set<string>();
   let altGoogle = 0;
+  let altClosed = 0;
   // Only for an understood intent: its results always go to the judge. A
   // fallback intent from the app (intentUnderstood false) skips the judge, so
   // its other way to search could add places unrelated to the craving.
   const altQuery = understood ? intent.altQueries?.[0] : undefined;
   // Not for Cheaper / Closer: their narrower search is thin by design, and it
   // must not cost more calls than the search it narrows.
-  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length < THIN_RESULTS;
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
@@ -582,6 +717,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
       altGoogle = more.results.length;
+      altClosed = more.justClosed;
       const added = wanted(more.results).filter((r) => !have.has(r.placeId));
       for (const r of added) altOnly.add(r.placeId);
       found = [...found, ...added];
@@ -695,9 +831,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
-  const answerBody: Record<string, unknown> = { results, intent };
+  // The server's clock, so the app can correct a slow phone clock for hours.
+  const answerBody: Record<string, unknown> = { results, intent, serverTime: new Date(now()).toISOString() };
   if (relativeTo) answerBody.compared = true;
   if (noNewPlaces) answerBody.noNewPlaces = true;
+  // Nothing to show, but Google's open matches closed while we worked: the
+  // app says "out of date, search again", not "nothing open matched".
+  else if (results.length === 0 && answer.justClosed + altClosed > 0) answerBody.closedInFlight = true;
   if (!matched && results.length > 0) answerBody.matched = false;
   return json(200, answerBody);
 }
@@ -792,7 +932,7 @@ async function searchPlaces(
   fetchFn: FetchFn,
   timeoutMs: number,
   withPrice: boolean,
-): Promise<{ results: RestaurantResult[]; googleEmpty: boolean } | null> {
+): Promise<{ results: RestaurantResult[]; justClosed: number; googleEmpty: boolean } | null> {
   if (timeoutMs <= 0) return null;
   let upstream: Response;
   try {
@@ -832,7 +972,9 @@ async function searchPlaces(
     }
     if (raw !== undefined && !Array.isArray(raw)) throw new Error("places is not a list");
     if (Array.isArray(raw) && raw.some((p) => typeof p !== "object" || p === null || Array.isArray(p))) throw new Error("bad entry");
-    return { results: mapPlaces(data, input), googleEmpty: raw === undefined || raw.length === 0 };
+    const counts = { justClosed: 0 };
+    const results = mapPlaces(data, input, undefined, counts);
+    return { results, justClosed: counts.justClosed, googleEmpty: raw === undefined || raw.length === 0 };
   } catch {
     console.error("places-search: upstream returned invalid JSON");
     return null;

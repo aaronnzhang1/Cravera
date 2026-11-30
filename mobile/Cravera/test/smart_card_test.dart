@@ -71,19 +71,21 @@ Future<void> _settle(WidgetTester tester) async {
 final _photo = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGNgGB4AAADIAAGtQHYiAAAAAElFTkSuQmCC'));
 
 /// A guest searches "ramen"; [details] answers each place's details.
-Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details, {bool matched = true}) async {
+Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(String id) details,
+    {bool matched = true, List<Restaurant>? results, CravingSearch Function(FakePlaces places)? makeSearch, DateTime Function()? serverClock}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(412, 915);
   addTearDown(tester.view.reset);
-  final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
+  final places = FakePlaces((_) => results ?? [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')], photo: (_) => _photo)
     ..detailsAnswer = details
-    ..matched = matched;
-  final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
+    ..matched = matched
+    ..serverClock = serverClock;
+  final session = AppSession(locationService: const _FoundLocation(), search: makeSearch?.call(places) ?? CravingSearch(places: places));
   await tester.pumpWidget(MyApp(session: session));
   await tester.pump();
   await tester.tap(find.text('Continue as guest'));
   await _settle(tester);
-  await tester.enterText(find.widgetWithText(TextField, 'Ask Cravera…'), 'ramen');
+  await tester.enterText(find.byKey(const Key('craving-input')), 'ramen');
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
   return places;
@@ -125,7 +127,7 @@ void main() {
     final places = await _card(tester, (id) => id == 'a' ? gate.future : null);
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(find.text('Cravera is reading up on this place…'), findsOneWidget);
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('Sample Ramen Bar'), findsOneWidget);
     expect(places.detailRequests, ['a', 'b'], reason: 'each shown place loads its own, once');
@@ -193,7 +195,7 @@ void main() {
     expect(places.detailRequests, ['a', 'a'], reason: 'Try again spends exactly one more');
     expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
 
-    await _tapVisible(tester, find.text('Yes'));
+    await _tapVisible(tester, find.text("Let's go"));
     await _settle(tester);
     expect(find.text('Navigate there'), findsOneWidget, reason: 'Yes works');
   });
@@ -202,12 +204,80 @@ void main() {
 
   testWidgets('No through every closest result: "no more results", never "every open match"', (tester) async {
     await _card(tester, (_) => _full, matched: false);
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
-    await _tapVisible(tester, find.text('No'));
+    await _tapVisible(tester, find.text('Not this'));
     await _settle(tester);
     expect(find.text('No more results from this search.'), findsOneWidget);
     expect(find.textContaining('every open match'), findsNothing);
+  });
+
+  testWidgets("hours wrap at 2x text on a small phone: both service windows stay whole", (tester) async {
+    const split = '11:30 AM – 2:30 PM, 5:00 – 9:30 PM';
+    // A place on UTC, closing in 3 hours; its clock time and date as the server sends them.
+    final nowUtc = DateTime.now().toUtc();
+    final closes = nowUtc.add(const Duration(hours: 3));
+    final hours = Restaurant(
+      placeId: 'h', name: 'Test Split House', latitude: 10.001, longitude: 20.001,
+      closesAt: closes, closesLocal: closes.toIso8601String().substring(0, 16),
+      hoursToday: split, hoursDate: nowUtc.toIso8601String().substring(0, 10),
+      dayEndsAt: DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day + 1),
+    );
+    await _card(tester, (_) => null, results: [hours], serverClock: () => DateTime.now().toUtc());
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'nothing overflows');
+    expect(find.text('Today $split'), findsOneWidget, reason: 'the whole line, not cut');
+    expect(tester.getSize(find.text('Today $split')).width, lessThanOrEqualTo(320 - 40), reason: 'fits the card, wrapped');
+    expect(find.textContaining('Open until'), findsOneWidget);
+  });
+
+  testWidgets('waking from deep sleep before closing: the card still goes at closing, with no tap', (tester) async {
+    final searchedAt = DateTime.utc(2026, 1, 1, 20);
+    var phone = searchedAt;
+    var watch = Duration.zero;
+    final place = Restaurant(
+      placeId: 'z', name: 'Test Late House', latitude: 10.001, longitude: 20.001,
+      closesAt: searchedAt.add(const Duration(minutes: 12)),
+    );
+    await _card(tester, (_) => null,
+        results: [place],
+        serverClock: () => searchedAt,
+        makeSearch: (places) => CravingSearch(places: places, clock: () => phone, elapsed: () => watch));
+    expect(find.text('Test Late House'), findsOneWidget);
+
+    phone = phone.add(const Duration(minutes: 10)); // deep sleep: the wall clock moved, timers didn't
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('Test Late House'), findsOneWidget, reason: 'still 2 minutes to closing');
+
+    phone = phone.add(const Duration(minutes: 2, seconds: 2));
+    watch += const Duration(minutes: 2, seconds: 2);
+    await tester.pump(const Duration(minutes: 2, seconds: 2));
+    await tester.pump();
+    expect(find.text('Test Late House'), findsNothing, reason: 'gone at closing, without waiting out the pre-sleep timer');
+  });
+
+  testWidgets('the card goes at the closing moment itself, not a second later', (tester) async {
+    final searchedAt = DateTime.utc(2026, 1, 1, 20);
+    var phone = searchedAt;
+    var watch = Duration.zero;
+    final place = Restaurant(
+      placeId: 'x', name: 'Test Exact House', latitude: 10.001, longitude: 20.001,
+      closesAt: searchedAt.add(const Duration(minutes: 2)),
+    );
+    await _card(tester, (_) => null,
+        results: [place],
+        serverClock: () => searchedAt,
+        makeSearch: (places) => CravingSearch(places: places, clock: () => phone, elapsed: () => watch));
+    expect(find.text('Test Exact House'), findsOneWidget);
+    phone = phone.add(const Duration(minutes: 2));
+    watch += const Duration(minutes: 2);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pump();
+    expect(find.text('Test Exact House'), findsNothing);
   });
 
   testWidgets('a normal answer shows no closest-matches note', (tester) async {
@@ -229,7 +299,7 @@ void main() {
       final card = find.ancestor(of: find.text('See full page'), matching: find.byType(Scrollable)).first;
       await _meetsAllWhileScrolling(tester, card);
       expect(tester.takeException(), isNull, reason: 'nothing overflows');
-      await _tapVisible(tester, find.text('No'));
+      await _tapVisible(tester, find.text('Not this'));
       await _settle(tester);
       expect(find.text('Sample Ramen Bar'), findsOneWidget);
       expect(find.text(closest), findsOneWidget, reason: 'the next place of that answer is only close too');
