@@ -28,9 +28,15 @@ typedef AddressParts = ({String? street, String? neighborhood, String? city, Str
 /// What to call a matched spot: a short [label] for Home's chip and the
 /// fuller [address] shown before the guest confirms. Null when the phone
 /// gave nothing usable. Parts are used as given, only trimmed and de-duplicated.
-({String label, String address})? describeMatch(AddressParts parts) {
+///
+/// [typed] is what the guest typed. The phone names a street for any point,
+/// even the middle of a city, so the street is only used when the guest typed
+/// a number (an address); a neighbourhood leads the label only when they
+/// typed it. Otherwise the label is the city and the next part up, which is
+/// what tells two places with one name apart ("Springfield, Illinois").
+({String label, String address})? describeMatch(AddressParts parts, {String typed = ''}) {
   String? clean(String? s) => (s == null || s.trim().isEmpty) ? null : s.trim();
-  final street = clean(parts.street);
+  final street = RegExp(r'\d').hasMatch(typed) ? clean(parts.street) : null;
   final neighborhood = clean(parts.neighborhood);
   final city = clean(parts.city);
   final region = clean(parts.region);
@@ -45,9 +51,8 @@ typedef AddressParts = ({String? street, String? neighborhood, String? city, Str
 
   final address = distinct([street, neighborhood, city, region, country]);
   if (address.isEmpty) return null;
-  // The most specific part first, then the next one up, so two places with
-  // the same name can be told apart ("Springfield, Illinois").
-  final label = distinct([street ?? neighborhood, city, region, country]).take(2).toList();
+  final typedNeighborhood = neighborhood != null && typed.toLowerCase().contains(neighborhood.toLowerCase());
+  final label = distinct([street ?? (typedNeighborhood ? neighborhood : null), city, region, country]).take(2).toList();
   return (label: label.join(', '), address: address.join(', '));
 }
 
@@ -155,13 +160,21 @@ class LocationService {
       final marks = await geocoding.Geocoding().placemarkFromCoordinates(latitude, longitude);
       if (marks.isNotEmpty) {
         final m = marks.first;
-        match = describeMatch((
-          street: m.street,
-          neighborhood: m.subLocality,
-          city: m.locality ?? m.subAdministrativeArea,
-          region: m.administrativeArea,
-          country: m.country,
-        ));
+        // Number and street name: Android's `street` is the whole address
+        // line (seen on the emulator, 2026-11-29), which would repeat the
+        // city, region and country.
+        final number = (m.subThoroughfare ?? '').trim();
+        final road = (m.thoroughfare ?? '').trim();
+        match = describeMatch(
+          (
+            street: road.isEmpty ? null : (number.isEmpty ? road : '$number $road'),
+            neighborhood: m.subLocality,
+            city: (m.locality ?? '').trim().isNotEmpty ? m.locality : m.subAdministrativeArea,
+            region: m.administrativeArea,
+            country: m.country,
+          ),
+          typed: query,
+        );
       }
     } catch (_) {
       // Unnamed: the sheet says so and the typed words stay as the label.

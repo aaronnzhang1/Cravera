@@ -185,21 +185,28 @@ void main() {
   });
 
   test('describing a match: a short name for the chip, the full address to confirm', () {
+    const full = (street: '1 Example Street', neighborhood: 'Old Town', city: 'Exampleville', region: 'Testshire', country: 'Testland');
     expect(
-      describeMatch((street: '1 Example Street', neighborhood: 'Old Town', city: 'Exampleville', region: 'Testshire', country: 'Testland')),
+      describeMatch(full, typed: '1 example street'),
       (label: '1 Example Street, Exampleville', address: '1 Example Street, Old Town, Exampleville, Testshire, Testland'),
+      reason: 'an address was typed (it has a number): the street leads',
     );
     expect(
-      describeMatch((street: null, neighborhood: null, city: 'Springfield', region: 'Testshire', country: 'Testland')),
-      (label: 'Springfield, Testshire', address: 'Springfield, Testshire, Testland'),
-      reason: 'two places with one name are told apart by the next part up',
+      describeMatch(full, typed: 'exampleville'),
+      (label: 'Exampleville, Testshire', address: 'Old Town, Exampleville, Testshire, Testland'),
+      reason: 'a city was typed: no street (the phone names one for any point), and the next part up tells two cities apart',
     );
     expect(
-      describeMatch((street: ' ', neighborhood: 'Springfield', city: 'springfield', region: null, country: 'Testland')),
+      describeMatch(full, typed: 'old town exampleville'),
+      (label: 'Old Town, Exampleville', address: 'Old Town, Exampleville, Testshire, Testland'),
+      reason: 'a neighbourhood leads only when it was typed',
+    );
+    expect(
+      describeMatch((street: ' ', neighborhood: 'Springfield', city: 'springfield', region: null, country: 'Testland'), typed: 'springfield'),
       (label: 'Springfield, Testland', address: 'Springfield, Testland'),
       reason: 'blank and repeated parts are left out',
     );
-    expect(describeMatch((street: null, neighborhood: '', city: null, region: null, country: null)), isNull);
+    expect(describeMatch((street: null, neighborhood: '', city: null, region: null, country: null), typed: 'x'), isNull);
   });
 
   testWidgets('an unknown typed place keeps no location and says so', (tester) async {
