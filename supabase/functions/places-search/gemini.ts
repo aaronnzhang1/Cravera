@@ -115,12 +115,20 @@ export type Intent = {
    * A broad category ("fast food", "coffee", "late night food"): no dish,
    * style or place named. Places then ranks by distance, so the nearest open
    * places are among the 20 it returns. Never set with dishes, a reference
-   * or a cuisine type, and a broad search makes no extra search.
+   * or a cuisine type (a meal kind like fast food is fine), and a broad
+   * search makes no extra search.
    */
   broad?: true;
   /** "rating" when the guest asked for the best rated; otherwise nearest first. */
   sort?: "rating";
 };
+
+/**
+ * Allowed types that name a kind of meal, not a cuisine or dish (TASK-007):
+ * a craving with one of these can still be broad. Seen live on 2026-11-30:
+ * "late night open fast food" comes back with fast_food_restaurant.
+ */
+const BROAD_TYPES = ["fast_food_restaurant", "breakfast_restaurant", "brunch_restaurant"] as const;
 
 /** The intent used when Gemini is unavailable: the raw text, no filters. */
 export function fallbackIntent(query: string): Intent {
@@ -198,8 +206,10 @@ export function validateIntent(raw: unknown): Intent | null {
   const altQueries = altTexts(r.altQueries, textQuery);
   // A named dish, cuisine or place is a specific ask: Google's relevance finds
   // it, and ranking by distance could push it out of the 20 places Google
-  // returns. (A landmark in the text can't be told in code; the prompt says so.)
-  const broad = r.broad === true && dishes.length === 0 && !reference && includedType === null;
+  // returns. A meal-kind type ("fast food", breakfast) is still broad. (A
+  // landmark in the text can't be told in code; the prompt says so.)
+  const broad = r.broad === true && dishes.length === 0 && !reference &&
+    (includedType === null || (BROAD_TYPES as readonly string[]).includes(includedType));
   return {
     textQuery,
     includedType,
@@ -388,7 +398,7 @@ Examples (craving -> key fields):
 - "thai food" -> textQuery "thai restaurant", includedType "thai_restaurant"
 - "cheap late-night tacos" -> textQuery "tacos", includedType "mexican_restaurant", priceLevels [1,2], wants ["late-night"]
 - "quiet date spot, not too pricey" -> textQuery "romantic restaurant", priceLevels [1,2], wants ["quiet", "romantic"]
-- "late night open fast food" -> textQuery "fast food", wants ["late-night"], broad true
+- "late night open fast food" -> textQuery "fast food", includedType "fast_food_restaurant", wants ["late-night"], broad true
 - "best rated sushi" -> textQuery "sushi", includedType "sushi_restaurant", sort "rating"
 If a previous intent is given, the craving refines it: keep what still applies and change only what the refinement asks for. Keep any landmark or neighborhood in the previous textQuery unless the refinement replaces it or drops it (e.g. "anywhere nearby is fine").
 Use the local hour to read phrases like "late-night" or "breakfast".`;
