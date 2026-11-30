@@ -2,11 +2,12 @@
 //
 // 1. understand: craving (+ previous intent, + local hour) -> a search intent.
 // 2. judge:      intent + the Places candidates, with Google's own summaries
-//                and review snippets (TASK-006) -> a fit and an order of
-//                candidate refs.
+//                and review snippets (TASK-006) -> a fit for each candidate
+//                ref. Code then orders the places that fit (TASK-007,
+//                logic.ts fitOrder): strong first, nearest first.
 //
 // Gemini never writes anything the card shows: judging is only a fit label
-// and an order of refs we sent, so it can hide or reorder places, never add one.
+// for refs we sent, so it can hide places, never add one.
 //
 // Gemini's output is untrusted. Everything it returns is validated here and
 // reduced to a fixed shape: short phrases, values from allow-lists, and
@@ -109,6 +110,15 @@ export type Intent = {
   excludeNames?: string[];
   /** Other Places search texts, used only when the first search is thin. */
   altQueries?: string[];
+  // TASK-007, optional like the TASK-006 fields.
+  /**
+   * A broad category ("fast food", "coffee", "late night food"): no dish,
+   * style or place named. Places then ranks by distance, so the nearest open
+   * places are among the 20 it returns. Never set with dishes or a reference.
+   */
+  broad?: true;
+  /** "rating" when the guest asked for the best rated; otherwise nearest first. */
+  sort?: "rating";
 };
 
 /** The intent used when Gemini is unavailable: the raw text, no filters. */
@@ -185,6 +195,9 @@ export function validateIntent(raw: unknown): Intent | null {
   const reference = typeof r.reference === "string" ? phrases([r.reference], MAX_NAME)[0] : undefined;
   const excludeNames = nameKeys(r.excludeNames);
   const altQueries = altTexts(r.altQueries, textQuery);
+  // A named dish or place is a specific ask: Google's relevance finds it, and
+  // ranking by distance could push it out of the 20 places Google returns.
+  const broad = r.broad === true && dishes.length === 0 && !reference;
   return {
     textQuery,
     includedType,
@@ -197,6 +210,8 @@ export function validateIntent(raw: unknown): Intent | null {
     ...(reference ? { reference } : {}),
     ...(excludeNames.length > 0 ? { excludeNames } : {}),
     ...(altQueries.length > 0 ? { altQueries } : {}),
+    ...(broad ? { broad: true as const } : {}),
+    ...(r.sort === "rating" ? { sort: "rating" as const } : {}),
   };
 }
 
@@ -339,6 +354,8 @@ const INTENT_SCHEMA = {
     reference: { type: "string" },
     excludeNames: { type: "array", items: { type: "string" } },
     altQueries: { type: "array", items: { type: "string" } },
+    broad: { type: "boolean" },
+    sort: { type: "string", enum: ["rating"] },
   },
   // The TASK-006 fields are optional, so Gemini writes less when they don't
   // apply (live, 2026-11-29: the longer answer timed out often).
@@ -359,6 +376,8 @@ Only when they apply (leave them out otherwise):
 - reference: the name of a specific restaurant or chain the guest wants something LIKE, e.g. "Dave's Hot Chicken". Put what that place serves into textQuery and dishes, not its name.
 - excludeNames: names of specific restaurants or chains the guest does NOT want, e.g. "like Dave's but not Dave's" gives ["Dave's Hot Chicken"]. Never a cuisine or a food (that goes in avoids).
 - altQueries: up to 2 other short Places search texts that would find the same kind of place, using the words restaurants use, e.g. for omakase: "omakase sushi counter", "chef's choice sushi"; leave out if textQuery already says it plainly.
+- broad: true when the craving is only a broad category or meal with no dish, cuisine, style, restaurant or landmark named, e.g. "fast food", "coffee", "late night food", "somewhere to eat".
+- sort: "rating" only when they ask for the best, top or highest rated places.
 Use what you know about food: omakase is a chef's-choice sushi meal, usually Japanese or sushi places and priced high; ramen is Japanese noodle soup; pho is Vietnamese. Set includedType when the dish clearly belongs to one cuisine.
 Examples (craving -> key fields):
 - "omakase" -> textQuery "omakase sushi", includedType "sushi_restaurant", dishes ["omakase"], altQueries ["omakase sushi counter", "chef's choice sushi"]
@@ -367,6 +386,8 @@ Examples (craving -> key fields):
 - "thai food" -> textQuery "thai restaurant", includedType "thai_restaurant"
 - "cheap late-night tacos" -> textQuery "tacos", includedType "mexican_restaurant", priceLevels [1,2], wants ["late-night"]
 - "quiet date spot, not too pricey" -> textQuery "romantic restaurant", priceLevels [1,2], wants ["quiet", "romantic"]
+- "late night open fast food" -> textQuery "fast food", wants ["late-night"], broad true
+- "best rated sushi" -> textQuery "sushi", includedType "sushi_restaurant", sort "rating"
 If a previous intent is given, the craving refines it: keep what still applies and change only what the refinement asks for. Keep any landmark or neighborhood in the previous textQuery unless the refinement replaces it or drops it (e.g. "anywhere nearby is fine").
 Use the local hour to read phrases like "late-night" or "breakfast".`;
 
@@ -415,7 +436,7 @@ For every candidate, decide its fit:
 - "partial": a related place that could satisfy the craving, but nothing shows the specific ask (e.g. a sushi bar with no sign of omakase).
 - "none": it clearly doesn't fit (wrong kind of food, or it conflicts with "avoids").
 Return JSON only: "order" lists every candidate ref once, best fit first, as {"ref": "c1", "fit": "strong"} objects.
-Within the same fit: if distance is "near", prefer closer ones; when priceLevels is given, prefer those price levels; when includedType is given, prefer that cuisine.`;
+Only the fit matters: the order within the same fit is set afterwards.`;
 
 /** Judge step (TASK-006). Longer than the other calls: it reads more text. */
 export const JUDGE_TIMEOUT_MS = 5000;
@@ -432,8 +453,8 @@ export async function judge(
   timeoutMs: number,
 ): Promise<Judgement | null> {
   if (candidates.length === 0) return null;
-  // Altqueries are search plumbing, not something to judge against.
-  const { altQueries: _alt, ...asked } = intent;
+  // Search plumbing (other search texts, how to rank), not something to judge against.
+  const { altQueries: _alt, broad: _broad, sort: _sort, ...asked } = intent;
   const input = JSON.stringify({ intent: asked, candidates });
   const raw = await callGemini(config, JUDGE_SYSTEM, input, JUDGEMENT_SCHEMA, 1200, timeoutMs, JUDGE_TIMEOUT_MS);
   return validateJudgement(raw, candidates.map((c) => c.ref));

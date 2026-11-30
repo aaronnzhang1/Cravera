@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { readFileSync } from "node:fs";
 import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
-import { fallbackRefine, fallbackText, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
+import { fallbackRefine, fallbackText, fitOrder, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
@@ -498,6 +498,36 @@ test("if curation fails (e.g. Gemini 503), the wanted price still steers the ord
   const { results } = await (await handle(request({ query: "cheaper", ...here }), env, g.fn)).json();
   // In range first, then unknown price, then the rest; Places order within each; nothing dropped.
   assert.deepEqual(results.map((r: { placeId: string }) => r.placeId), ["cheap1", "cheap2", "unknown", "pricey"]);
+});
+
+test("intent: broad and sort (TASK-007) are validated and left out when they don't apply", () => {
+  assert.equal(validateIntent({ textQuery: "fast food", broad: true })?.broad, true);
+  assert.equal(validateIntent({ textQuery: "fast food", broad: "true" })?.broad, undefined, "only the boolean true");
+  assert.equal(validateIntent({ textQuery: "omakase sushi", broad: true, dishes: ["omakase"] })?.broad, undefined, "a named dish is not broad");
+  assert.equal(validateIntent({ textQuery: "hot chicken", broad: true, reference: "Dave's Hot Chicken" })?.broad, undefined, "a named place is not broad");
+  assert.equal(validateIntent({ textQuery: "sushi", sort: "rating" })?.sort, "rating");
+  for (const sort of ["price", "distance", "RATING", 1, true]) assert.equal(validateIntent({ textQuery: "sushi", sort })?.sort, undefined, String(sort));
+  const plain = validateIntent({ textQuery: "tacos", broad: false }) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(plain).sort(), ["avoids", "distance", "includedType", "priceLevels", "textQuery", "wants"]);
+});
+
+test("fit order (TASK-007): strong then partial; the price asked for, then nearest, then best rated; the same for any input order", () => {
+  const r = (id: string, fit: "strong" | "partial", distanceMeters: number, rating: number | null = null, priceLevel: number | null = null) =>
+    ({ placeId: id, fit, distanceMeters, rating, priceLevel }) as unknown as RestaurantResult;
+  const list = [r("far-strong", "strong", 900), r("near-partial", "partial", 100), r("near-strong", "strong", 200), r("mid-strong", "strong", 500)];
+  const ids = (xs: RestaurantResult[]) => xs.map((x) => x.placeId);
+  const plain = validateIntent({ textQuery: "fast food" })!;
+  assert.deepEqual(ids(fitOrder(list, plain)), ["near-strong", "mid-strong", "far-strong", "near-partial"]);
+  assert.deepEqual(ids(fitOrder([...list].reverse(), plain)), ids(fitOrder(list, plain)), "the input order doesn't matter");
+  // Same distance: the better rated first; no rating sorts after any rating.
+  const tie = [r("unrated", "strong", 300), r("ok", "strong", 300, 4.1), r("great", "strong", 300, 4.8)];
+  assert.deepEqual(ids(fitOrder(tie, plain)), ["great", "ok", "unrated"]);
+  // "Best rated": rating before distance, within each fit.
+  const rated = [r("near-ok", "strong", 100, 4.0), r("far-great", "strong", 900, 4.9), r("partial-top", "partial", 50, 5.0), r("unrated", "strong", 10)];
+  assert.deepEqual(ids(fitOrder(rated, validateIntent({ textQuery: "sushi", sort: "rating" })!)), ["far-great", "near-ok", "unrated", "partial-top"]);
+  // A price asked for: in range, then unknown, then out of range, before distance.
+  const priced = [r("near-pricey", "strong", 100, null, 3), r("far-cheap", "strong", 900, null, 1), r("mid-unknown", "strong", 500)];
+  assert.deepEqual(ids(fitOrder(priced, validateIntent({ textQuery: "tacos", priceLevels: [1, 2] })!)), ["far-cheap", "mid-unknown", "near-pricey"]);
 });
 
 test("price tie-break: only reorders, keeps Places order within groups, no-op without a price", () => {
