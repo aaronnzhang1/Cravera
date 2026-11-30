@@ -1,6 +1,6 @@
 # Handoff
 
-## v0.4 step 2 · Rate limits live; next TASK-009a (release v0.4.0)
+## v0.4 · Rate limits (#59) waiting to merge; TASK-009a built on top (release v0.4.0)
 
 - **Order (maintainer, 2026-11-29):** step 3 (TASK-UI-5 part 2) → step 2 rate limits → TASK-009a address suggestions → TASK-007 → 008 → 010 → 011 → location privacy grid → TASK-009b saved addresses → release gates. Criteria: [v0.4 execution plan](plans/v0.4-execution.md).
 - **Done:** step 3 (TASK-UI-5 part 2) is on `main`: PR A #56, PR B #57 (af8f08a, L3), PR C #58 (aeb96ff, L3). Each merged on the maintainer's word after a local Codex adversarial "approve" and a clean cloud Codex review on its final head, CI green. Residual risks are in each PR's description; deferred items are in [BACKLOG](BACKLOG.md). Boxes ticked in [the plan](plans/v0.4-execution.md) are the ones seen in the app.
@@ -15,4 +15,6 @@
   - Not observable in the app (tests only): no details or photo load before a listed place is opened; a place past its closing time is never listed; one request per refine.
   - The folder `C:\Developer\Cravera-wt51` is locked by a process; delete it when free. iPhone checks and release gates: [BACKLOG.md](BACKLOG.md).
   - One caller can use up a day's ceiling, and everyone behind one address shares a caller's limit (ADR 0007, consequences).
-- **Next action:** confirm #59's "Live" comment exists (see above), then TASK-009a (address suggestions, L3: a new paid Google API): scope and proof first, from [the plan](plans/v0.4-execution.md).
+- **TASK-009a (address suggestions, L3), branch `feat/address-suggestions`, stacked on #59:** built with tests (server: `supabase/functions/place-suggest`; app: the place sheet). Details and the maintainer's go-ahead are in [the plan](plans/v0.4-execution.md). Its reviews run once #59 is merged and it sits on `main`. **Before it merges (its first deploy): the maintainer sets a daily quota for Autocomplete in Google Cloud.** Checks on this branch: server tests 244 passed, 1 skipped; `flutter test` 365 passed. Not seen in the app (the function is not deployed).
+- **#59 is not merged yet:** its last local adversarial review could not run (local Codex's usage limit, until 10:55 PM PST on 2026-11-29); cloud Codex is clean on its head b891baf and CI is green. Run the adversarial review on b891baf, post it, and merge if it has no new blocking finding; then the live proof below.
+- **Next action:** #59: the adversarial review, merge, live proof (see the hosted-project bullet). Then this branch: update from `main`, retarget its PR to `main`, local adversarial and cloud Codex reviews, the app walk once deployed.

@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/profile_service.dart';
 import '../services/craving_search.dart';
 import '../services/location_service.dart';
+import '../services/places_service.dart' show PlaceSuggestion;
 import '../services/saved_hub.dart';
 import '../services/saved_places_service.dart';
 
@@ -295,6 +296,40 @@ class AppSession extends ChangeNotifier {
     final generation = accountGeneration;
     final found = await locationService.lookUp(place);
     return request == _locationRequest && generation == accountGeneration ? found : null;
+  }
+
+  /// Whether Google's suggestions can be asked for at all (the app has its
+  /// server key). Without them the sheet works as before, with "Find".
+  bool get canSuggestPlaces => search.places != null;
+
+  /// Google's suggestions for the place being typed (TASK-009a), or null when
+  /// there are none to be had, or the account changed while they were
+  /// fetched: what one person typed is never answered to another.
+  Future<List<PlaceSuggestion>?> suggestPlaces(String words, String sessionToken) async {
+    final service = search.places;
+    if (service == null) return null;
+    final generation = accountGeneration;
+    final found = await service.suggestPlaces(words, sessionToken: sessionToken, near: _searchLocation);
+    return generation == accountGeneration ? found : null;
+  }
+
+  /// Where a picked suggestion is, and sets nothing: like [findTypedPlace],
+  /// the sheet shows the match first. Null if it couldn't be looked up, or if
+  /// a newer location choice, a sign-out or another account came meanwhile.
+  Future<SearchLocation?> findSuggestedPlace(PlaceSuggestion picked, String sessionToken) async {
+    final service = search.places;
+    if (service == null) return null;
+    final request = _locationRequest;
+    final generation = accountGeneration;
+    final spot = await service.resolveSuggestion(picked.placeId, sessionToken: sessionToken);
+    if (spot == null || request != _locationRequest || generation != accountGeneration) return null;
+    return SearchLocation(
+      latitude: spot.latitude,
+      longitude: spot.longitude,
+      label: picked.title,
+      matchedAddress: spot.address ?? [picked.title, ?picked.subtitle].join(', '),
+      matchedByGoogle: true,
+    );
   }
 
   /// Searches around a place [findTypedPlace] returned, once the guest has

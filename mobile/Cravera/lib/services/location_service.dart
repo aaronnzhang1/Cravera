@@ -19,12 +19,18 @@ class SearchLocation {
   /// the match, so a street the guest didn't mean can be seen.
   final String? matchedNear;
 
+  /// True when the guest picked this place from Google's suggestions
+  /// (TASK-009a), so the sheet says who matched it. False for the phone's own
+  /// map service and for the device location.
+  final bool matchedByGoogle;
+
   const SearchLocation({
     required this.latitude,
     required this.longitude,
     required this.label,
     this.matchedAddress,
     this.matchedNear,
+    this.matchedByGoogle = false,
   });
 }
 

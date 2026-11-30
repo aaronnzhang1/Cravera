@@ -1,6 +1,7 @@
 import 'dart:async' show Completer, StreamSubscription, TimeoutException, unawaited;
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,15 @@ import 'location_service.dart';
 import 'saved_hub.dart' show SavedBasics;
 
 /// What went wrong with a search, so the screen can say something useful.
+/// One of Google's suggestions for a place being typed (TASK-009a). Every
+/// word is Google's: [title] is the place or street, [subtitle] where it is.
+class PlaceSuggestion {
+  final String placeId;
+  final String title;
+  final String? subtitle;
+  const PlaceSuggestion({required this.placeId, required this.title, this.subtitle});
+}
+
 enum PlacesSearchError {
   /// The app has no Supabase URL or key, or the server rejected the key.
   notConfigured,
@@ -188,6 +198,95 @@ class PlacesService {
       final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
       if (response.statusCode != 200) return null;
       return PlaceDetails.fromJson(jsonDecode(utf8.decode(response.bodyBytes)), placeId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The function behind Google's place suggestions (TASK-009a).
+  static final suggestEndpoint = Uri.parse('${AppConstants.supabaseUrl}/functions/v1/place-suggest');
+
+  /// Suggestions answer while the guest is typing, so they don't wait long.
+  static const suggestTimeout = Duration(seconds: 6);
+
+  /// A new Autocomplete session token (a version 4 UUID). One token covers the
+  /// suggestions for one place being typed and the lookup of the pick, which
+  /// Google bills as one session rather than per keystroke.
+  static String newSessionToken([Random? random]) {
+    final r = random ?? Random.secure();
+    final b = List<int>.generate(16, (_) => r.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+
+  /// Google's suggestions for the place being typed, best first (five at
+  /// most). Null when they can't be had (offline, rate limited, server
+  /// error): the sheet then simply shows none. [near] is the current search
+  /// area; the server passes Google only a rough version of it.
+  Future<List<PlaceSuggestion>?> suggestPlaces(String input, {required String sessionToken, SearchLocation? near}) async {
+    final words = input.trim();
+    if (words.length < 3 || words.length > 120) return null;
+    final request = http.Request('POST', suggestEndpoint)
+      ..followRedirects = false
+      ..headers.addAll({'Content-Type': 'application/json', 'apikey': publishableKey})
+      ..body = jsonEncode({
+        'input': words,
+        'sessionToken': sessionToken,
+        if (near != null) 'near': {'latitude': near.latitude, 'longitude': near.longitude},
+      });
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(suggestTimeout);
+      if (response.statusCode != 200) return null;
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      final list = body is Map ? body['suggestions'] : null;
+      if (list is! List) return null;
+      final out = <PlaceSuggestion>[];
+      for (final s in list) {
+        if (s is! Map) continue;
+        final id = s['placeId'];
+        final title = s['title'];
+        final subtitle = s['subtitle'];
+        if (id is! String || !_placeId.hasMatch(id) || title is! String || title.trim().isEmpty) continue;
+        out.add(PlaceSuggestion(
+          placeId: id,
+          title: title.trim(),
+          subtitle: subtitle is String && subtitle.trim().isNotEmpty ? subtitle.trim() : null,
+        ));
+        if (out.length == 5) break;
+      }
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Where a picked suggestion is: coordinates and Google's address for it.
+  /// Null on any failure. Sending the session's token ends the session.
+  Future<({double latitude, double longitude, String? address})?> resolveSuggestion(
+    String placeId, {
+    required String sessionToken,
+  }) async {
+    if (!_placeId.hasMatch(placeId)) return null;
+    final request = http.Request('POST', suggestEndpoint)
+      ..followRedirects = false
+      ..headers.addAll({'Content-Type': 'application/json', 'apikey': publishableKey})
+      ..body = jsonEncode({'mode': 'resolve', 'placeId': placeId, 'sessionToken': sessionToken});
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(suggestTimeout);
+      if (response.statusCode != 200) return null;
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is! Map) return null;
+      final lat = body['latitude'];
+      final lng = body['longitude'];
+      if (lat is! num || lng is! num || !lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) return null;
+      final address = body['address'];
+      return (
+        latitude: lat.toDouble(),
+        longitude: lng.toDouble(),
+        address: address is String && address.trim().isNotEmpty ? address.trim() : null,
+      );
     } catch (_) {
       return null;
     }
