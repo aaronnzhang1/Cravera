@@ -7,8 +7,12 @@
 // never logged. Same access rule as the other functions: callers send a
 // publishable key, checked in code because verify_jwt is off.
 //
-// Two modes, one Autocomplete session (Google bills a session that ends with
-// a Place Details call as one unit, not per keystroke):
+// Two modes, one Autocomplete session per place typed. Google's session
+// pricing (checked 2026-11-29): when the session ends with a Place Details
+// call for Essentials fields, as here, its first 12 suggestion requests are
+// billed one by one (10,000 a month are free) and later ones are not; an
+// abandoned session is billed per request. So the app keeps its requests few,
+// and the day's ceiling keeps the month inside the free allowance.
 //   suggest  { input, sessionToken, near? }   -> up to five suggestions
 //   resolve  { mode: "resolve", placeId, sessionToken } -> its coordinates and address
 

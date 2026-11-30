@@ -1571,7 +1571,15 @@ class _PlaceSheetState extends State<_PlaceSheet> {
 
   /// After the guest stops typing for this long, suggestions are asked for:
   /// one request per pause, not one per letter.
-  static const _typingPause = Duration(milliseconds: 350);
+  static const _typingPause = Duration(milliseconds: 400);
+
+  /// The most suggestion requests one opening of the sheet may send. Each is
+  /// a billable Google call out of a daily allowance everyone shares, and a
+  /// slow typist pauses after every letter: after this many the sheet stops
+  /// asking and "Find" (the phone's own map service) is the way on.
+  static const _maxSuggestRequests = 12;
+  int _suggestSent = 0;
+  bool get _suggestSpent => _suggestSent >= _maxSuggestRequests;
 
   ModalRoute<Object?>? _route;
 
@@ -1603,7 +1611,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _suggestSoon?.cancel();
       _suggestRequest++;
       if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
-      if (words.length >= 3 && widget.session.canSuggestPlaces) _suggestSoon = Timer(_typingPause, _suggest);
+      if (words.length >= 3 && widget.session.canSuggestPlaces && !_suggestSpent) _suggestSoon = Timer(_typingPause, _suggest);
     }
     if (words == _foundFor) return;
     if (_match == null && !_notFound && !_finding) return;
@@ -1618,8 +1626,9 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   Future<void> _suggest() async {
     // The pause ended after the sheet began to close, or after the account
     // changed: what was typed is not sent.
-    if (!_live) return;
+    if (!_live || _suggestSpent) return;
     final request = _suggestRequest;
+    _suggestSent++;
     final found = await widget.session.suggestPlaces(_suggestedFor, _sessionToken);
     if (!_live || request != _suggestRequest) return;
     setState(() => _suggestions = found ?? const []);
@@ -1789,6 +1798,9 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                                 // The exact spot, when the address above is only an area.
                                 if (near != null)
                                   Text('Near $near', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                                // Google's address carries Google's logo, in
+                                // the same card, so one is never seen without the other.
+                                if (match.matchedByGoogle) const _GoogleMapsCredit(topPadding: 6),
                               ],
                             ),
                           ),
@@ -1803,22 +1815,27 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   child: const Text('Search here'),
                 ),
                 TextButton(onPressed: _editAgain, child: const Text('Not the right place? Edit')),
-                // The address above is Google's: its logo stays with it.
-                if (match.matchedByGoogle)
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 4)),
-                  ),
               ]
               // Google's suggestions for the words so far. Every word in a row
               // is Google's, and its logo says so (its terms ask for that).
+              // The logo comes first, right under the field, so it is on
+              // screen with the rows (the sheet scrolls to the field being typed in).
               else if (_suggestions.isNotEmpty) ...[
-                for (final s in _suggestions) _SuggestionRow(suggestion: s, onTap: () => _pick(s)),
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 8)),
+                  child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 0)),
                 ),
-              ],
+                for (final s in _suggestions) _SuggestionRow(suggestion: s, onTap: () => _pick(s)),
+              ]
+              // The sheet has asked as often as it may: say what still works.
+              else if (_suggestSpent && !_finding && !_notFound)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'No more suggestions for now. "Find" looks up what you typed.',
+                    style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                  ),
+                ),
               if (widget.offerDeviceLocation) ...[
                 const SizedBox(height: 4),
                 OutlinedButton.icon(

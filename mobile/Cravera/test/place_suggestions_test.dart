@@ -7,6 +7,7 @@ import 'package:cravera/main.dart';
 import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/places_service.dart';
+import 'package:cravera/widgets/glass.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -92,6 +93,10 @@ Future<(AppSession, _Suggest, _Phone)> _openSheet(WidgetTester tester, {bool wit
 
 Finder get _field => find.byType(TextField).last;
 
+/// Google's logo inside the match card whose small heading is [heading].
+Finder _logoInCard(String heading) =>
+    find.descendant(of: find.ancestor(of: find.text(heading), matching: find.byType(Glass)).first, matching: find.byType(Image));
+
 void main() {
   for (final scale in [1.0, 2.0]) {
     testWidgets('typing shows Google\'s suggestions; a pick is shown as the match and set only by "Search here" (${scale}x text)', (tester) async {
@@ -129,7 +134,8 @@ void main() {
       expect(find.text('Google matched'), findsOneWidget);
       expect(find.text('1 Example Street, Exampleville, Testland'), findsOneWidget, reason: "Google's address for the pick");
       expect(find.text('Example Square'), findsNothing, reason: 'the other suggestions are gone');
-      expect(find.bySemanticsLabel('Google Maps'), findsOneWidget, reason: "Google's logo stays with the address it gave");
+      expect(_logoInCard('Google matched'), findsOneWidget, reason: "Google's logo stays with the address it gave");
+      expect(find.bySemanticsLabel(RegExp('^Google matched 1 Example Street')), findsOneWidget, reason: 'and a screen reader hears who matched it');
       expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
       expect(suggest.resolved.single.$1, 'fake-place-1');
       expect(suggest.resolved.single.$2, suggest.asked.single.$2, reason: 'the pick ends the session its suggestions belonged to');
@@ -239,7 +245,7 @@ void main() {
     await _settle(tester);
     expect(phone.lookUps, ['Example Corner']);
     expect(find.text('Your phone found a spot'), findsOneWidget);
-    expect(find.bySemanticsLabel('Google Maps'), findsNothing, reason: "the phone's match is not Google's");
+    expect(_logoInCard('Your phone found a spot'), findsNothing, reason: "the phone's match is not Google's");
     await tester.ensureVisible(find.text('Search here'));
     await tester.tap(find.text('Search here'));
     await _settle(tester);
@@ -255,6 +261,42 @@ void main() {
     await tester.enterText(_field, 'Example');
     await _settle(tester);
     expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+  });
+
+  testWidgets('a slow typist can\u2019t spend a request per letter without end: after twelve the sheet stops asking and "Find" still works', (tester) async {
+    final (session, suggest, phone) = await _openSheet(tester);
+    var words = 'Exa';
+    for (var i = 0; i < 20; i++) {
+      words += 'm';
+      await tester.enterText(_field, words);
+      await tester.pump(const Duration(milliseconds: 600)); // a pause after every letter
+    }
+    await _settle(tester);
+    expect(suggest.asked, hasLength(12));
+    expect({for (final a in suggest.asked) a.$2}, hasLength(1), reason: 'all in one session');
+    expect(find.textContaining('No more suggestions for now'), findsOneWidget);
+    expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(phone.lookUps, [words]);
+    expect(find.text('Your phone found a spot'), findsOneWidget);
+    expect(session.searchLocation?.label, 'Near you');
+  });
+
+  testWidgets("Google's logo is above its suggestions, and inside the card of the match it made", (tester) async {
+    await _openSheet(tester);
+    await tester.enterText(_field, 'Exam');
+    await _settle(tester);
+    final logo = find.bySemanticsLabel('Google Maps');
+    expect(tester.getRect(logo).bottom, lessThanOrEqualTo(tester.getRect(find.text('1 Example Street')).top), reason: 'first, right under the field');
+    expect(tester.getRect(logo).top, greaterThanOrEqualTo(tester.getRect(_field).bottom));
+
+    await tester.tap(find.text('1 Example Street'));
+    await _settle(tester);
+    final card = tester.getRect(find.ancestor(of: find.text('Google matched'), matching: find.byType(Glass)).first);
+    final inCard = tester.getRect(_logoInCard('Google matched'));
+    expect(card.expandToInclude(inCard), card, reason: 'the logo is part of the card that shows the address');
   });
 
   testWidgets('"Find" before the pause ends asks the phone only: no suggestion request is sent or shown', (tester) async {

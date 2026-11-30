@@ -210,8 +210,9 @@ class PlacesService {
   static const suggestTimeout = Duration(seconds: 6);
 
   /// A new Autocomplete session token (a version 4 UUID). One token covers the
-  /// suggestions for one place being typed and the lookup of the pick, which
-  /// Google bills as one session rather than per keystroke.
+  /// suggestions for one place being typed and the lookup of the pick. Google
+  /// still bills a session's first 12 suggestion requests one by one, so the
+  /// sheet asks rarely (a pause in typing, a cap per sheet).
   static String newSessionToken([Random? random]) {
     final r = random ?? Random.secure();
     final b = List<int>.generate(16, (_) => r.nextInt(256));
