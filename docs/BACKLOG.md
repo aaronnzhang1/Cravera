@@ -42,6 +42,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
 - Keyboard: Tab forward does not scroll a page up to a link that is above the view (Flutter reveals downward on Tab, upward on Shift+Tab), so focus can land out of sight on the scrolled card (#57).
+- Place suggestions (#61, adversarial round 13): going back to words already asked for in the same opening of the sheet sends Google the same request again (one more of the sheet's twelve). Fix: remember answers by words for the life of the session token. Bounded by the sheet's cap and the daily ceiling, so not built yet.
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.
 - "kangaroo steak" (San Francisco) makes the live server answer `matched: false` with places: use it to see the closest-places chat. The places it lists (bars, a sandwich chain) show how weak "closest" is today: part of the search work below.
 
@@ -51,6 +52,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - If sign-up returns 500, check Logs → Auth first (once it was Auth's own migrations; a project restart fixed it).
 - The Supabase logs CLI doesn't work for counting calls; use the Google Cloud console's API metrics.
 - The `secrets` check reads every commit on a branch, so a made-up value that looks like a secret (for example a UUID in a variable named `token`) fails it for good: use plainly fake values such as `00000000-0000-4000-8000-000000000001` (seen on #60, 2026-11-29; the branch was rebuilt as `feat/place-suggestions`).
+- Cloud Codex can leave P2 findings as inline review comments while its summary comment still says "Didn't find any major issues": read `gh api repos/<owner>/<repo>/pulls/<n>/comments` as well, and reply to and resolve each thread (the `main` ruleset wants them resolved). Missed for a while on #61.
 - Edge Function tests run locally, not in CI: `node --test supabase/functions/<name>/*.test.ts` (Node 24 on the PC; Node 22 on the Mac needs `--experimental-strip-types`).
 - Web builds ignore `followRedirects = false`; web isn't a target.
 - PC: `adb` and `emulator` live under `%LOCALAPPDATA%\Android\Sdk` (not on PATH); in Git Bash set `MSYS_NO_PATHCONV=1` for `adb shell` paths. Supabase CLI at `~/bin/supabase.exe`.
