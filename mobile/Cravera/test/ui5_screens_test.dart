@@ -12,6 +12,7 @@ import 'package:cravera/services/location_service.dart';
 import 'package:cravera/widgets/floating_cards.dart';
 import 'package:cravera/widgets/glass_nav.dart';
 import 'package:cravera/widgets/swipe_decision.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -287,6 +288,25 @@ void main() {
       await _settle(tester);
     }
     expect(bar(), 1);
+
+    // A mouse wheel over the bar scrolls the card too.
+    final wheelFrom = pixels();
+    final mouse = TestPointer(7, PointerDeviceKind.mouse);
+    final over = Offset(barRect.right - 80, barRect.center.dy);
+    await tester.sendEventToBinding(mouse.hover(over));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, -80)));
+    await _settle(tester);
+    expect(pixels(), lessThan(wheelFrom - 40), reason: 'the wheel scrolled the card back up');
+    await tester.sendEventToBinding(mouse.removePointer());
+    await tester.drag(card, const Offset(0, -300));
+    await _settle(tester);
+    expect(bar(), 1);
+
+    // A tap on the solid strip, beside the buttons, reaches nothing under it.
+    await tester.tapAt(over);
+    await _settle(tester);
+    expect(find.text('What are you craving?'), findsNothing);
+    expect(find.text('Test Noodle House'), findsOneWidget);
     await tester.tap(find.text('New craving'));
     await _settle(tester);
     expect(find.text('What are you craving?'), findsOneWidget);

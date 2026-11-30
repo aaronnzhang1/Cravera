@@ -1,7 +1,7 @@
 import 'dart:async' show Timer;
 import 'dart:typed_data' show Uint8List;
 
-import 'package:flutter/gestures.dart' show Drag;
+import 'package:flutter/gestures.dart' show Drag, GestureBinding, PointerScrollEvent, PointerSignalEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:go_router/go_router.dart';
@@ -1800,7 +1800,9 @@ class _CardScrollState extends State<_CardScroll> {
 /// scrolls under a bar (as under any app bar) and no line is half covered by
 /// a floating button. Once solid, a tap on it reaches nothing hidden
 /// underneath. An up or down drag that starts anywhere on the bar, the
-/// buttons included, scrolls the card.
+/// buttons included, scrolls the card, and so does a mouse wheel over it.
+/// (The bar is handed these because it sits over the scroll view, not in it:
+/// a scroll view's own semantics allow nothing but its content inside.)
 class _CardBar extends StatefulWidget {
   final ScrollController scroll;
 
@@ -1824,6 +1826,14 @@ class _CardBarState extends State<_CardBar> {
     super.dispose();
   }
 
+  /// A mouse wheel (or a trackpad's scroll) over the bar scrolls the card.
+  void _onSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0 || !widget.scroll.hasClients) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+      if (widget.scroll.hasClients) widget.scroll.position.pointerScroll((e as PointerScrollEvent).scrollDelta.dy);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final scroll = widget.scroll;
@@ -1831,7 +1841,9 @@ class _CardBarState extends State<_CardBar> {
       top: 0,
       left: 0,
       right: 0,
-      child: GestureDetector(
+      child: Listener(
+        onPointerSignal: _onSignal,
+        child: GestureDetector(
         onVerticalDragStart: (d) {
           if (scroll.hasClients) _drag = scroll.position.drag(d, () => _drag = null);
         },
@@ -1874,6 +1886,7 @@ class _CardBarState extends State<_CardBar> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );
