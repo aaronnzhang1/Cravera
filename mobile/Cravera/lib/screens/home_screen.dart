@@ -2053,7 +2053,7 @@ class _HoursRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = restaurant;
     final line = hoursLine(
-      now: DateTime.now(),
+      now: AppSessionScope.of(context).search.now,
       closesAt: r.closesAt,
       closesLocal: r.closesLocal,
       hoursDate: r.hoursDate,

@@ -70,7 +70,12 @@ class SearchAnswer {
   /// Closer (an older server ignores the request and doesn't say this).
   final bool compared;
 
-  const SearchAnswer(this.results, {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false});
+  /// The server's clock when it answered (UTC), to correct a phone clock
+  /// that runs slow; null from an older server.
+  final DateTime? serverTime;
+
+  const SearchAnswer(this.results,
+      {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false, this.serverTime});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -417,6 +422,7 @@ class PlacesService {
           matched: parseMatched(body),
           nothing: parseNothing(body),
           compared: parseCompared(body),
+          serverTime: parseServerTime(body),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -487,6 +493,16 @@ class PlacesService {
       return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
     } on FormatException {
       return true;
+    }
+  }
+
+  /// The server's clock in its answer, or null.
+  static DateTime? parseServerTime(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? _time(decoded['serverTime']) : null;
+    } on FormatException {
+      return null;
     }
   }
 

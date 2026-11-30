@@ -43,6 +43,9 @@ class FakePlaces extends PlacesService {
   /// Whether each answer says every match was already shown.
   bool noNewPlacesFlag = false;
 
+  /// The server's clock to send with each answer (null: an older server).
+  DateTime Function()? serverClock;
+
   /// Returns photo bytes for a photo name; no photo when not set.
   FutureOr<Uint8List?> Function(String name)? photo;
 
@@ -114,7 +117,8 @@ class FakePlaces extends PlacesService {
     localHours.add(localHour);
     radii.add(radiusMeters);
     return SearchAnswer(await answer(query),
-        intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag);
+        intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag,
+        serverTime: serverClock?.call());
   }
 
   @override
@@ -376,6 +380,30 @@ void main() {
     expect(search.checkFresh(), isFalse);
     expect(search.status, SearchStatus.expired);
     expect(search.current, isNull, reason: "Let's go can't send anyone there");
+  });
+
+  test("a phone clock 5 minutes slow can't keep a closed place open: the server's clock decides", () async {
+    var server = DateTime.utc(2026, 1, 1, 20);
+    DateTime phone() => server.subtract(const Duration(minutes: 5));
+    final closes = server.add(const Duration(minutes: 2));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: phone);
+    await search.start('ramen', here);
+    expect(search.now, server, reason: 'corrected to the server');
+    server = server.add(const Duration(minutes: 3)); // closed a minute ago; the phone reads 3 min before closing
+    expect(phone().isBefore(closes), isTrue);
+    expect(search.isFresh, isFalse);
+    expect(search.checkFresh(), isFalse, reason: "Let's go / directions are refused");
+    expect(search.status, SearchStatus.expired);
+  });
+
+  test('without a server time (an older server) the phone clock is used', () async {
+    final phone = DateTime.utc(2026, 1, 1, 20);
+    final places = FakePlaces((_) => [place('a')]);
+    final search = CravingSearch(places: places, clock: () => phone);
+    await search.start('ramen', here);
+    expect(search.now, phone);
   });
 
   test('the next change is "closes soon", then closing, then the 15 minutes', () async {

@@ -792,7 +792,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
-  const answerBody: Record<string, unknown> = { results, intent };
+  // The server's clock, so the app can correct a slow phone clock for hours.
+  const answerBody: Record<string, unknown> = { results, intent, serverTime: new Date(now()).toISOString() };
   if (relativeTo) answerBody.compared = true;
   if (noNewPlaces) answerBody.noNewPlaces = true;
   if (!matched && results.length > 0) answerBody.matched = false;

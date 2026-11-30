@@ -29,6 +29,16 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   static const freshFor = Duration(minutes: 15);
 
   final DateTime Function() _now;
+
+  /// The time to judge opening hours and freshness by: the phone's clock
+  /// corrected by the server's (a phone running slow must not keep a closed
+  /// place looking open). See [_skew].
+  DateTime get now => _now().add(_skew);
+
+  /// Server time minus the phone's time when the request was sent. That is
+  /// the latest the true time can be (the server answered after the request
+  /// left), so a pick expires early rather than late. Zero without a server time.
+  Duration _skew = Duration.zero;
   DateTime? _searchedAt;
 
   /// Null when the app has no publishable key: every search then fails with
@@ -438,6 +448,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final left = service.timeout - waited.elapsed;
     try {
       // An older server already searched in the understand call: use that.
+      final sentAt = _now();
       final answer = read?.legacy ?? await service.search(
         intent: intentRead,
         intentUnderstood: read?.understood ?? false,
@@ -472,7 +483,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
-      _searchedAt = _now();
+      final serverTime = answer.serverTime;
+      final skew = serverTime == null ? Duration.zero : serverTime.difference(sentAt);
+      // A wild server time (over a day off) is ignored rather than trusted.
+      _skew = skew.abs() <= const Duration(days: 1) ? skew : Duration.zero;
+      _searchedAt = now;
       _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
       _markShown();
     } on PlacesSearchException catch (e) {
@@ -530,7 +545,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   bool get isFresh {
     final at = _searchedAt;
-    return (at == null || _now().difference(at) <= freshFor) && !_shownHasClosed;
+    return (at == null || now.difference(at) <= freshFor) && !_shownHasClosed;
   }
 
   /// Google's closing time for the place on screen has passed: it is no
@@ -538,7 +553,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   bool get _shownHasClosed {
     if (_status != SearchStatus.showing) return false;
     final closes = _results[_index].closesAt;
-    return closes != null && !_now().isBefore(closes);
+    return closes != null && !now.isBefore(closes);
   }
 
   /// The next moment the screen must look again without any tap: "Closes
@@ -547,7 +562,6 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   DateTime? get nextChange {
     final at = _searchedAt;
     if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
-    final now = _now();
     final shown = _status == SearchStatus.showing ? _results[_index] : null;
     final closes = shown?.closesAt;
     final moments = [
@@ -566,7 +580,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// How long until [nextChange], by this search's own clock.
   Duration? get untilNextChange {
     final at = nextChange;
-    return at?.difference(_now());
+    return at?.difference(now);
   }
 
   bool checkFresh() {

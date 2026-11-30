@@ -279,11 +279,12 @@ test("missing optional fields become null, never demo data", () => {
 
 test("no places is an empty list, not an error", async () => {
   const { fn } = fakeFetch(new Response("{}"));
-  const res = await handle(request({ query: "ramen", ...here }), env, fn);
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => 0 }, fn);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
     results: [],
     intent: { textQuery: "ramen", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] },
+    serverTime: "1970-01-01T00:00:00.000Z",
   });
 });
 
@@ -403,4 +404,11 @@ test("hours: the place's day ends by its own zone, even when clocks fall back at
   const h = hoursOf(p, sat2230);
   assert.equal(h.hoursDate, "2026-04-04");
   assert.equal(h.dayEndsAt, "2026-04-05T04:00:00.000Z");
+});
+
+test("the answer carries the server's clock, so the app can correct a slow phone", async () => {
+  const at = Date.parse("2026-06-01T20:00:00Z");
+  const g = fakeFetch(new Response(JSON.stringify({ places: [place()] })));
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => at }, g.fn);
+  assert.equal((await res.json()).serverTime, "2026-06-01T20:00:00.000Z");
 });

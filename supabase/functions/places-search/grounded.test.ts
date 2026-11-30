@@ -175,7 +175,7 @@ test("a prompt injection in a review can at worst reorder or hide: the answer ke
     [geminiAnswer({ order: [{ ref: "c2", fit: "strong", name: "Invented Place", address: "1 Fake St" }, ...["c1", "c3", "c4", "c5"].map((ref) => ({ ref, fit: "partial" }))], say: "hello" })],
   );
   const body = await (await handle(search(omakase), env, g.fn)).json();
-  assert.deepEqual(Object.keys(body).sort(), ["intent", "results"]);
+  assert.deepEqual(Object.keys(body).sort(), ["intent", "results", "serverTime"]);
   assert.equal(body.results[0].placeId, "p1");
   assert.ok(body.results.every((r: { name: string }) => r.name.startsWith("Test Place")), "names come from Places only");
 });
