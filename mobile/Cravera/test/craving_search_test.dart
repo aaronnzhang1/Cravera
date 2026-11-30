@@ -45,6 +45,7 @@ class FakePlaces extends PlacesService {
 
   /// The server's clock to send with each answer (null: an older server).
   DateTime Function()? serverClock;
+  bool closedInFlight = false;
 
   /// Returns photo bytes for a photo name; no photo when not set.
   FutureOr<Uint8List?> Function(String name)? photo;
@@ -118,7 +119,7 @@ class FakePlaces extends PlacesService {
     radii.add(radiusMeters);
     return SearchAnswer(await answer(query),
         intent: this.intent, matched: matched, nothing: nothing, compared: compared, noNewPlaces: noNewPlacesFlag,
-        serverTime: serverClock?.call());
+        serverTime: serverClock?.call(), closedInFlight: closedInFlight);
   }
 
   @override
@@ -528,6 +529,15 @@ void main() {
     expect(search.status, SearchStatus.expired);
     expect(search.current, isNull);
     expect(search.foundNothing, isFalse);
+  });
+
+  test('the server saying its matches closed in flight reads "out of date", not "nothing open matched"', () async {
+    final places = FakePlaces((_) => [])..closedInFlight = true;
+    final search = CravingSearch(places: places);
+    await search.start('ramen', here);
+    expect(search.status, SearchStatus.expired);
+    expect(search.foundNothing, isFalse);
+    expect(places.detailRequests, isEmpty);
   });
 
   test('a place closed on the way to the app is never shown', () async {

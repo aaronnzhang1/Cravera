@@ -690,6 +690,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Places only the extra search found: shown only once the judge has checked them.
   const altOnly = new Set<string>();
   let altGoogle = 0;
+  let altClosed = 0;
   // Only for an understood intent: its results always go to the judge. A
   // fallback intent from the app (intentUnderstood false) skips the judge, so
   // its other way to search could add places unrelated to the craving.
@@ -716,6 +717,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (more) {
       const have = new Set(found.map((r) => r.placeId));
       altGoogle = more.results.length;
+      altClosed = more.justClosed;
       const added = wanted(more.results).filter((r) => !have.has(r.placeId));
       for (const r of added) altOnly.add(r.placeId);
       found = [...found, ...added];
@@ -833,6 +835,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const answerBody: Record<string, unknown> = { results, intent, serverTime: new Date(now()).toISOString() };
   if (relativeTo) answerBody.compared = true;
   if (noNewPlaces) answerBody.noNewPlaces = true;
+  // Nothing to show, but Google's open matches closed while we worked: the
+  // app says "out of date, search again", not "nothing open matched".
+  else if (results.length === 0 && answer.justClosed + altClosed > 0) answerBody.closedInFlight = true;
   if (!matched && results.length > 0) answerBody.matched = false;
   return json(200, answerBody);
 }

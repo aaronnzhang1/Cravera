@@ -511,7 +511,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       final results = [for (final r in eligible) if (!(timed && _hasClosed(r))) timed ? r : r.withoutHours()];
       // Matches were found, but all closed by the cautious clock on the way:
       // "out of date, search again", never "nothing open matched".
-      final closedOnTheWay = results.isEmpty && eligible.isNotEmpty;
+      final closedOnTheWay = results.isEmpty && (eligible.isNotEmpty || answer.closedInFlight);
       // For Cheaper / Closer only a server that compared with the card is
       // believed (an older one ignores `than`).
       final trusted = than == null || answer.compared;

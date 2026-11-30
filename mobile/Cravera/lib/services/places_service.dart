@@ -74,8 +74,18 @@ class SearchAnswer {
   /// that runs slow; null from an older server.
   final DateTime? serverTime;
 
+  /// True when open matches were found but closed while the server worked:
+  /// "out of date, search again", not "nothing open matched".
+  final bool closedInFlight;
+
   const SearchAnswer(this.results,
-      {this.intent, this.noNewPlaces = false, this.matched = true, this.nothing, this.compared = false, this.serverTime});
+      {this.intent,
+      this.noNewPlaces = false,
+      this.matched = true,
+      this.nothing,
+      this.compared = false,
+      this.serverTime,
+      this.closedInFlight = false});
 }
 
 /// Searches for open restaurants through the `places-search` Edge Function.
@@ -423,6 +433,7 @@ class PlacesService {
           nothing: parseNothing(body),
           compared: parseCompared(body),
           serverTime: parseServerTime(body),
+          closedInFlight: parseFlag(body, 'closedInFlight'),
         );
       case 400:
         throw const PlacesSearchException(PlacesSearchError.rejected);
@@ -493,6 +504,16 @@ class PlacesService {
       return !(decoded is Map<String, dynamic> && decoded['matched'] == false);
     } on FormatException {
       return true;
+    }
+  }
+
+  /// True only when the answer's [key] is exactly `true`.
+  static bool parseFlag(String body, String key) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> && decoded[key] == true;
+    } on FormatException {
+      return false;
     }
   }
 
