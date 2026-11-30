@@ -13,6 +13,9 @@
     { "id": "pizza-slice", "query": "pizza by the slice", "top": 3, "cuisine": "pizza" },
     { "id": "dim-sum", "query": "dim sum", "top": 3, "cuisine": "chinese|dim sum|cantonese|dumpling" },
     { "id": "korean-bbq", "query": "korean bbq", "top": 3, "cuisine": "korean|barbecue" },
-    { "id": "gym", "query": "something healthy and high protein after the gym", "top": 1, "notCuisine": "bar|pub|dessert|bakery|ice cream|donut" }
+    { "id": "gym", "query": "something healthy and high protein after the gym", "top": 1, "notCuisine": "bar|pub|dessert|bakery|ice cream|donut" },
+    { "id": "hot-pot", "query": "hot pot", "top": 1, "nearest": true, "notCuisine": "bar|pub|dessert|bakery|cafe|coffee" },
+    { "id": "taiwanese", "query": "Taiwanese food", "top": 1, "nearest": true, "notCuisine": "bar|pub|dessert|bakery|cafe|coffee" },
+    { "id": "late-fast-food", "query": "late night open fast food", "top": 1, "nearest": true, "broad": true, "notCuisine": "bar|pub|fine dining" }
   ]
 }

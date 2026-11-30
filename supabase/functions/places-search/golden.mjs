@@ -54,6 +54,16 @@ function check(c, body) {
     if (c.notName && re(c.notName).test(r.name)) return `name ${r.name}`;
     if (c.maxPrice && r.priceLevel !== null && r.priceLevel > c.maxPrice) return `price ${r.priceLevel} of ${r.name}`;
   }
+  // TASK-007: Gemini read the craving as a broad category (so Google ranked by distance).
+  if (c.broad && body.intent?.broad !== true) return "intent not broad";
+  // TASK-007: no place with the first one's fit (and, with maxPrice, in range) is nearer than it.
+  if (c.nearest) {
+    const first = results[0];
+    if (!first.fit) return "not judged";
+    const inRange = (r) => !c.maxPrice || r.priceLevel === null || r.priceLevel <= c.maxPrice;
+    const nearer = results.find((r) => r.fit === first.fit && inRange(r) && r.distanceMeters < first.distanceMeters);
+    if (nearer) return `${nearer.name} (${nearer.distanceMeters} m) is nearer than ${first.name} (${first.distanceMeters} m)`;
+  }
   return null;
 }
 
