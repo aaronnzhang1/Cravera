@@ -38,24 +38,23 @@ class GuestBack extends StatelessWidget {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) context.go(AppRoutes.appHome);
       },
-      child: child,
-    );
-  }
-}
-
-/// A visible "Back" for the same guest, at the top of sign-in and sign-up.
-class GuestBackButton extends StatelessWidget {
-  const GuestBackButton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    if (!AppSessionScope.of(context).isGuest) return const SizedBox.shrink();
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: () => GuestBack.leave(context),
-        icon: const Icon(Icons.arrow_back_rounded, size: 20),
-        label: const Text('Back'),
+      // A visible Back too, in the top-left corner where it is looked for.
+      child: Stack(
+        children: [
+          child,
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 4,
+            left: 8,
+            child: Material(
+              type: MaterialType.transparency,
+              child: TextButton.icon(
+                onPressed: () => leave(context),
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                label: const Text('Back'),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
