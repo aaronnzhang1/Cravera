@@ -302,6 +302,28 @@ void main() {
     expect(suggest.asked, isEmpty);
   });
 
+  testWidgets("another account taking over with suggestions on screen closes the sheet: the first person's rows are gone and nothing more is sent", (tester) async {
+    final suggest = _Suggest();
+    final auth = FakeAuth();
+    final session = AppSession(auth: auth, locationService: _Phone(), search: CravingSearch(places: suggest));
+    await auth.signIn(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await tester.pumpWidget(MyApp(session: session));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    await tester.enterText(_field, 'Example');
+    await _settle(tester);
+    expect(find.text('1 Example Street'), findsOneWidget);
+
+    auth.switchTo('other@example.test');
+    await _settle(tester);
+    await _settle(tester);
+    expect(find.text('Where should I search?'), findsNothing, reason: "the sheet was the first person's");
+    expect(find.text('1 Example Street'), findsNothing);
+    expect(suggest.asked, hasLength(1));
+    expect(suggest.resolved, isEmpty);
+  });
+
   test('a lookup or suggestions that finish after sign out, or for another account, give nothing', () async {
     final suggest = _Suggest();
     final auth = FakeAuth();

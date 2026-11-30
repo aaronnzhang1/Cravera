@@ -661,7 +661,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       isScrollControlled: true,
       // However tall it grows (a short window, large text), it stays below the status bar.
       useSafeArea: true,
-      builder: (_) => _PlaceSheet(session: session, offerDeviceLocation: session.searchLocation?.label != 'Near you'),
+      builder: (_) => _PlaceSheet(
+        session: session,
+        // The same account as the check below: taken before the sheet opens.
+        openedFor: opened,
+        offerDeviceLocation: session.searchLocation?.label != 'Near you',
+      ),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.
     if (choice == null || !mounted || session.accountGeneration != opened) return false;
@@ -1528,8 +1533,12 @@ class _PlaceChoice {
 /// (TASK-009a puts Google's suggestions in this same sheet.)
 class _PlaceSheet extends StatefulWidget {
   final AppSession session;
+
+  /// The account generation the sheet was opened for, read before it opened.
+  /// What is typed here is that person's: nothing is sent for anyone else.
+  final int openedFor;
   final bool offerDeviceLocation;
-  const _PlaceSheet({required this.session, required this.offerDeviceLocation});
+  const _PlaceSheet({required this.session, required this.openedFor, required this.offerDeviceLocation});
   @override
   State<_PlaceSheet> createState() => _PlaceSheetState();
 }
@@ -1564,14 +1573,12 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   /// one request per pause, not one per letter.
   static const _typingPause = Duration(milliseconds: 350);
 
-  /// Who the sheet was opened by. What was typed here is theirs: nothing is
-  /// sent once someone else is in the app.
-  late final int _openedFor = widget.session.accountGeneration;
   ModalRoute<Object?>? _route;
 
   /// False once the sheet is closing or closed (it stays on screen for its
-  /// closing animation), or the account changed: then nothing more is sent.
-  bool get _live => mounted && (_route?.isCurrent ?? true) && widget.session.accountGeneration == _openedFor;
+  /// closing animation), or someone other than the person it was opened for
+  /// is in the app: then nothing more is sent.
+  bool get _live => mounted && (_route?.isCurrent ?? true) && widget.session.accountGeneration == widget.openedFor;
 
   @override
   void initState() {
