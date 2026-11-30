@@ -158,29 +158,60 @@ test("logs never carry a place ID, the caller's token or the Places key", async 
 });
 
 // Rate limits (v0.4 step 2).
-test("over the limit, or the counter can't be checked: that answer, and Google is not called", async () => {
-  for (const quotaForTest of [refuseAll(429), refuseAll(503), undefined]) {
-    const calls: string[] = [];
-    const fn = async (url: string) => {
-      calls.push(url);
-      if (url.includes("/rest/v1/saved_places")) return new Response(JSON.stringify([{ place_id: "fake-1" }, { place_id: "fake-2" }]));
-      throw new Error("Google must not be called");
-    };
-    const res = await handle(request(), { ...env, quota: quotaForTest }, fn);
+const savedList = (n: number, google: (url: string) => Promise<Response> | Response) => {
+  const lookups: string[] = [];
+  const fn = async (url: string) => {
+    if (url.includes("/rest/v1/saved_places")) return new Response(JSON.stringify(Array.from({ length: n }, (_, i) => ({ place_id: `fake-${i}` }))));
+    lookups.push(url);
+    return google(url);
+  };
+  return { fn, lookups };
+};
+const found = (url: string) => new Response(JSON.stringify({ id: url.split("/").pop(), displayName: { text: "Test Place" } }));
 
-    assert.ok(res.status === 429 || res.status === 503);
-    assert.equal(calls.length, 1, "only the person's own list was read");
+test("over the limit, or the counter can't be checked, before any lookup: that answer, and Google is not called", async () => {
+  for (const [quotaForTest, status] of [[refuseAll(429), 429], [refuseAll(503), 503], [undefined, 503]] as const) {
+    const list = savedList(2, () => {
+      throw new Error("Google must not be called");
+    });
+    const res = await handle(request(), { ...env, quota: quotaForTest }, list.fn);
+    assert.equal(res.status, status);
+    assert.equal(list.lookups.length, 0);
   }
 });
 
-test("saved places are charged one Google lookup per place, to the caller and to the day; an empty list costs nothing", async () => {
+test("each lookup is charged on its own, to the caller and to the day, just before it is made; an empty list costs nothing", async () => {
   const mine = allowAll();
-  const listOf = (n: number) => async (url: string) =>
-    url.includes("/rest/v1/saved_places")
-      ? new Response(JSON.stringify(Array.from({ length: n }, (_, i) => ({ place_id: `fake-${i}` }))))
-      : new Response("", { status: 500 });
-  await handle(request(), { ...env, quota: mine }, listOf(0));
+  await handle(request(), { ...env, quota: mine }, savedList(0, found).fn);
   assert.equal(mine.asked.length, 0);
-  await handle(request(), { ...env, quota: mine }, listOf(3));
-  assert.deepEqual(mine.asked, [{ fn: "saved-places", charges: { clientCost: 3, daily: { "places.getPlace": 3 } } }]);
+  const list = savedList(3, found);
+  const res = await handle(request(), { ...env, quota: mine }, list.fn);
+  assert.equal(res.status, 200);
+  assert.equal(list.lookups.length, 3);
+  assert.deepEqual(mine.asked, Array(3).fill({ fn: "saved-places", charges: { daily: { "places.getPlace": 1 } } }));
+});
+
+test("lookups the deadline never lets start are never charged", async () => {
+  const mine = allowAll();
+  // Every lookup stalls: only the first batch of workers ever starts one.
+  const list = savedList(20, () => new Promise<Response>(() => {}));
+  const res = await handle(request(), { ...env, quota: mine }, list.fn, 150);
+  assert.equal(res.status, 200);
+  assert.ok(list.lookups.length > 0 && list.lookups.length < 20, "the test needs a list longer than one batch");
+  assert.equal(mine.asked.length, list.lookups.length, "one charge per lookup started, none for the queue");
+  assert.ok((await res.json()).places.every((p: { error?: string }) => p.error === "unavailable"));
+});
+
+test("the limit reached part of the way through a list: no more lookups, what was looked up is returned", async () => {
+  let allowed = 2;
+  const twoThenNo = {
+    check: () => Promise.resolve(allowed-- > 0 ? null : new Response("{}", { status: 429 })),
+  };
+  const list = savedList(8, found);
+  const res = await handle(request(), { ...env, quota: twoThenNo }, list.fn);
+  assert.equal(res.status, 200);
+  assert.equal(list.lookups.length, 2, "only the lookups that were paid for");
+  const places = (await res.json()).places as { name?: string; error?: string }[];
+  assert.equal(places.filter((p) => p.name === "Test Place").length, 2);
+  assert.equal(places.filter((p) => p.error === "unavailable").length, 6);
 });

@@ -559,6 +559,14 @@ function json(status: number, body: unknown): Response {
   });
 }
 
+/**
+ * A call that has been counted against the rate limits is always made, with
+ * at least this long, even if the request's time ran out while the counter
+ * was being asked: a counted call that isn't made would use up the day's
+ * ceiling for nothing.
+ */
+export const MIN_DISPATCH_MS = 100;
+
 export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<Response> {
   if (req.method !== "POST") return json(405, { error: "Use POST." });
 
@@ -607,7 +615,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // "understand" mode: only the intent, shown while the app searches. No
   // Places call; falls back to the guest's words like the full search does.
   if (input.mode === "understand") {
-    const quick = Math.min(left(), UNDERSTAND_BUDGET_MS);
+    const quick = Math.max(Math.min(left(), UNDERSTAND_BUDGET_MS), MIN_DISPATCH_MS);
     const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick, UNDERSTAND_TIMEOUT_MS) : null;
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
@@ -626,7 +634,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    the one-call search falls back).
   const understood = given
     ? (input.intentUnderstood ? given : null)
-    : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, left()) : null);
+    : (gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, Math.max(left(), MIN_DISPATCH_MS)) : null);
   // A refine that falls back keeps the previous (validated) filters.
   const fallback = understood ?? given ??
     (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));
@@ -684,7 +692,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     daily: { "places.searchText": relativeTo === null ? 2 : 1 },
   });
   if (refusedSearch) return refusedSearch;
-  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, firstTimeout(), priced);
+  let answer = await searchPlaces(area, intent, env.placesKey, fetchFn, Math.max(firstTimeout(), MIN_DISPATCH_MS), priced);
   if (answer === null) return json(502, { error: "Search failed. Try again." });
   let price = priced ? "filter" : "none";
   // Only Google's own empty answer counts, not places our filters dropped
@@ -798,7 +806,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       summary: r.evidence?.summary ?? null,
       reviews: r.evidence?.reviews ?? [],
     }));
-    const judgement = await judge(gemini, intent, candidates, left() - 500);
+    const judgement = await judge(gemini, intent, candidates, Math.max(left() - 500, MIN_DISPATCH_MS));
     judging = judgement ? "ok" : "fallback";
     judged = judgement !== null;
     if (judgement) {

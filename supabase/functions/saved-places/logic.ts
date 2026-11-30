@@ -127,22 +127,26 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   if (ids === "unauthorized") return json(401, { error: "Sign in again." });
   if (ids === null) return json(502, { error: "Couldn't read your saved places." });
 
-  // Rate limits, before any Google call: one lookup per saved place, so the
-  // request is charged that many (nothing for an empty list, which calls nothing).
-  if (ids.length > 0) {
-    const refused = await enforce(env.quota, req, "saved-places", {
-      clientCost: ids.length,
-      daily: { "places.getPlace": ids.length },
-    });
-    if (refused) return refused;
-  }
-
   const out: Basics[] = ids.map((placeId) => ({ placeId, error: "unavailable" as const }));
   const stop = new AbortController();
   let next = 0;
+  // Rate limits (_shared/quota.ts), one lookup at a time, just before it is
+  // made: the caller's own limit and the day's Place Details ceiling. A list
+  // is never charged for lookups the deadline stops it from starting. After
+  // the first refusal no more are started.
+  let refusal: Response | null = null;
+  let counted = 0;
   const worker = async () => {
-    while (next < ids.length && !stop.signal.aborted) {
+    while (next < ids.length && !stop.signal.aborted && refusal === null) {
       const i = next++;
+      const refused = await enforce(env.quota, req, "saved-places", { daily: { "places.getPlace": 1 } });
+      if (refused) {
+        refusal ??= refused;
+        return;
+      }
+      counted++;
+      // Counted, so started, even if the deadline came while the counter was
+      // asked (the lookup is then cancelled at once: at most one per worker).
       const b = await one(ids[i], env.placesKey!, fetchFn, stop.signal);
       if (!stop.signal.aborted) out[i] = b;
     }
@@ -157,5 +161,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   await Promise.race([Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker)), deadline]);
   clearTimeout(timer);
   stop.abort(); // nothing more after the answer
+  // Refused before anything was looked up: say so (429 or 503). Otherwise the
+  // places that were looked up, and the rest as unavailable.
+  if (refusal !== null && counted === 0) return refusal;
   return json(200, { places: out });
 }

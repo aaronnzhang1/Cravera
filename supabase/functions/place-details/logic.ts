@@ -251,7 +251,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, now: () =
   const gemini: GeminiConfig | null = useGemini
     ? { key: env.geminiKey!, model: env.geminiModel || DEFAULT_GEMINI_MODEL, fetchFn }
     : null;
-  const { take, why, reviewOrder } = await explain(gemini, details, parseTakeInput(body), REQUEST_BUDGET_MS - (now() - started));
+  // Counted, so made: with at least the time explain() needs to ask at all,
+  // even if the counter took the rest of the budget.
+  const { take, why, reviewOrder } = await explain(gemini, details, parseTakeInput(body), Math.max(REQUEST_BUDGET_MS - (now() - started), MIN_TAKE_MS));
   const answer: DetailsAnswer = { ...details, reviews: orderReviews(details.reviews, reviewOrder), take, why };
   return json(200, answer);
 }

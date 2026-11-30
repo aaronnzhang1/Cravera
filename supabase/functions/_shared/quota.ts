@@ -23,7 +23,7 @@ export const CLIENT_WINDOW_SECONDS = 600;
 /**
  * What one caller may spend on a function in ten minutes. A search is two
  * requests (understand, then search), so 60 is 30 searches. Saved places
- * counts one per place looked up (up to 50 a request).
+ * counts one per place looked up (up to 50 a list).
  */
 export const CLIENT_LIMITS: Record<FunctionName, number> = {
   "places-search": 60,

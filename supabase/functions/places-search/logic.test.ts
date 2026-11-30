@@ -513,3 +513,22 @@ test("the day's Text Search ceiling reached: 429 before Places is called, after 
   assert.equal(res.status, 429);
   assert.equal(urls.length, 1, "only the Gemini call that was paid for");
 });
+
+test("the request's time running out while the counter is asked: the Places call that was counted is still made", async () => {
+  let clock = 0;
+  let placesCalls = 0;
+  // Asking for the Text Search ceiling takes the whole budget.
+  const slowCounter = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) => {
+      if (charges.daily["places.searchText"]) clock += 60_000;
+      return Promise.resolve(null);
+    },
+  };
+  const fetchFn = async (url: string) => {
+    if (url.includes("places.googleapis.com")) placesCalls++;
+    return new Response("", { status: 500 });
+  };
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => clock, quota: slowCounter }, fetchFn);
+  assert.equal(res.status, 502);
+  assert.equal(placesCalls, 1, "counted, so called");
+});

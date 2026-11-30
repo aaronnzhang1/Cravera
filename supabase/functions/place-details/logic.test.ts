@@ -225,3 +225,21 @@ test("the day's Gemini ceiling reached (or its counter down): details still come
     assert.equal(urls.length, 1);
   }
 });
+
+test("the request's time running out while the counter is asked: the Gemini call that was counted is still made", async () => {
+  let clock = 0;
+  const urls: string[] = [];
+  const slowCounter = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) => {
+      if (charges.daily.gemini) clock += 60_000;
+      return Promise.resolve(null);
+    },
+  };
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    return url.includes("places.googleapis.com") ? new Response(JSON.stringify({ id: PLACE })) : new Response("", { status: 500 });
+  };
+  const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: slowCounter }, fetchFn, () => clock);
+  assert.equal(res.status, 200);
+  assert.equal(urls.length, 2, "Places, then the Gemini call that was counted");
+});
