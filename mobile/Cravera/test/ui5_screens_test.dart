@@ -362,6 +362,31 @@ void main() {
     });
   }
 
+  testWidgets('on a short window at large text the directions sheet fills it but stays below the status bar, and scrolls', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _guestHome(tester);
+    await _searchFor(tester, 'ramen');
+    await _tapVisible(tester, find.text("Let's go"));
+    expect(find.text('Navigate there'), findsOneWidget);
+    // The window becomes short, with a status bar, at very large text: the
+    // sheet's rows no longer fit and it grows to the top of what it may use.
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+    tester.view.padding = const FakeViewPadding(top: 80); // 40 dp
+    tester.view.viewPadding = const FakeViewPadding(top: 80);
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    await _settle(tester);
+    tester.takeException(); // the card behind the sheet is not this test's subject
+    final sheet = tester.getRect(find.ancestor(of: find.text('Navigate there'), matching: find.byType(SingleChildScrollView)).first);
+    expect(sheet.height, greaterThan(250), reason: 'the test needs a sheet that fills the window');
+    expect(sheet.top, greaterThanOrEqualTo(40), reason: 'clear of the status bar');
+    expect(tester.getRect(find.text('Navigate there')).top, greaterThanOrEqualTo(40));
+    await tester.ensureVisible(find.text('Cancel'));
+    await _settle(tester);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget, reason: 'the last row can be scrolled to');
+  });
+
   testWidgets('a long drag that comes part of the way back still decides by where the finger is', (tester) async {
     addTearDown(tester.view.reset);
     await _guestHome(tester);

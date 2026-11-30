@@ -1924,8 +1924,10 @@ class _WayForward extends StatelessWidget {
 Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, CravingSearch search) {
   return showModalBottomSheet<void>(
     context: context,
-    // As tall as its rows need (large text on a small phone), scrolling beyond that.
+    // As tall as its rows need (large text on a small phone), scrolling beyond
+    // that, and never under the status bar or a cutout.
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) {
       return SafeArea(
         child: SingleChildScrollView(
