@@ -756,9 +756,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
+    // Google's relevance order for the other text: "broad" (TASK-007) was
+    // decided for the intent's own text only.
+    const { broad: _broad, ...forAlt } = intent;
     const more = await searchPlaces(
       area,
-      { ...intent, textQuery: altQuery },
+      { ...forAlt, textQuery: altQuery },
       env.placesKey,
       fetchFn,
       Math.min(UPSTREAM_TIMEOUT_MS, left() - MIN_CURATE_MS),
@@ -840,8 +843,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       }
       if (fitting.length > 0) {
         // The fit label (never Google's text) goes with each place, so the
-        // golden set can check it; the app doesn't show it.
-        results = fitting.map((j) => ({ ...byRef.get(j.ref)!, fit: j.fit }));
+        // golden set can check it; the app doesn't show it. Kept in Places
+        // order, not Gemini's: fitOrder sorts them below, and places it can't
+        // tell apart stay in Google's order (TASK-007).
+        const fitOf = new Map(fitting.map((j) => [j.ref, j.fit as "strong" | "partial"]));
+        results = candidates.flatMap((c) => {
+          const fit = fitOf.get(c.ref);
+          return fit ? [{ ...byRef.get(c.ref)!, fit }] : [];
+        });
       } else {
         // Nothing fits: show the closest places in code order, and say so;
         // an app that can't say so gets none (it would show them as matches).
@@ -979,8 +988,10 @@ export function fallbackRefine(previous: Intent, input: SearchInput): Intent | n
   // "Try again" (null) rather than keep or drop the exclusion (TASK-006).
   if ((previous.excludeNames ?? []).length > 0) return null;
   // The previous craving's other search texts no longer describe this
-  // search, so they are dropped.
-  const { altQueries: _stale, ...kept } = previous;
+  // search, so they are dropped; so is "broad" (TASK-007): unread words may
+  // name a dish ("fast food", then "omakase"), which ranking by distance
+  // could push out of Google's 20.
+  const { altQueries: _stale, broad: _broad, ...kept } = previous;
   return { ...kept, textQuery: fallbackText(input) };
 }
 

@@ -44,7 +44,7 @@ class FakeLocationService extends LocationService {
   }
 }
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 /// A phone that finds the spot but never answers when asked to name it.
 class _NeverNames extends LocationService {

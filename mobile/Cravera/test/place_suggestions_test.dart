@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_test.dart' show FakeAuth;
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 class _Phone extends LocationService {
   final lookUps = <String>[];

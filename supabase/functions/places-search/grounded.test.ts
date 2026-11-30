@@ -498,3 +498,31 @@ test("a broad intent with an injection can't widen the search or change the answ
   assert.equal(answer.intent.sort, undefined, "an unknown sort is dropped");
   assert.equal(answer.intent.openNow, undefined);
 });
+
+test("the extra search for thin results keeps Google's relevance order; broad is for the intent's own text", async () => {
+  const g = fakeGoogle(
+    [places(place("a")), places(place("b"))],
+    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })],
+  );
+  await handle(search({ ...fastFood, altQueries: ["burgers and fries"] }), env, g.fn);
+  const calls = g.placesCalls();
+  assert.equal(calls.length, 2, "thin results: the existing extra search, as for any craving");
+  assert.equal(calls[0].body.rankPreference, "DISTANCE");
+  assert.equal(calls[1].body.textQuery, "burgers and fries");
+  assert.equal(calls[1].body.rankPreference, undefined);
+});
+
+test("places code can't tell apart keep Google's order, whatever order Gemini sent", async () => {
+  const same = () => [at("first", 0.005), at("second", 0.005), at("third", 0.005), ...many(THIN_RESULTS)];
+  const fits = (refs: string[]) => geminiAnswer({ order: [
+    ...refs.map((ref) => ({ ref, fit: "strong" })),
+    ...["c4", "c5", "c6", "c7", "c8"].map((ref) => ({ ref, fit: "none" })),
+  ] });
+  const forward = fakeGoogle([places(...same())], [fits(["c1", "c2", "c3"])]);
+  const reversed = fakeGoogle([places(...same())], [fits(["c3", "c2", "c1"])]);
+  const a = await (await handle(search(omakase), env, forward.fn)).json();
+  const b = await (await handle(search(omakase), env, reversed.fn)).json();
+  const ids = (body: { results: { placeId: string }[] }) => body.results.map((r) => r.placeId);
+  assert.deepEqual(ids(a), ["first", "second", "third"]);
+  assert.deepEqual(ids(b), ids(a));
+});

@@ -9,7 +9,7 @@ import 'package:cravera/services/location_service.dart';
 class _FixedLocation extends LocationService {
   @override
   Future<LocationResult> current() async =>
-      const LocationResult.found(SearchLocation(latitude: 1, longitude: 2, label: 'Near you'));
+      const LocationResult.found(SearchLocation(latitude: 1, longitude: 2, label: 'Near you', isDevice: true));
 
   @override
   Future<SearchLocation?> lookUp(String place) async => SearchLocation(latitude: 3, longitude: 4, label: place);

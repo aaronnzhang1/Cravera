@@ -251,6 +251,19 @@ test("fallback Cheaper steps below the lowest previous price", () => {
   assert.deepEqual(fallbackRefine({ ...base, priceLevels: [1] }, input).priceLevels, [1]);
 });
 
+test("a refine that falls back drops broad when the words change, and keeps it for Cheaper / Closer (TASK-007)", async () => {
+  const input = { query: "omakase", latitude: 0, longitude: 0, radiusMeters: 5000, localHour: null, previousIntent: null, excludePlaceIds: [] };
+  const fastFood = { ...gymIntent, textQuery: "fast food", priceLevels: [] as number[], broad: true as const };
+  assert.equal(fallbackRefine(fastFood, input)?.broad, undefined, "new words Gemini didn't read may name a dish");
+  assert.equal(fallbackRefine(fastFood, { ...input, query: "cheaper" })?.broad, true);
+  assert.equal(fallbackRefine(fastFood, { ...input, query: "closer" })?.broad, true);
+  // Through the handler, with Gemini down: Google gets relevance order for "fast food omakase".
+  const g = fakeGoogle([new Response(JSON.stringify({ places: [] }))], [new Error("offline")]);
+  await handle(request({ query: "omakase", previousIntent: fastFood, ...here }), env, g.fn);
+  assert.equal(g.placesCalls()[0].body.textQuery, "fast food omakase");
+  assert.equal(g.placesCalls()[0].body.rankPreference, undefined);
+});
+
 test("a refine that falls back keeps the previous filters", async () => {
   // Two empty answers: the price-filtered search, then the relaxed retry.
   const empty = () => new Response(JSON.stringify({ places: [] }));

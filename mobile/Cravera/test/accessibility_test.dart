@@ -15,7 +15,7 @@ import 'auth_test.dart' show FakeAuth;
 import 'craving_search_test.dart' show FakePlaces;
 import 'profile_test.dart' show FakeProfiles;
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 class _FoundLocation extends LocationService {
   const _FoundLocation();

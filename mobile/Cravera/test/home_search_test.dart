@@ -16,7 +16,7 @@ import 'craving_search_test.dart' show FakePlaces;
 
 // Fictional data only; the network and GPS are faked.
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 class _FoundLocation extends LocationService {
   const _FoundLocation();
@@ -73,6 +73,14 @@ void main() {
     expect(places.locations.last.label, 'Example Square');
     expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from Example Square$')), findsOneWidget);
     expect(find.textContaining('from you'), findsNothing);
+
+    // A picked place that happens to be called "Near you" is still a place,
+    // not the device: the card names it (Codex round 1 on #62).
+    session.useFoundPlace(const SearchLocation(latitude: 12, longitude: 22, label: 'Near you', matchedByGoogle: true));
+    await _settle(tester);
+    await _searchFor(tester, 'ramen');
+    expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from Near you$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'from you$')), findsNothing);
   });
 
   testWidgets('a craving shows a real result; No walks the results, then asks to refine', (tester) async {
