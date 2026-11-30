@@ -358,7 +358,11 @@ void main() {
     expect(suggest.asked.map((a) => a.$1), ['Example Corne']);
   });
 
-  testWidgets('"Find" from a sheet that is closing, by the keyboard’s search key, asks nobody', (tester) async {
+  // What this shows: once Close is tapped, the sheet takes no more input while
+  // it animates away (Flutter ignores a closing route), so neither the
+  // keyboard's search key nor a tap on Find starts a lookup. It passes with
+  // or without the `_live` check in `_find`, which is a second safety net.
+  testWidgets('once Close is tapped the sheet takes no more input: the search key and a tap on Find ask nobody', (tester) async {
     final (_, suggest, phone) = await _openSheet(tester);
     await tester.enterText(_field, 'Example Corner');
     await tester.pump(const Duration(milliseconds: 50));
@@ -366,6 +370,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50)); // still on screen, closing
     expect(find.text('Where should I search?'), findsOneWidget, reason: 'the test needs the sheet mid-close');
     await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.tap(find.text('Find'), warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 500));
     await _settle(tester);
     expect(phone.lookUps, isEmpty);
