@@ -8,6 +8,7 @@ import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/places_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_test.dart' show FakeAuth;
@@ -140,7 +141,11 @@ void main() {
       expect(session.searchLocation?.latitude, 7);
       expect(session.searchLocation?.label, '1 Example Street');
       expect(find.text('1 Example Street'), findsOneWidget, reason: 'the chip names the pick');
-      expect(find.text('Searching near · Google Maps'), findsOneWidget, reason: "Google's name stays credited on Home");
+      // Whole at any width and text size: it wraps, it is never cut.
+      final credit = find.text('Searching near · Google\u00A0Maps');
+      expect(credit, findsOneWidget, reason: "Google's name stays credited on Home");
+      expect(tester.widget<Text>(credit).maxLines, isNull);
+      expect(tester.renderObject<RenderParagraph>(credit).didExceedMaxLines, isFalse);
       expect(tester.takeException(), isNull, reason: 'no overflow');
     });
   }
@@ -250,6 +255,23 @@ void main() {
     await tester.enterText(_field, 'Example');
     await _settle(tester);
     expect(find.bySemanticsLabel('Google Maps'), findsNothing);
+  });
+
+  testWidgets('"Find" before the pause ends asks the phone only: no suggestion request is sent or shown', (tester) async {
+    final (_, suggest, phone) = await _openSheet(tester);
+    await tester.enterText(_field, 'Example Corner');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Find'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await _settle(tester);
+    expect(phone.lookUps, ['Example Corner']);
+    expect(suggest.asked, isEmpty, reason: 'a request nobody would see is not paid for');
+    expect(find.text('Your phone found a spot'), findsOneWidget);
+
+    // The next edit asks Google again.
+    await tester.enterText(_field, 'Example Corne');
+    await _settle(tester);
+    expect(suggest.asked.map((a) => a.$1), ['Example Corne']);
   });
 
   testWidgets('closing the sheet before the pause ends sends nothing', (tester) async {

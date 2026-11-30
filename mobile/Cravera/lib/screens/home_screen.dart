@@ -1154,6 +1154,7 @@ class _LocationChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final location = session.searchLocation;
     final text = Theme.of(context).textTheme;
+    final byGoogle = location?.matchedByGoogle == true && !session.isLocating;
     return Tooltip(
       message: 'Change location',
       child: Glass(
@@ -1188,11 +1189,11 @@ class _LocationChip extends StatelessWidget {
                           // A name picked from Google's suggestions is Google's
                           // text: it is credited wherever it is shown (in a
                           // space this small, Google allows its name in words).
-                          location?.matchedByGoogle == true && !session.isLocating
-                              ? 'Searching near · Google Maps'
-                              : 'Searching near',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          byGoogle ? 'Searching near · Google\u00A0Maps' : 'Searching near',
+                          // The credit is never cut: with it, the line wraps
+                          // instead (the two words of the name stay together).
+                          maxLines: byGoogle ? null : 1,
+                          overflow: byGoogle ? TextOverflow.visible : TextOverflow.ellipsis,
                           style: text.labelSmall?.copyWith(color: AppColors.textMuted, fontWeight: FontWeight.w500),
                         ),
                         Text(
@@ -1654,9 +1655,15 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   Future<void> _find() async {
     final words = _controller.text.trim();
     if (words.isEmpty || _finding) return;
+    // "Find" asks the phone, not Google: a suggestion request still waiting
+    // for the pause is dropped (it would be paid for and never shown), and a
+    // late answer to one already sent is ignored. The next edit asks again.
+    _suggestSoon?.cancel();
+    _suggestRequest++;
     final lookup = ++_lookup;
     _foundFor = words;
     setState(() {
+      _suggestions = const [];
       _finding = true;
       _notFound = false;
       _match = null;
