@@ -12,8 +12,8 @@ import 'package:cravera/services/location_service.dart';
 import 'package:cravera/widgets/floating_cards.dart';
 import 'package:cravera/widgets/glass_nav.dart';
 import 'package:cravera/widgets/swipe_decision.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -255,62 +255,93 @@ void main() {
     expect(_cravingText(tester), isEmpty, reason: 'after New search');
   });
 
-  testWidgets('"New craving" stays in reach when the card is scrolled', (tester) async {
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await _guestHome(tester);
-    await _searchFor(tester, 'ramen');
-    tester.view.devicePixelRatio = 2;
-    tester.view.physicalSize = const Size(640, 1136); // 320 x 568
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    await _settle(tester);
-    final card = find.descendant(of: find.byType(SwipeDecision), matching: find.byType(Scrollable)).first;
-    double bar() => tester.widget<Opacity>(find.byKey(const Key('card-bar'))).opacity;
-    expect(bar(), 0, reason: 'over the photo the controls float, with no bar');
-    await tester.drag(card, const Offset(0, -300));
-    await _settle(tester);
-    expect(tester.state<ScrollableState>(card).position.pixels, greaterThan(100), reason: 'the card is scrolled');
-    expect(bar(), 1, reason: "a solid bar is behind the controls once the card's text is under them");
-    final barRect = tester.getRect(find.byKey(const Key('card-bar')));
-    expect(tester.getRect(find.text('New craving')).bottom, lessThanOrEqualTo(barRect.bottom), reason: 'the button is inside the bar');
-    expect(find.text('New craving').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('Bookmark').hitTestable(), findsOneWidget);
-
-    // A drag that starts on the bar still scrolls the card: on the button, and beside it.
-    double pixels() => tester.state<ScrollableState>(card).position.pixels;
-    for (final from in [tester.getCenter(find.text('New craving')), Offset(barRect.right - 80, barRect.center.dy)]) {
-      final before = pixels();
-      await tester.dragFrom(from, const Offset(0, 60));
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('"New craving" and the bookmark are in a toolbar above the card, never over it, however it is scrolled (${scale}x text)', (tester) async {
+      const people = 'People in this fictional summary like the broth, the noodles, the eggs, the service, the room, '
+          'the music, the prices and the short wait, and they say so at a length that fills a small phone more than once, '
+          'so that everything above it on the card can be scrolled out of view.';
+      final places = FakePlaces(
+        (_) => [
+          const Restaurant(
+            placeId: 'a',
+            name: 'Test Noodle House',
+            photoName: 'places/a/photos/p',
+            photoAuthors: [PhotoAuthor(name: 'Test Photographer', uri: 'https://maps.google.com/maps/contrib/fake')],
+            latitude: 10.001,
+            longitude: 20.001,
+          ),
+        ],
+        photo: (_) => Uint8List.fromList([1, 2, 3]),
+      )..detailsAnswer = (_) => const PlaceDetails(
+              placeId: 'a',
+              editorialSummary: 'A fictional noodle shop.',
+              reviewSummary: '$people $people $people',
+              reviewSummaryDisclosure: 'Summarized with Gemini',
+            );
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _guestHome(tester, places);
+      await _searchFor(tester, 'ramen');
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
       await _settle(tester);
-      expect(pixels(), lessThan(before - 20), reason: 'a drag from $from scrolled the card back up');
-      expect(find.text('What are you craving?'), findsNothing, reason: 'a drag is not a tap on New craving');
-      await tester.drag(card, const Offset(0, -300));
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+
+      final card = find.descendant(of: find.byType(SwipeDecision), matching: find.byType(Scrollable)).first;
+      final toolbar = find.byKey(const Key('card-toolbar'));
+      final controls = [find.text('New craving'), find.byTooltip('Bookmark')];
+      void expectToolbarAboveCard(String when) {
+        final bar = tester.getRect(toolbar);
+        expect(bar.bottom, lessThanOrEqualTo(tester.getRect(card).top), reason: '$when: the card starts where the toolbar ends');
+        for (final control in controls) {
+          expect(control.hitTestable(), findsOneWidget, reason: when);
+          expect(bar.expandToInclude(tester.getRect(control)), bar, reason: '$when: inside the toolbar');
+        }
+      }
+
+      expectToolbarAboveCard('at the top');
+      final barAtTop = tester.getRect(toolbar);
+
+      // Scrolled to the end: the toolbar has not moved, and the photo's
+      // credit link has gone out of the top of the card.
+      final position = tester.state<ScrollableState>(card).position;
+      position.jumpTo(position.maxScrollExtent);
       await _settle(tester);
-    }
-    expect(bar(), 1);
+      expect(position.pixels, greaterThan(100), reason: 'the card is scrolled');
+      expectToolbarAboveCard('scrolled');
+      expect(tester.getRect(toolbar), barAtTop);
+      final credit = find.text('Photo: Test Photographer');
+      expect(tester.getRect(credit).bottom, lessThanOrEqualTo(tester.getRect(card).top), reason: 'scrolled out of view');
 
-    // A mouse wheel over the bar scrolls the card too.
-    final wheelFrom = pixels();
-    final mouse = TestPointer(7, PointerDeviceKind.mouse);
-    final over = Offset(barRect.right - 80, barRect.center.dy);
-    await tester.sendEventToBinding(mouse.hover(over));
-    await tester.sendEventToBinding(mouse.scroll(const Offset(0, -80)));
-    await _settle(tester);
-    expect(pixels(), lessThan(wheelFrom - 40), reason: 'the wheel scrolled the card back up');
-    await tester.sendEventToBinding(mouse.removePointer());
-    await tester.drag(card, const Offset(0, -300));
-    await _settle(tester);
-    expect(bar(), 1);
+      // With a keyboard: Shift+Tab walks back up the page to the credit
+      // link, which comes back into view below the toolbar, not behind it.
+      final creditFocus = Focus.of(tester.element(credit));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      for (var i = 0; i < 12 && FocusManager.instance.primaryFocus != creditFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await _settle(tester);
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(FocusManager.instance.primaryFocus, creditFocus, reason: 'Shift+Tab reached the link');
+      final shown = tester.getRect(credit);
+      expect(shown.top, greaterThanOrEqualTo(tester.getRect(toolbar).bottom), reason: 'the focused link is below the toolbar');
+      expect(tester.getRect(card).expandToInclude(shown), tester.getRect(card), reason: 'and whole, inside the card');
+      expect(credit.hitTestable(), findsOneWidget);
 
-    // A tap on the solid strip, beside the buttons, reaches nothing under it.
-    await tester.tapAt(over);
-    await _settle(tester);
-    expect(find.text('What are you craving?'), findsNothing);
-    expect(find.text('Test Noodle House'), findsOneWidget);
-    await tester.tap(find.text('New craving'));
-    await _settle(tester);
-    expect(find.text('What are you craving?'), findsOneWidget);
-  });
+      // With the keyboard up the toolbar steps aside, like the chips and buttons.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 400); // 200 pt keyboard
+      await _settle(tester);
+      expect(find.text('New craving'), findsNothing);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await _settle(tester);
+
+      await tester.tap(find.text('New craving'));
+      await _settle(tester);
+      expect(find.text('What are you craving?'), findsOneWidget);
+    });
+  }
 
   testWidgets('at large text the drifting cards are not drawn behind Home or behind the loading view', (tester) async {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

@@ -1,7 +1,6 @@
 import 'dart:async' show Timer;
 import 'dart:typed_data' show Uint8List;
 
-import 'package:flutter/gestures.dart' show Drag, GestureBinding, PointerScrollEvent, PointerSignalEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:go_router/go_router.dart';
@@ -894,33 +893,50 @@ class _PickView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, box) {
-        final photoHeight = (box.maxHeight * 0.42).clamp(160.0, 420.0);
+        // The photo gives up the room the toolbar takes (about 60 dp), so the
+        // place's name starts where it would without a toolbar.
+        final photoHeight = (box.maxHeight * 0.42 - 60).clamp(160.0, 420.0);
         // While typing in "Narrow it down", the footer keeps only that field,
         // so it fits above the keyboard even on a short or sideways phone.
         // Read the keyboard from the view: Scaffold hides it from the body's MediaQuery.
         final typing = View.of(context).viewInsets.bottom > 0;
         return Column(
           children: [
+            // "New craving" and the bookmark sit in a fixed toolbar above the
+            // card, so they stay in reach however far the card is scrolled
+            // (TASK-UI-5) and nothing ever lies over the card. Hidden while
+            // typing, like the chips and buttons below, so "Narrow it down"
+            // still fits above the keyboard on a short phone.
+            if (!typing)
+              _CardToolbar(
+                leading: TextButton.icon(
+                  onPressed: onNewCraving,
+                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                  label: const Text('New craving'),
+                  style: TextButton.styleFrom(
+                    backgroundColor: AppColors.background,
+                    foregroundColor: AppColors.textPrimary,
+                    side: const BorderSide(color: AppColors.glassEdge),
+                    minimumSize: const Size(48, 44),
+                  ),
+                ),
+                trailing: _RoundIcon(
+                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+                  color: saved ? AppColors.accent : AppColors.textPrimary,
+                  tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+                  onPressed: () => _toggleSaved(context, session, restaurant),
+                ),
+              ),
             // Swipe the card: right is "Let's go", left is "Not this" (the
             // buttons below do the same). Clipped so a tilted card never
-            // covers the footer.
+            // covers the toolbar or the footer.
             Expanded(
               child: ClipRect(
                 child: SwipeDecision(
                   key: ValueKey('swipe-${restaurant.placeId}'),
                   onLeft: onNo,
                   onRight: onYes,
-                  // "New craving" and the bookmark sit over the card, not in
-                  // its scrolling part, so they stay in reach however far the
-                  // card is scrolled (TASK-UI-5). Over the photo they float;
-                  // once the card's text reaches them a solid bar appears
-                  // behind them, so text passes under a bar, never half
-                  // covered by a button.
-                  child: _CardScroll(
-                    builder: (context, scroll) => Stack(
-                    children: [
-                  SingleChildScrollView(
-                    controller: scroll,
+                  child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -988,33 +1004,6 @@ class _PickView extends StatelessWidget {
                         ),
                       ],
                     ),
-                  ),
-                      _CardBar(
-                        scroll: scroll,
-                        // Solid a little before the photo's lower edge reaches the
-                        // bar's, whatever height large text gives the bar.
-                        solidFrom: photoHeight - 96,
-                        leading: TextButton.icon(
-                          onPressed: onNewCraving,
-                          icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                          label: const Text('New craving'),
-                          // Solid, with an edge, so it reads over any photo.
-                          style: TextButton.styleFrom(
-                            backgroundColor: AppColors.background,
-                            foregroundColor: AppColors.textPrimary,
-                            side: const BorderSide(color: AppColors.glassEdge),
-                            minimumSize: const Size(48, 44),
-                          ),
-                        ),
-                        trailing: _RoundIcon(
-                          icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                          color: saved ? AppColors.accent : AppColors.textPrimary,
-                          tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                          onPressed: () => _toggleSaved(context, session, restaurant),
-                        ),
-                      ),
-                    ],
-                  ),
                   ),
                 ),
               ),
@@ -1772,121 +1761,30 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Owns the pick card's scroll position, shared with [_CardBar].
-class _CardScroll extends StatefulWidget {
-  final Widget Function(BuildContext context, ScrollController scroll) builder;
-  const _CardScroll({required this.builder});
-
-  @override
-  State<_CardScroll> createState() => _CardScrollState();
-}
-
-class _CardScrollState extends State<_CardScroll> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(context, _scroll);
-}
-
-/// The pick card's pinned controls ("New craving" and the bookmark) and a
-/// strip behind them. Over the photo the strip is invisible and the controls
-/// float; it is solid by the time the card's text gets there, so the text
-/// scrolls under a bar (as under any app bar) and no line is half covered by
-/// a floating button. Once solid, a tap on it reaches nothing hidden
-/// underneath. An up or down drag that starts anywhere on the bar, the
-/// buttons included, scrolls the card, and so does a mouse wheel over it.
-/// (The bar is handed these because it sits over the scroll view, not in it:
-/// a scroll view's own semantics allow nothing but its content inside.)
-class _CardBar extends StatefulWidget {
-  final ScrollController scroll;
-
-  /// The scroll offset from which the strip is fully solid.
-  final double solidFrom;
+/// The pick's fixed toolbar: "New craving" on the left, the bookmark on the
+/// right. It sits above the card, outside its scroll view, so nothing lies
+/// over the card: no text, link or focused control can end up behind it.
+class _CardToolbar extends StatelessWidget {
   final Widget leading;
   final Widget trailing;
-  const _CardBar({required this.scroll, required this.solidFrom, required this.leading, required this.trailing});
-
-  @override
-  State<_CardBar> createState() => _CardBarState();
-}
-
-class _CardBarState extends State<_CardBar> {
-  /// A drag that began on the bar, handed to the card's scroll view.
-  Drag? _drag;
-
-  @override
-  void dispose() {
-    _drag?.cancel();
-    super.dispose();
-  }
-
-  /// A mouse wheel (or a trackpad's scroll) over the bar scrolls the card.
-  void _onSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0 || !widget.scroll.hasClients) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (e) {
-      if (widget.scroll.hasClients) widget.scroll.position.pointerScroll((e as PointerScrollEvent).scrollDelta.dy);
-    });
-  }
+  const _CardToolbar({required this.leading, required this.trailing});
 
   @override
   Widget build(BuildContext context) {
-    final scroll = widget.scroll;
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      child: Listener(
-        onPointerSignal: _onSignal,
-        child: GestureDetector(
-        onVerticalDragStart: (d) {
-          if (scroll.hasClients) _drag = scroll.position.drag(d, () => _drag = null);
-        },
-        onVerticalDragUpdate: (d) => _drag?.update(d),
-        onVerticalDragEnd: (d) => _drag?.end(d),
-        onVerticalDragCancel: () => _drag?.cancel(),
-        child: Stack(
+    return DecoratedBox(
+      key: const Key('card-toolbar'),
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
           children: [
-            Positioned.fill(
-              child: ListenableBuilder(
-                listenable: scroll,
-                builder: (context, _) {
-                  final offset = scroll.hasClients ? scroll.offset : 0.0;
-                  final shown = ((offset - (widget.solidFrom - 32)) / 32).clamp(0.0, 1.0);
-                  return IgnorePointer(
-                    // Not solid yet: touches go to the photo underneath.
-                    ignoring: shown < 1,
-                    child: Opacity(
-                      key: const Key('card-bar'),
-                      opacity: shown,
-                      child: const DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: AppColors.background,
-                          border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Flexible(child: widget.leading),
-                  const Spacer(),
-                  widget.trailing,
-                ],
-              ),
-            ),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: leading)),
+            const SizedBox(width: 8),
+            trailing,
           ],
-        ),
         ),
       ),
     );
@@ -2698,8 +2596,7 @@ class _RoundIcon extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      // Solid cream keeps the icon readable over any photo (3:1+ for
-      // controls) and over the card's text once it is scrolled.
+      // An outlined round button, matching "New craving" beside it.
       style: IconButton.styleFrom(
         backgroundColor: AppColors.background,
         foregroundColor: color,
