@@ -86,9 +86,15 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 
   void _onStart(DragStartDetails _) {
+    // Every swipe is judged on its own travel: a card caught on its way back
+    // starts again from the middle, so two short drags never add up to a decision.
     _back.stop();
     _return = null;
-    _dragging = true;
+    _armed = false;
+    setState(() {
+      _dx = 0;
+      _dragging = true;
+    });
   }
 
   void _onUpdate(DragUpdateDetails d) {

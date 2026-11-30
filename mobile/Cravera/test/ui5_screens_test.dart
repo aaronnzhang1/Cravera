@@ -596,6 +596,31 @@ void main() {
     await _settle(tester);
   });
 
+  testWidgets('a card caught on its way back starts again: two short swipes never add up to a decision', (tester) async {
+    await _guestHome(tester);
+    await _searchFor(tester, 'ramen');
+    final from = tester.getCenter(find.text('Test Noodle House'));
+    for (final way in [1.0, -1.0]) {
+      // 200 of 800 wide (the rule is 224): let go, and the card springs back.
+      final first = await tester.startGesture(from);
+      await first.moveBy(Offset(20 * way, 0));
+      await first.moveBy(Offset(180 * way, 0));
+      await first.up();
+      await tester.pump(const Duration(milliseconds: 40)); // still on its way back
+      // Caught at once and dragged 100 more: 300 in all, but only 100 this time.
+      final second = await tester.startGesture(from);
+      await second.moveBy(Offset(20 * way, 0));
+      await second.moveBy(Offset(80 * way, 0));
+      await tester.pump();
+      expect(find.byKey(const Key('swipe-badge')), findsOneWidget, reason: 'the badge is not filled in');
+      expect(find.byKey(const Key('swipe-badge-armed')), findsNothing);
+      await second.up();
+      await _settle(tester);
+      expect(find.text('Test Noodle House'), findsOneWidget, reason: 'not rejected');
+      expect(find.text('Navigate there'), findsNothing, reason: 'directions did not open');
+    }
+  });
+
   testWidgets('a long drag that comes part of the way back still decides by where the finger is', (tester) async {
     addTearDown(tester.view.reset);
     await _guestHome(tester);
