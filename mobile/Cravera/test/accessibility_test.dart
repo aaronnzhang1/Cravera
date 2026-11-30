@@ -252,8 +252,15 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     await _settle(tester);
     expect(tester.takeException(), isNull, reason: 'no overflow');
-    final pill = find.textContaining(RegExp(r'from Example Botanical Garden Conservatory Visitor Center North Entrance · Google Maps$'));
+    final pill = find.textContaining(RegExp(r'from Example Botanical Garden Conservatory Visitor Center North Entrance\u00A0·\u00A0Google\u00A0Maps$'));
     expect(pill, findsOneWidget, reason: 'the name and its credit are one text, so they wrap together');
+    // Google's text attribution is regular weight (400), in its own span.
+    TextSpan? credit;
+    tester.widget<Text>(pill).textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.text == '\u00A0·\u00A0Google\u00A0Maps') credit = span;
+      return true;
+    });
+    expect(credit?.style?.fontWeight, FontWeight.w400);
     expect(find.bySemanticsLabel(RegExp(r'from Example Botanical .* North Entrance, place name from Google Maps$')), findsOneWidget);
     await _meetsAll(tester);
     handle.dispose();

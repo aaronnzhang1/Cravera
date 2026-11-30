@@ -79,7 +79,7 @@ void main() {
     session.useFoundPlace(const SearchLocation(latitude: 12, longitude: 22, label: 'Near you', matchedByGoogle: true));
     await _settle(tester);
     await _searchFor(tester, 'ramen');
-    expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from Near you · Google Maps$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from Near you · Google Maps$')), findsOneWidget);
     expect(find.textContaining(RegExp(r'from you$')), findsNothing);
   });
 

@@ -2920,18 +2920,21 @@ class _FactPills extends StatelessWidget {
     // right in the pill, as on the location bar, since the card's logo can be
     // out of view at large text.
     final byGoogle = from != null && near!.matchedByGoogle;
-    final pills = <(IconData, String, String, Color)>[
-      if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold),
-      if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
-      if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary),
+    // The last field is a text credit shown in regular weight after the label.
+    final pills = <(IconData, String, String, Color, String?)>[
+      if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold, null),
+      if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary, null),
+      if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary, null),
       if (r.distanceMeters != null)
         (
           Icons.near_me_outlined,
-          byGoogle ? '${distanceFrom(r.distanceMeters!, from)} · Google Maps' : distanceFrom(r.distanceMeters!, from),
+          distanceFrom(r.distanceMeters!, from),
           byGoogle
               ? '${spokenDistanceFrom(r.distanceMeters!, from)}, place name from Google Maps'
               : spokenDistanceFrom(r.distanceMeters!, from),
           AppColors.sage,
+          // Non-breaking spaces keep the credit in one piece when it wraps.
+          byGoogle ? '\u00A0·\u00A0Google\u00A0Maps' : null,
         ),
     ];
     if (pills.isEmpty) return const SizedBox.shrink();
@@ -2940,7 +2943,7 @@ class _FactPills extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
-        for (final (icon, label, spoken, color) in pills)
+        for (final (icon, label, spoken, color, credit) in pills)
           Semantics(
             label: spoken,
             excludeSemantics: true,
@@ -2957,7 +2960,19 @@ class _FactPills extends StatelessWidget {
                   children: [
                     Icon(icon, size: 16, color: color),
                     const SizedBox(width: 4),
-                    Flexible(child: Text(label, style: style?.copyWith(color: AppColors.textPrimary))),
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          text: label,
+                          children: [
+                            // Google's text attribution is regular weight (400).
+                            if (credit != null)
+                              TextSpan(text: credit, style: const TextStyle(fontWeight: FontWeight.w400)),
+                          ],
+                        ),
+                        style: style?.copyWith(color: AppColors.textPrimary),
+                      ),
+                    ),
                   ],
                 ),
               ),
