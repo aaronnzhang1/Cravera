@@ -383,19 +383,44 @@ void main() {
   });
 
   test("a phone clock 5 minutes slow can't keep a closed place open: the server's clock decides", () async {
-    var server = DateTime.utc(2026, 1, 1, 20);
-    DateTime phone() => server.subtract(const Duration(minutes: 5));
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server.subtract(const Duration(minutes: 5));
+    var watch = Duration.zero;
     final closes = server.add(const Duration(minutes: 2));
     final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
       ..serverClock = () => server;
-    final search = CravingSearch(places: places, clock: phone);
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
     await search.start('ramen', here);
-    expect(search.now, server, reason: 'corrected to the server');
-    server = server.add(const Duration(minutes: 3)); // closed a minute ago; the phone reads 3 min before closing
-    expect(phone().isBefore(closes), isTrue);
+    expect(search.now, server, reason: 'the server clock, not the phone');
+    watch += const Duration(minutes: 3);
+    phone = phone.add(const Duration(minutes: 3)); // the phone reads 3 min before closing; it closed a minute ago
+    expect(phone.isBefore(closes), isTrue);
     expect(search.isFresh, isFalse);
     expect(search.checkFresh(), isFalse, reason: "Let's go / directions are refused");
     expect(search.status, SearchStatus.expired);
+  });
+
+  test('setting the phone clock back after a search changes nothing: only the stopwatch moves time', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    phone = phone.subtract(const Duration(hours: 1)); // set back an hour
+    watch += const Duration(minutes: 10);
+    expect(search.now, closes);
+    expect(search.checkFresh(), isFalse, reason: 'closed by the stopwatch, though the phone says 9:10');
+  });
+
+  test('a server time over a day from the phone is ignored', () async {
+    final phone = DateTime.utc(2026, 1, 1, 20);
+    final places = FakePlaces((_) => [place('a')])..serverClock = () => DateTime.utc(2030, 1, 1);
+    final search = CravingSearch(places: places, clock: () => phone);
+    await search.start('ramen', here);
+    expect(search.now, phone);
   });
 
   test('without a server time (an older server) the phone clock is used', () async {

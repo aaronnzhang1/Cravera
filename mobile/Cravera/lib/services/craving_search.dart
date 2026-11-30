@@ -19,7 +19,14 @@ enum SearchStatus { idle, loading, showing, exhausted, failed, expired }
 /// runs a new search that changes the previous one (the server gets the added
 /// text and the previous search's intent).
 class CravingSearch extends ChangeNotifier implements PlacePageMedia {
-  CravingSearch({this.places, DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  CravingSearch({this.places, DateTime Function()? clock, Duration Function()? elapsed})
+      : _now = clock ?? DateTime.now,
+        _elapsed = elapsed ?? _stopwatch();
+
+  static Duration Function() _stopwatch() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   /// The server refuses longer cravings, so they are stopped before sending.
   static const maxQueryLength = 200;
@@ -30,15 +37,23 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   final DateTime Function() _now;
 
-  /// The time to judge opening hours and freshness by: the phone's clock
-  /// corrected by the server's (a phone running slow must not keep a closed
-  /// place looking open). See [_skew].
-  DateTime get now => _now().add(_skew);
+  /// Time that only moves forward (a stopwatch), whatever the phone's
+  /// clock does. Tests pass their own.
+  final Duration Function() _elapsed;
 
-  /// Server time minus the phone's time when the request was sent. That is
-  /// the latest the true time can be (the server answered after the request
-  /// left), so a pick expires early rather than late. Zero without a server time.
-  Duration _skew = Duration.zero;
+  /// The time to judge opening hours and freshness by: the server's clock
+  /// from its last answer, plus the stopwatch time since that request left.
+  /// That is the latest the true time can be, so a pick expires early rather
+  /// than late; and neither a slow phone clock nor one set back later can
+  /// keep a closed place looking open. The phone's clock only without a
+  /// server time (an older server).
+  DateTime get now {
+    final server = _serverTime;
+    return server == null ? _now() : server.add(_elapsed() - _sentAt);
+  }
+
+  DateTime? _serverTime;
+  Duration _sentAt = Duration.zero;
   DateTime? _searchedAt;
 
   /// Null when the app has no publishable key: every search then fails with
@@ -448,7 +463,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final left = service.timeout - waited.elapsed;
     try {
       // An older server already searched in the understand call: use that.
-      final sentAt = _now();
+      final sentAt = _elapsed();
       final answer = read?.legacy ?? await service.search(
         intent: intentRead,
         intentUnderstood: read?.understood ?? false,
@@ -484,9 +499,10 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _results = List.unmodifiable(results);
       _intent = answer.intent;
       final serverTime = answer.serverTime;
-      final skew = serverTime == null ? Duration.zero : serverTime.difference(sentAt);
-      // A wild server time (over a day off) is ignored rather than trusted.
-      _skew = skew.abs() <= const Duration(days: 1) ? skew : Duration.zero;
+      // A wild server time (over a day from the phone's) is ignored rather than trusted.
+      final sane = serverTime != null && serverTime.difference(_now()).abs() <= const Duration(days: 1);
+      _serverTime = sane ? serverTime : null;
+      _sentAt = sentAt;
       _searchedAt = now;
       _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
       _markShown();
