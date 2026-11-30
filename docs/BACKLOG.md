@@ -25,6 +25,14 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Accepted in #51 (2026-11-29, adversarial rounds 7–17): a modified client claiming an understood intent can make at most 2 Places calls per request (fix: sign server-issued intents; a maintainer decision); Cheaper from $$ or more uses Google's paid-level price filter, so Free places can't turn up.
 - `docs/plans/search-rework.md` is on `main` since #51: move its lasting decisions to an ADR, then delete it.
 
+## Maintainer feedback, 2026-11-29 (needs a plan before building)
+
+- **Search anywhere.** "smashburgers in LA" from San Francisco finds nothing: the search is a hard box around the location chip (`logic.ts`, `locationRestriction`) and the intent prompt drops a named city (`gemini.ts`). The maintainer wants to browse places in another area from home. Checked live: plain "smashburgers" returns 20 places in San Francisco, so only the named area fails.
+- **Deeper understanding.** The maintainer wants Cravera to read a craving "like a waiter" (what was meant, not only what was said), beyond simple prompts, and to browse several places, including ones seen on TikTok. Cravera has no TikTok data and restaurant facts stay Google's, so "seen on TikTok" can only mean searching a place by name.
+- **Cravera's take is too generic** (TASK-008). Both picks seen in the app on 2026-11-29 showed the template sentence ("Here's a … restaurant where you can eat in…"), which is the fallback when the AI take fails or is rejected: find out why first (function logs). Wanted: an answer to the craving, for example that reviewers mention the mango sticky rice asked for, still only from that place's Google data (ADR 0005).
+- **Swipe feedback.** Mid-swipe, "Let's go" / "Not this" look too dull: make the direction obvious. PR B of step 3.
+- **A new craving from the card.** Once the card is scrolled, "New craving" is out of reach and only the refine chips remain. Keep it in reach. PR B of step 3.
+
 ## Data integrity
 
 - `profiles` (#35, round 3) and `saved_places` notes (TASK-004 part 1, round 4): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates.
