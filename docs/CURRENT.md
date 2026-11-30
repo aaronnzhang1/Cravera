@@ -19,4 +19,4 @@
   - Not observable in the app (tests only): no details or photo load before a listed place is opened; a place past its closing time is never listed; one request per refine.
   - The folder `C:\Developer\Cravera-wt51` is locked by a process; delete it when free. iPhone checks and release gates: [BACKLOG.md](BACKLOG.md).
   - One caller can use up a day's ceiling, and everyone behind one address shares a caller's limit (ADR 0007, consequences).
-- **Next action:** on the step 2 PR (#59; adversarial rounds 1–2, four findings, all fixed with tests): local Codex adversarial review and cloud Codex until clean; then the maintainer's four production steps above; then TASK-009a.
+- **Next action:** on the step 2 PR (#59; adversarial rounds 1–2, four findings, fixed with tests; round 3's two are accepted risks in ADR 0007 unless the maintainer wants them built): local Codex adversarial review and cloud Codex until clean; then the maintainer's four production steps above; then TASK-009a.
