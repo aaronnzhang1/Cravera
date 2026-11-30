@@ -159,46 +159,58 @@ class LocationService {
   Future<SearchLocation?> lookUp(String place) async {
     final query = place.trim();
     if (query.isEmpty) return null;
-    final double latitude;
-    final double longitude;
-    try {
-      final matches = await geocoding.Geocoding().locationFromAddress(query);
-      if (matches.isEmpty) return null;
-      latitude = matches.first.latitude;
-      longitude = matches.first.longitude;
-    } catch (_) {
-      return null;
-    }
+    final spot = await findSpot(query);
+    if (spot == null) return null;
     ({String label, String address, String? near})? match;
     try {
-      final marks = await geocoding.Geocoding().placemarkFromCoordinates(latitude, longitude);
-      if (marks.isNotEmpty) {
-        final m = marks.first;
-        // Number and street name: Android's `street` is the whole address
-        // line (seen on the emulator, 2026-11-29), which would repeat the
-        // city, region and country.
-        final number = (m.subThoroughfare ?? '').trim();
-        final road = (m.thoroughfare ?? '').trim();
-        match = describeMatch(
-          (
-            street: road.isEmpty ? null : (number.isEmpty ? road : '$number $road'),
-            neighborhood: m.subLocality,
-            city: (m.locality ?? '').trim().isNotEmpty ? m.locality : m.subAdministrativeArea,
-            region: m.administrativeArea,
-            country: m.country,
-          ),
-          typed: query,
-        );
-      }
+      final parts = await nameSpot(spot.latitude, spot.longitude).timeout(nameTimeout);
+      if (parts != null) match = describeMatch(parts, typed: query);
     } catch (_) {
-      // Unnamed: the sheet says so and the typed words stay as the label.
+      // Unnamed, or too slow to name: the sheet says so and the typed words
+      // stay as the label. The spot itself was found, so it can still be used.
     }
     return SearchLocation(
-      latitude: latitude,
-      longitude: longitude,
+      latitude: spot.latitude,
+      longitude: spot.longitude,
       label: match?.label ?? query,
       matchedAddress: match?.address,
       matchedNear: match?.near,
+    );
+  }
+
+  /// How long the phone may take to name a found spot. After that the match
+  /// is offered unnamed, so a stalled map service never leaves the sheet waiting.
+  static const nameTimeout = Duration(seconds: 8);
+
+  /// The phone's first match for [query], or null. Its own method so a test
+  /// can stand in for the phone.
+  Future<({double latitude, double longitude})?> findSpot(String query) async {
+    try {
+      final matches = await geocoding.Geocoding().locationFromAddress(query);
+      if (matches.isEmpty) return null;
+      return (latitude: matches.first.latitude, longitude: matches.first.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// What the phone calls the spot at these coordinates, or null. Its own
+  /// method so a test can stand in for the phone.
+  Future<AddressParts?> nameSpot(double latitude, double longitude) async {
+    final marks = await geocoding.Geocoding().placemarkFromCoordinates(latitude, longitude);
+    if (marks.isEmpty) return null;
+    final m = marks.first;
+    // Number and street name: Android's `street` is the whole address
+    // line (seen on the emulator, 2026-11-29), which would repeat the
+    // city, region and country.
+    final number = (m.subThoroughfare ?? '').trim();
+    final road = (m.thoroughfare ?? '').trim();
+    return (
+      street: road.isEmpty ? null : (number.isEmpty ? road : '$number $road'),
+      neighborhood: m.subLocality,
+      city: (m.locality ?? '').trim().isNotEmpty ? m.locality : m.subAdministrativeArea,
+      region: m.administrativeArea,
+      country: m.country,
     );
   }
 }

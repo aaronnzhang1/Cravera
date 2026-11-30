@@ -46,6 +46,18 @@ class FakeLocationService extends LocationService {
 
 const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
 
+/// A phone that finds the spot but never answers when asked to name it.
+class _NeverNames extends LocationService {
+  @override
+  Future<LocationResult> current() async => const LocationResult.found(_nearby);
+
+  @override
+  Future<({double latitude, double longitude})?> findSpot(String query) async => (latitude: 7.0, longitude: 8.0);
+
+  @override
+  Future<AddressParts?> nameSpot(double latitude, double longitude) => Completer<AddressParts?>().future;
+}
+
 Future<void> _enterAsGuest(WidgetTester tester, AppSession session) async {
   await tester.pumpWidget(MyApp(session: session));
   await tester.pump();
@@ -219,6 +231,28 @@ void main() {
     await tester.tap(find.text('Search here'));
     await _settle(tester);
     expect(session.searchLocation?.label, 'Springfield, Testshire');
+  });
+
+  testWidgets('when the phone finds the spot but never names it, the sheet stops waiting and offers it unnamed', (tester) async {
+    final session = AppSession(locationService: _NeverNames());
+    await _enterAsGuest(tester, session);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'Sample Corner');
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(find.text('Looking it up…'), findsOneWidget);
+    await tester.pump(LocationService.nameTimeout);
+    await _settle(tester);
+    expect(find.text('Looking it up…'), findsNothing, reason: 'it gave up waiting for a name');
+    expect(find.text('Your phone found a spot'), findsOneWidget);
+    expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
+    await tester.ensureVisible(find.text('Search here'));
+    await tester.tap(find.text('Search here'));
+    await _settle(tester);
+    expect(session.searchLocation?.latitude, 7);
+    expect(session.searchLocation?.label, 'Sample Corner', reason: 'unnamed, so the typed words stay');
   });
 
   testWidgets('a match belongs to the words it was found for: editing them drops it, and a slow answer is ignored (TASK-UI-5)', (tester) async {
