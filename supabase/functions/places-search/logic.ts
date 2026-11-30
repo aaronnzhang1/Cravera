@@ -46,6 +46,7 @@ export const FIELD_MASK = [
   // Card hours (TASK-UI-5): the same Enterprise tier as openNow, rating and price.
   "places.currentOpeningHours.nextCloseTime",
   "places.currentOpeningHours.weekdayDescriptions",
+  "places.currentOpeningHours.periods",
   "places.utcOffsetMinutes",
   "places.timeZone",
 ].join(",");
@@ -405,7 +406,10 @@ export function hoursOf(
     // language. Exactly one line for the day, or none is shown.
     const lines = week.filter((l): l is string => typeof l === "string" && l.startsWith(`${name}:`));
     const text = lines.length === 1 ? lines[0].slice(name.length + 1).replace(/\s+/g, " ").trim() : "";
-    if (text.length > 0 && text.length <= 60) hoursToday = text;
+    // Shown only when the place is open now in a shift that began today: in
+    // last night's shift (just after midnight), today's line alone would
+    // leave out the hours it is open right now.
+    if (text.length > 0 && text.length <= 60 && shiftStartedToday(hours?.periods, today)) hoursToday = text;
   }
   if (today) hoursDate = today.slice(0, 10);
   // The first moment the place's wall clock shows a later date: found by
@@ -424,6 +428,31 @@ export function hoursOf(
     }
   }
   return { closesAt, utcOffsetMinutes, hoursToday, hoursDate, dayEndsAt, closesLocal };
+}
+
+/**
+ * Whether the opening period the place is in at [nowWall] (its own wall
+ * time, "2026-06-02T00:30") began on that same date. Google's current
+ * periods carry dates. A period with no close (open around the clock)
+ * counts as today's. Anything unknown is false, so the line is hidden.
+ */
+export function shiftStartedToday(periods: unknown, nowWall: string): boolean {
+  if (!Array.isArray(periods)) return false;
+  const wallOf = (point: any): string | null => {
+    const d = point?.date;
+    if (!Number.isInteger(d?.year) || !Number.isInteger(d?.month) || !Number.isInteger(d?.day)) return null;
+    if (!Number.isInteger(point?.hour) || !Number.isInteger(point?.minute)) return null;
+    const two = (n: number) => String(n).padStart(2, "0");
+    return `${d.year}-${two(d.month)}-${two(d.day)}T${two(point.hour)}:${two(point.minute)}`;
+  };
+  for (const p of periods) {
+    if (p?.open && !p?.close && periods.length === 1) return true; // open 24/7
+    const open = wallOf(p?.open);
+    const close = wallOf(p?.close);
+    if (open === null || close === null) continue;
+    if (open <= nowWall && nowWall < close) return open.slice(0, 10) === nowWall.slice(0, 10);
+  }
+  return false;
 }
 
 /** [t] on the wall clock of IANA zone [zone] ("2026-11-30T02:00"), or null for an unknown zone. */
