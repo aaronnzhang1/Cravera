@@ -137,7 +137,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   let refusal: Response | null = null;
   let counted = 0;
   const worker = async () => {
-    while (next < ids.length && !stop.signal.aborted && refusal === null) {
+    // No time left (the clock, not only the timer below, which may not have
+    // fired yet): nothing more is counted or started.
+    while (next < ids.length && !stop.signal.aborted && refusal === null && left() > 0) {
       const i = next++;
       const refused = await enforce(env.quota, req, "saved-places", { daily: { "places.getPlace": 1 } });
       if (refused) {

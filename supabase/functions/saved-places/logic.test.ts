@@ -215,3 +215,21 @@ test("the limit reached part of the way through a list: no more lookups, what wa
   assert.equal(places.filter((p) => p.name === "Test Place").length, 2);
   assert.equal(places.filter((p) => p.error === "unavailable").length, 6);
 });
+
+test("reading the saved list used up the deadline: nothing is counted and Google is not called", async () => {
+  const mine = allowAll();
+  let lookups = 0;
+  const fn = async (url: string) => {
+    if (url.includes("/rest/v1/saved_places")) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return new Response(JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ place_id: `fake-${i}` }))));
+    }
+    lookups++;
+    return found(url);
+  };
+  const res = await handle(request(), { ...env, quota: mine }, fn, 30);
+  assert.equal(res.status, 200);
+  assert.equal(mine.asked.length, 0);
+  assert.equal(lookups, 0);
+  assert.ok((await res.json()).places.every((p: { error?: string }) => p.error === "unavailable"));
+});
