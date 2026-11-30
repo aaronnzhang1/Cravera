@@ -567,6 +567,17 @@ function json(status: number, body: unknown): Response {
  */
 export const MIN_DISPATCH_MS = 100;
 
+/**
+ * How long the understand-only call may take: what is left of the request
+ * and of the understand step's own budget, which started when the request
+ * did, so time spent asking the rate-limit counter comes off it. (The app
+ * stops waiting for this step after 5 s; an answer that arrives later is
+ * thrown away and the craving is read a second time by the search.)
+ */
+export function understandTime(leftMs: number, elapsedMs: number): number {
+  return Math.max(Math.min(leftMs, UNDERSTAND_BUDGET_MS - elapsedMs), MIN_DISPATCH_MS);
+}
+
 export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<Response> {
   if (req.method !== "POST") return json(405, { error: "Use POST." });
 
@@ -615,7 +626,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // "understand" mode: only the intent, shown while the app searches. No
   // Places call; falls back to the guest's words like the full search does.
   if (input.mode === "understand") {
-    const quick = Math.max(Math.min(left(), UNDERSTAND_BUDGET_MS), MIN_DISPATCH_MS);
+    const quick = understandTime(left(), now() - (deadline - budget));
     const read = gemini ? await understand(gemini, input.query, input.previousIntent, input.localHour, quick, UNDERSTAND_TIMEOUT_MS) : null;
     const intent = read ??
       (input.previousIntent ? fallbackRefine(input.previousIntent, input) : fallbackIntent(input.query));

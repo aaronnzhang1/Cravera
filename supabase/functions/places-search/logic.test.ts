@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
+import { MIN_DISPATCH_MS, UNDERSTAND_BUDGET_MS, understandTime } from "./logic.ts";
 import {
   buildRequestBody,
   zoneWall,
@@ -531,4 +532,11 @@ test("the request's time running out while the counter is asked: the Places call
   const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => clock, quota: slowCounter }, fetchFn);
   assert.equal(res.status, 502);
   assert.equal(placesCalls, 1, "counted, so called");
+});
+
+test("the understand step's time includes the time spent asking the counter", () => {
+  assert.equal(understandTime(10_000, 0), UNDERSTAND_BUDGET_MS, "nothing spent: its whole budget");
+  assert.equal(understandTime(10_000, 1200), UNDERSTAND_BUDGET_MS - 1200, "a slow counter comes off it, so the answer still reaches the app in time");
+  assert.equal(understandTime(900, 100), 900, "never more than the request has left");
+  assert.equal(understandTime(10_000, UNDERSTAND_BUDGET_MS + 500), MIN_DISPATCH_MS, "a call that was counted is still made");
 });
