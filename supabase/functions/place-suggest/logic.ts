@@ -149,8 +149,11 @@ async function resolve(req: Request, env: Env, fetchFn: FetchFn, placeId: unknow
     return json(400, { error: "placeId must be a Places place ID." });
   }
 
-  // Rate limits, just before the Google call (the same API as place details).
-  const refused = await enforce(env.quota, req, "place-suggest", { daily: { "places.getPlace": 1 } });
+  // Rate limits, just before the Google call. It is a Place Details call, so
+  // it counts against that day's ceiling, and against a smaller one of its
+  // own, so address picks can never use up what restaurant cards need. Both
+  // or neither (the ceilings in one check are all or nothing).
+  const refused = await enforce(env.quota, req, "place-suggest", { daily: { "places.pick": 1, "places.getPlace": 1 } });
   if (refused) return refused;
 
   let upstream: Response;

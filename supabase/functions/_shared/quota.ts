@@ -15,7 +15,7 @@
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export type FunctionName = "places-search" | "place-details" | "place-photo" | "saved-places" | "place-suggest";
-export type DailyBucket = "places.searchText" | "places.getPlace" | "places.getPhoto" | "places.autocomplete" | "gemini";
+export type DailyBucket = "places.searchText" | "places.getPlace" | "places.getPhoto" | "places.autocomplete" | "places.pick" | "gemini";
 
 /** Ten minutes: the window for a caller's own limit. */
 export const CLIENT_WINDOW_SECONDS = 600;
@@ -47,6 +47,10 @@ export const DAILY_LIMITS: Record<DailyBucket, number> = {
   // Autocomplete has 10,000 free requests a month (Google's price list,
   // checked 2026-11-29): 300 a day stays inside that.
   "places.autocomplete": 300,
+  // Looking up a picked suggestion is a Place Details call, so it also counts
+  // against "places.getPlace". This smaller cap of its own keeps address picks
+  // from using up what restaurant cards and saved places need.
+  "places.pick": 50,
   "gemini": 1000,
 };
 
