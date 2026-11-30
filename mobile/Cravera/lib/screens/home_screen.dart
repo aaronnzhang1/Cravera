@@ -111,7 +111,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Back from the background: results that may have closed are dropped.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) AppSessionScope.of(context).search.checkFresh();
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    // The pre-sleep timer measured time without the sleep (Android's timers
+    // pause in deep sleep): drop it and schedule again from the corrected clock.
+    _wake?.cancel();
+    _wake = null;
+    _wakeAt = null;
+    AppSessionScope.of(context).search.checkFresh();
+    setState(() {});
   }
 
   @override
