@@ -9,6 +9,7 @@ import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/places_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'craving_search_test.dart' show FakePlaces;
@@ -262,17 +263,99 @@ void main() {
     await _homeWith(tester, places);
     await _searchFor(tester, 'qzxv');
 
-    expect(find.textContaining('Nothing open matched'), findsOneWidget);
+    expect(find.textContaining("This search didn't find an open match"), findsOneWidget);
     expect(find.text('qzxv'), findsOneWidget, reason: "the guest's craving as a bubble");
     final input = tester.getCenter(find.widgetWithText(TextField, 'Tell me more…'));
-    final answer = tester.getCenter(find.textContaining('Nothing open matched'));
+    final answer = tester.getCenter(find.textContaining("This search didn't find an open match"));
     expect(input.dy, greaterThan(answer.dy), reason: 'the input sits below the answer, not mid-screen');
 
-    await _tapVisible(tester, find.widgetWithText(ActionChip, 'Something similar'));
+    await _tapVisible(tester, find.text('Something similar'));
     await _settle(tester);
     expect(places.queries, ['qzxv', 'something similar']);
     expect(places.previousIntents.last, {'textQuery': 'qzxv'});
     expect(find.text('Test Noodle House'), findsOneWidget);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('nothing fit: the chat lists the closest open places and a tap opens one, at ${scale}x text (TASK-UI-5)', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final places = FakePlaces((_) => [
+            _place('a', 'Test Noodle House'),
+            _place('b', 'Sample Ramen Bar'),
+            _place('c', 'Example Broth Shop'),
+            _place('d', 'Fourth Test Diner'),
+          ])
+        ..matched = false;
+      await _homeWith(tester, places);
+      await _searchFor(tester, 'omakase');
+      if (scale != 1) {
+        tester.view.devicePixelRatio = 2;
+        tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await _settle(tester);
+      }
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(find.text('No exact match in this search.'), findsOneWidget);
+      expect(find.text('These open places came closest.'), findsOneWidget);
+      expect(find.textContaining(RegExp('nearby|nothing open', caseSensitive: false)), findsNothing);
+      expect(find.text('Saved'), findsOneWidget, reason: 'the nav bar stays on the chat');
+      for (final name in ['Test Noodle House', 'Sample Ramen Bar', 'Example Broth Shop']) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+      expect(find.text('Fourth Test Diner'), findsNothing, reason: 'at most three');
+      expect(find.textContaining('Ramen Restaurant · '), findsNWidgets(3), reason: "Google's kind, distance and price");
+      expect(find.text('Open now'), findsNWidgets(3));
+      expect(find.bySemanticsLabel(RegExp(r'^Sample Ramen Bar, Ramen Restaurant, .* away, Price \$\$, Open now$')), findsOneWidget,
+          reason: 'one button, read whole');
+      expect(tester.getSize(find.bySemanticsLabel(RegExp('^Sample Ramen Bar,'))).height, greaterThanOrEqualTo(48));
+      expect(places.detailRequests, isEmpty, reason: 'nothing loads for a listed place');
+
+      await _tapVisible(tester, find.text('Sample Ramen Bar'));
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(places.queries, ['omakase'], reason: 'opening a listed place is not a new search');
+      expect(places.detailRequests, ['b']);
+      expect(find.text("We didn't find an exact match. These are the closest results."), findsOneWidget);
+      expect(find.text('Saved'), findsNothing, reason: 'the pick hides the nav bar, as always');
+    });
+  }
+
+  testWidgets('a way forward from the closest places refines the same search, once, however fast it is tapped (TASK-UI-5)', (tester) async {
+    final gate = Completer<List<Restaurant>>();
+    final places = FakePlaces((q) => q == 'omakase' ? [_place('a', 'Test Noodle House')] : gate.future)
+      ..matched = false
+      ..intent = {'textQuery': 'omakase'};
+    await _homeWith(tester, places);
+    await _searchFor(tester, 'omakase');
+    final way = find.text('Surprise me');
+    await tester.ensureVisible(way);
+    await tester.pump();
+    await tester.tap(way);
+    await tester.tap(way, warnIfMissed: false); // again, before the screen has redrawn
+    await _settle(tester);
+    expect(places.queries, ['omakase', 'surprise me'], reason: 'one refine');
+    expect(places.excluded.last, ['a'], reason: 'the place the chat showed is not sent back');
+    expect(places.understandRequests, hasLength(2));
+    expect(places.previousIntents.last, {'textQuery': 'omakase'}, reason: 'the same search, changed');
+    places.matched = true;
+    gate.complete([_place('b', 'Sample Ramen Bar')]);
+    await _settle(tester);
+    expect(find.text('Sample Ramen Bar'), findsOneWidget);
+    expect(find.text('surprise me'), findsNothing, reason: 'the pick, not the chat');
+  });
+
+  testWidgets('no answer in the chat claims anything about what is nearby (TASK-UI-5)', (tester) async {
+    final places = FakePlaces((_) => [])..intent = {'textQuery': 'qzxv'};
+    await _homeWith(tester, places);
+    await _searchFor(tester, 'qzxv');
+    final claims = find.textContaining(RegExp('nearby|nothing open', caseSensitive: false));
+    expect(find.text("This search didn't find an open match for “qzxv”."), findsOneWidget);
+    expect(claims, findsNothing);
+    await _tapVisible(tester, find.text('Any cuisine'));
+    await _settle(tester);
+    expect(find.text("This search didn't find an open match."), findsOneWidget);
+    expect(claims, findsNothing);
   });
 
   testWidgets('each message the guest sends is its own bubble in the thread', (tester) async {
@@ -289,7 +372,7 @@ void main() {
       expect(find.text(message), findsOneWidget, reason: '"$message" is its own bubble');
     }
     expect(find.textContaining('nice dinner cheaper'), findsNothing, reason: 'no run-on bubble or answer');
-    expect(find.text('Nothing open matched that nearby.'), findsOneWidget);
+    expect(find.text("This search didn't find an open match."), findsOneWidget);
     // Oldest first, top to bottom.
     final ys = ['nice dinner', 'cheaper', 'something Asian fusion'].map((m) => tester.getCenter(find.text(m)).dy).toList();
     expect(ys[0] < ys[1] && ys[1] < ys[2], isTrue, reason: 'in the order sent');
@@ -312,7 +395,7 @@ void main() {
     }
     expect(tester.takeException(), isNull, reason: 'no overflow');
     // The newest reply starts at the top of the view (read first); older messages are above, scrollable.
-    final reply = tester.getRect(find.text('Nothing open matched that nearby.'));
+    final reply = tester.getRect(find.text("This search didn't find an open match."));
     final top = tester.getRect(find.text('New search')).bottom;
     expect(reply.top, greaterThanOrEqualTo(top), reason: 'newest reply starts in view');
     expect(reply.top, lessThan(top + 60), reason: 'newest reply at the top of the thread view');
@@ -352,6 +435,27 @@ void main() {
     await tester.ensureVisible(input);
     await _settle(tester);
     expect(input.hitTestable(), findsOneWidget, reason: 'the input can be scrolled to');
+  });
+
+  testWidgets('compact chat: a reply taller than the view starts at its first line (TASK-UI-5)', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _homeWith(tester, FakePlaces((_) => [])..intent = {'textQuery': 'x'});
+    await _searchFor(tester, 'nice dinner');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240); // keyboard: ~200 pt left, the compact layout
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Tell me more…'), 'cheaper');
+    await _tapVisible(tester, find.byTooltip('Search again'));
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final reply = tester.getRect(find.text("This search didn't find an open match."));
+    final view = tester.getRect(find.ancestor(of: find.text("This search didn't find an open match."), matching: find.byType(SingleChildScrollView)).first);
+    expect(reply.height, greaterThan(view.height / 2), reason: 'the test needs a tall reply');
+    expect(reply.top, greaterThanOrEqualTo(view.top - 1), reason: 'the first line is in view, not scrolled above it');
+    expect(reply.top, lessThan(view.top + 40));
   });
 
   testWidgets('nothing matched on a short sideways phone with the keyboard up: the input stays usable', (tester) async {
@@ -394,7 +498,7 @@ void main() {
   testWidgets('no results says so and offers a refine', (tester) async {
     await _homeWith(tester, FakePlaces((_) => []));
     await _searchFor(tester, 'ramen');
-    expect(find.textContaining('Nothing open matched'), findsOneWidget);
+    expect(find.textContaining("This search didn't find an open match"), findsOneWidget);
     expect(find.text('New search'), findsOneWidget);
   });
 
@@ -509,6 +613,107 @@ void main() {
     await _settle(tester);
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(places.queries, ['ramen', 'ramen']);
+  });
+
+  for (final matched in [true, false]) {
+    testWidgets('${matched ? 'a pick' : 'the closest-places list'} left open goes out of date at 15 minutes exactly, with no tap', (tester) async {
+      var now = DateTime(2026, 1, 1, 12);
+      final places = FakePlaces((_) => [_place('a', 'Test Noodle House')])..matched = matched;
+      final session = AppSession(
+        locationService: const _FoundLocation(),
+        search: CravingSearch(places: places, clock: () => now),
+      );
+      await tester.pumpWidget(MyApp(session: session));
+      await tester.pump();
+      await tester.tap(find.text('Continue as guest'));
+      await _settle(tester);
+      await _searchFor(tester, 'ramen');
+      expect(find.text('Test Noodle House'), findsOneWidget);
+      expect(session.search.status, matched ? SearchStatus.showing : SearchStatus.closest);
+
+      // Nothing is tapped and nothing else redraws Home: only its own timer.
+      final left = session.search.untilNextChange!;
+      now = now.add(left);
+      await tester.pump(left);
+      await tester.pump();
+      expect(session.search.status, SearchStatus.expired);
+      expect(find.text('These results are out of date.'), findsOneWidget);
+      expect(find.text('Test Noodle House'), findsNothing, reason: 'no place stays on screen as open');
+      expect(places.detailRequests, hasLength(matched ? 1 : 0));
+    });
+  }
+
+  for (final scrollTo in [false, true]) {
+    testWidgets('on a short screen a listed place below the fold counts as seen only ${scrollTo ? 'once' : 'if'} it is scrolled to (TASK-UI-5)', (tester) async {
+      addTearDown(tester.view.reset);
+      final places = FakePlaces((q) => q == 'omakase'
+          ? [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar'), _place('c', 'Example Broth Shop')]
+          : <Restaurant>[])
+        ..matched = false;
+      await _homeWith(tester, places);
+      // Short before the answer arrives, so no row is ever on a tall screen.
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+      await _settle(tester);
+      await tester.enterText(find.byKey(const Key('craving-input')), 'omakase');
+      await _tapVisible(tester, find.byTooltip('Search'));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(places.queries, ['omakase']);
+      final last = find.text('Example Broth Shop');
+      final view = tester.getRect(find.ancestor(of: last, matching: find.byType(SingleChildScrollView)).first);
+      expect(tester.getRect(last).top, greaterThan(view.bottom), reason: 'the test needs the last row below the fold');
+      if (scrollTo) {
+        await tester.ensureVisible(last);
+        await _settle(tester);
+      }
+      await tester.enterText(find.widgetWithText(TextField, 'Tell me more…'), 'cheaper');
+      await _tapVisible(tester, find.byTooltip('Search again'));
+      await _settle(tester);
+      expect(places.queries, hasLength(2));
+      expect((places.excluded.last ?? const <String>[]).contains('c'), scrollTo,
+          reason: scrollTo ? 'seen once scrolled to' : 'never on screen, so still eligible');
+    });
+  }
+
+  testWidgets('a row that has not appeared yet cannot be used by touch or keyboard: no place opens and no search is sent (TASK-UI-5)', (tester) async {
+    final gate = Completer<List<Restaurant>>();
+    final places = FakePlaces((_) => gate.future)..matched = false;
+    final session = await _homeWith(tester, places);
+    await _searchFor(tester, 'omakase');
+    gate.complete([_place('a', 'Test Noodle House')]);
+    // The answer arrives; no time passes, so every piece is still invisible.
+    await tester.pump();
+    await tester.pump();
+    expect(session.search.status, SearchStatus.closest);
+    for (final label in ['Test Noodle House', 'Surprise me']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pump();
+      await tester.tap(find.text(label), warnIfMissed: false);
+      await tester.pump();
+    }
+    // A keyboard can't reach them either: Tab never lands on an unseen row.
+    FocusNode rowFocus(String label) => Focus.of(tester.element(find.text(label)));
+    for (final label in ['Test Noodle House', 'Surprise me']) {
+      expect(rowFocus(label).canRequestFocus, isFalse, reason: '$label is not focusable before it appears');
+    }
+    for (var i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus;
+      expect(focused == rowFocus('Test Noodle House') || focused == rowFocus('Surprise me'), isFalse,
+          reason: 'Tab skipped the unseen rows');
+    }
+    expect(session.search.status, SearchStatus.closest, reason: 'the place did not open');
+    expect(places.detailRequests, isEmpty);
+    expect(places.queries, ['omakase'], reason: 'no refine was sent');
+
+    await _settle(tester); // now they are on screen
+    expect(rowFocus('Test Noodle House').canRequestFocus, isTrue, reason: 'reachable by keyboard once shown');
+    await _tapVisible(tester, find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(session.search.status, SearchStatus.showing);
+    expect(places.detailRequests, ['a']);
   });
 
   testWidgets('a pick that goes stale on a redraw brings the nav bar back with the out-of-date screen', (tester) async {

@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_colors.dart';
+import '../core/app_theme.dart' show AppRadius;
 import '../core/opening_hours.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
@@ -149,6 +150,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       SearchStatus.loading => _buildLoading(context),
       // An expired card is never drawn, even before the next check runs.
       SearchStatus.showing => search.isFresh ? _buildResult(context, session) : _expiredNow(context, search),
+      // Nothing fit: the chat lists the closest open places (TASK-UI-5).
+      SearchStatus.closest => search.isFresh ? _buildOutcome(context, search) : _expiredNow(context, search),
       SearchStatus.exhausted || SearchStatus.failed || SearchStatus.expired => _buildOutcome(context, search),
     };
   }
@@ -388,7 +391,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final reply = _replyKey.currentContext;
         if (reply == null || !reply.mounted) return;
         if (_outcomeTight) {
-          Scrollable.ensureVisible(reply, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+          // Only as far as needed, but a reply taller than the view starts at
+          // its first line rather than its last.
+          final box = reply.findRenderObject();
+          final view = Scrollable.maybeOf(reply)?.position.viewportDimension;
+          if (box is RenderBox && view != null && box.size.height > view) {
+            Scrollable.ensureVisible(reply, alignment: 0);
+          } else {
+            Scrollable.ensureVisible(reply, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+          }
         } else {
           Scrollable.ensureVisible(reply, alignment: 0);
         }
@@ -400,20 +411,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Cheaper / Closer found nothing that beats the card. Only what this
     // search found (one page of Google's places), never "none is open".
     final relative = search.nothingRelative ?? search.relativeMiss;
+    // Places came back but none fit: list the closest ones, said plainly.
+    final closest = expired ? const <Restaurant>[] : search.closestPlaces;
+    final compared = search.comparedTo;
     final (title, detail) = expired
         ? ('These results are out of date.', 'Places may have closed since. Search again to see what is open now.')
         : search.queryTooLong
             ? ('That craving is too long.', 'Keep it under ${CravingSearch.maxQueryLength} characters and search again.')
             : failed
                 ? searchErrorText(search.error ?? PlacesSearchError.server)
+                : closest.isNotEmpty
+                    ? (
+                        'No exact match in this search.',
+                        compared == null
+                            ? 'These open places came closest.'
+                            : 'These open places are $compared, but may not fit your craving.',
+                      )
                 : relative != null
                     ? ("Couldn't find a $relative match.", 'Try other words, or search again.')
                 : search.noNewPlaces
                     ? ('No new matches found.', 'Try other words.')
                 : search.foundNothing
+                    // What this one search found, never a claim about the area.
                     ? (search.messages.length > 1
-                        ? ('Nothing open matched that nearby.', 'Try different words, or add more detail.')
-                        : ('Nothing open matched “${search.query}” nearby.', 'Try different words, or add more detail.'))
+                        ? ("This search didn't find an open match.", 'Try other words, or pick a way forward.')
+                        : ("This search didn't find an open match for “${search.query}”.", 'Try other words, or pick a way forward.'))
                 // Only what this search showed: it saw one page of Google's
                 // places (maybe at one price, maybe without its extra search),
                 // so never "every open match".
@@ -422,9 +444,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final canRetry = expired || (failed && search.error != PlacesSearchError.rejected);
     // Out of matches (none, or all rejected): the concierge suggests ways on.
     final canRefine = !canRetry && !failed;
-    final suggestions = search.foundNothing
-        ? const [('Something similar', 'something similar'), ('Any cuisine', 'any cuisine'), ('Surprise me', 'surprise me')]
-        : const [('Cheaper', 'cheaper'), ('Something different', 'something different'), ('Surprise me', 'surprise me')];
+    // Each is one refine of this search: the words are sent as typed text would
+    // be, so a hint says what is asked for, never what the answer will be.
+    const similar = (Icons.auto_awesome_rounded, 'Something similar', 'Ask for food like this', 'something similar');
+    const surprise = (Icons.shuffle_rounded, 'Surprise me', 'Let Cravera choose', 'surprise me');
+    final suggestions = search.foundNothing || closest.isNotEmpty
+        ? const [similar, (Icons.restaurant_menu_rounded, 'Any cuisine', 'Ask for any kind of food', 'any cuisine'), surprise]
+        : const [
+            (Icons.savings_outlined, 'Cheaper', 'Ask for lower prices', 'cheaper'),
+            (Icons.swap_horiz_rounded, 'Something different', 'Ask for another kind of food', 'something different'),
+            surprise,
+          ];
+    // The answer arrives piece by piece, once per search.
+    var piece = 0;
+    Widget appear(String name, Widget child, {VoidCallback? onShown}) => _Appear(
+          key: ValueKey('appear-${search.searchId}-$name'),
+          delay: Duration(milliseconds: 40 * piece++),
+          onShown: onShown,
+          child: child,
+        );
     // Not a roadblock page: the answer reads like the next turn of a chat
     // (maintainer, 2026-11-27), with one-tap ways forward and the input
     // pinned at the bottom like Home's.
@@ -461,41 +499,79 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ],
             const SizedBox(height: 12),
-            Row(
-              key: _replyKey,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const CraveraLogo(size: 36),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: _Bubble(
-                    fromGuest: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: text.titleMedium),
-                        const SizedBox(height: 4),
-                        Text(detail, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary)),
-                      ],
+            appear(
+              'reply',
+              Row(
+                key: _replyKey,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const CraveraLogo(size: 36),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: _Bubble(
+                      fromGuest: false,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: text.titleMedium),
+                          const SizedBox(height: 4),
+                          Text(detail, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary)),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            if (canRefine) ...[
-              const SizedBox(height: 14),
+            if (canRefine)
               Padding(
-                padding: const EdgeInsets.only(left: 46),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                padding: const EdgeInsets.only(left: 46, top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (label, words) in suggestions)
-                      ActionChip(label: Text(label), onPressed: () => _onReprompt(words)),
+                    // The closest open places, from this answer: a tap opens
+                    // one as the pick, without another search.
+                    for (final place in closest) ...[
+                      appear(
+                        'place-${place.placeId}',
+                        // Seen from the moment it is visible (and tappable).
+                        onShown: () => search.closestRowShown(place.placeId),
+                        _ClosestRow(
+                          place: place,
+                          onOpen: () {
+                            HapticFeedback.selectionClick();
+                            search.openClosest(place.placeId);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (closest.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                        child: Text(
+                          'OR CHANGE THE SEARCH',
+                          style: text.labelSmall?.copyWith(color: AppColors.textMuted, letterSpacing: 1.1),
+                        ),
+                      ),
+                    for (final (icon, label, hint, words) in suggestions) ...[
+                      appear(
+                        'way-$words',
+                        _WayForward(
+                          icon: icon,
+                          label: label,
+                          hint: hint,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            _onReprompt(words);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
                 ),
               ),
-            ],
           ],
         );
         final Widget? footer = canRetry
@@ -1546,8 +1622,9 @@ class _Bubble extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: fromGuest ? AppColors.accentSoft : AppColors.surface,
-        border: fromGuest ? null : Border.all(color: AppColors.border),
+        // Cravera's answer is glass, like every other surface (TASK-UI-5).
+        color: fromGuest ? AppColors.accentSoft : AppColors.glassBase,
+        border: fromGuest ? null : Border.all(color: AppColors.glassEdge),
         borderRadius: BorderRadius.only(
           topLeft: fromGuest ? r : tail,
           topRight: fromGuest ? tail : r,
@@ -1556,6 +1633,270 @@ class _Bubble extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// Fades and lifts its child into place once, after [delay], so the chat's
+/// answer arrives piece by piece. No motion when the phone asks for less.
+class _Appear extends StatefulWidget {
+  final Duration delay;
+  final Widget child;
+
+  /// Called once, when the child has become visible and usable, and at
+  /// least half of it is inside the visible part of its scroll view (a row
+  /// below the fold has not been seen until it is scrolled to).
+  final VoidCallback? onShown;
+  const _Appear({super.key, this.delay = Duration.zero, this.onShown, required this.child});
+
+  @override
+  State<_Appear> createState() => _AppearState();
+}
+
+class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
+  static const _length = Duration(milliseconds: 220);
+  late final AnimationController _controller = AnimationController(vsync: this, duration: widget.delay + _length);
+  late final Animation<double> _shown = CurvedAnimation(
+    parent: _controller,
+    curve: Interval(
+      widget.delay.inMilliseconds / (widget.delay + _length).inMilliseconds,
+      1,
+      curve: Curves.easeOutCubic,
+    ),
+  );
+  bool _started = false;
+  bool _reported = false;
+
+  /// The same point from which the child takes touches and focus.
+  bool get _usable => _shown.value >= 0.5;
+
+  /// The scroll view this piece sits in (the chat thread), if any.
+  ScrollableState? _scrollable;
+  bool _checking = false;
+
+  /// Whether at least half of the child is inside the scroll view's visible part.
+  bool get _inView {
+    final view = _scrollable?.context.findRenderObject();
+    final box = context.findRenderObject();
+    if (_scrollable == null) return true;
+    if (view is! RenderBox || !view.hasSize || box is! RenderBox || !box.hasSize) return false;
+    final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
+    final bottom = top + box.size.height;
+    final visible = (bottom < view.size.height ? bottom : view.size.height) - (top > 0 ? top : 0);
+    return visible >= box.size.height / 2;
+  }
+
+  /// Looks again once this frame is laid out: after an animation step, a
+  /// scroll, or a rebuild (the keyboard resizing the view).
+  void _report() {
+    if (_reported || widget.onShown == null || _checking) return;
+    _checking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      if (!mounted || _reported || !_usable || !_inView) return;
+      _reported = true;
+      widget.onShown?.call();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scrollable = Scrollable.maybeOf(context);
+    if (scrollable != _scrollable) {
+      _scrollable?.position.removeListener(_report);
+      _scrollable = scrollable;
+      scrollable?.position.addListener(_report);
+    }
+    if (_started) return;
+    _started = true;
+    _controller.addListener(_report);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollable?.position.removeListener(_report);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _report(); // the view may have been resized
+    return FadeTransition(
+      opacity: _shown,
+      child: AnimatedBuilder(
+        animation: _shown,
+        child: widget.child,
+        // Not usable (by touch, a screen reader or a keyboard) until it can
+        // be seen: nothing that still looks like empty space may open a place
+        // or send a search.
+        builder: (context, child) => IgnorePointer(
+          ignoring: !_usable,
+          child: ExcludeFocus(
+            excluding: !_usable,
+            child: Transform.translate(offset: Offset(0, 8 * (1 - _shown.value)), child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A round olive-tinted icon, at the start of a chat row.
+class _RowIcon extends StatelessWidget {
+  final IconData icon;
+  const _RowIcon(this.icon);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(color: AppColors.accentSoft, shape: BoxShape.circle),
+      child: Icon(icon, size: 20, color: AppColors.accent),
+    );
+  }
+}
+
+/// One of the closest open places, listed in the chat when nothing fit the
+/// craving. Every fact is Google's, from the search answer: no photo and no
+/// details are loaded for a place until it is opened.
+class _ClosestRow extends StatelessWidget {
+  final Restaurant place;
+  final VoidCallback onOpen;
+  const _ClosestRow({required this.place, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final search = AppSessionScope.of(context).search;
+    final text = Theme.of(context).textTheme;
+    // The same rule as the card's hours line; no line means it has closed.
+    final hours = hoursLine(
+      now: search.now,
+      earliestNow: search.earliestNow,
+      closesAt: place.closesAt,
+      closesLocal: place.closesLocal,
+      hoursDate: place.hoursDate,
+      dayEndsAt: place.dayEndsAt,
+      use24h: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (hours == null) return const SizedBox.shrink();
+    final cuisine = (place.cuisine ?? '').trim();
+    final price = priceLabel(place.priceLevel);
+    final meters = place.distanceMeters;
+    final facts = [if (cuisine.isNotEmpty) cuisine, if (meters != null) formatDistance(meters), ?price];
+    final spoken = [
+      place.name,
+      if (cuisine.isNotEmpty) cuisine,
+      if (meters != null) spokenDistance(meters),
+      if (price != null) 'Price $price',
+      hours.label,
+    ];
+    return Semantics(
+      button: true,
+      label: spoken.join(', '),
+      onTap: onOpen,
+      excludeSemantics: true,
+      child: Glass(
+        radius: AppRadius.medium,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onOpen,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 9, 8, 9),
+                child: Row(
+                  children: [
+                    const _RowIcon(Icons.restaurant_rounded),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            place.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          if (facts.isNotEmpty)
+                            Text(facts.join(' · '), style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                          Text(
+                            hours.label,
+                            style: text.bodySmall?.copyWith(
+                              color: hours.closesSoon ? AppColors.tomato : AppColors.sage,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A one-tap way forward in the chat: what it is, and what it will do.
+class _WayForward extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String hint;
+  final VoidCallback onTap;
+  const _WayForward({required this.icon, required this.label, required this.hint, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      button: true,
+      label: '$label. $hint',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Glass(
+        radius: AppRadius.medium,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 9, 12, 9),
+                child: Row(
+                  children: [
+                    _RowIcon(icon),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                          Text(hint, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

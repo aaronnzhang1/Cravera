@@ -278,6 +278,8 @@ void main() {
     places.matched = false;
     final search = CravingSearch(places: places);
     await search.start('omakase', here);
+    expect(search.status, SearchStatus.closest, reason: 'listed in the chat, not presented as the pick');
+    search.openClosest('a');
     expect(search.closestOnly, isTrue);
     search.next();
     expect(search.closestOnly, isTrue, reason: 'every place of that answer is only close');
@@ -287,6 +289,131 @@ void main() {
     expect(search.closestOnly, isFalse);
     search.reset();
     expect(search.closestOnly, isFalse);
+  });
+
+  test('nothing fit: the closest places are listed, and nothing loads until one is opened (TASK-UI-5)', () async {
+    Restaurant withPhoto(String id) => Restaurant(
+        placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001, photoName: 'places/$id/photos/p');
+    final places = FakePlaces((_) => [for (final id in ['a', 'b', 'c', 'd']) withPhoto(id)], photo: (_) => null)
+      ..matched = false;
+    final search = CravingSearch(places: places);
+    await search.start('omakase', here);
+    expect(search.status, SearchStatus.closest);
+    expect(search.current, isNull);
+    expect([for (final p in search.closestPlaces) p.placeId], ['a', 'b', 'c'], reason: "at most three, in the server's order");
+    expect(places.detailRequests, isEmpty, reason: 'no details for a place nobody opened');
+    expect(places.photoRequests, isEmpty, reason: 'no photo for a place nobody opened');
+
+    search.openClosest('c');
+    expect(search.status, SearchStatus.showing);
+    expect(search.current?.placeId, 'c');
+    expect(places.queries, ['omakase'], reason: 'opening a listed place never searches again');
+    expect(places.detailRequests, ['c']);
+    expect(places.photoRequests, ['places/c/photos/p'], reason: "the search's one photo, for the place opened");
+
+    search.next();
+    expect(search.current?.placeId, 'a', reason: "No walks on through the rest, in the server's order");
+    search.next();
+    search.next();
+    expect(search.current?.placeId, 'd');
+    expect(places.photoRequests, hasLength(1), reason: 'No still never fetches a photo');
+    expect(search.closestPlaces, isEmpty, reason: 'the list is only for the chat');
+  });
+
+  test('refining from the list changes the same search and leaves out the places it showed (TASK-UI-5)', () async {
+    final places = FakePlaces((_) => [place('a'), place('b'), place('c'), place('d')])
+      ..matched = false
+      ..intent = {'textQuery': 'omakase'};
+    final search = CravingSearch(places: places);
+    await search.start('omakase', here);
+    expect([for (final p in search.closestPlaces) p.placeId], ['a', 'b', 'c']);
+    for (final p in search.closestPlaces) {
+      search.closestRowShown(p.placeId); // the chat, as each row becomes visible
+    }
+    search.closestRowShown('not-in-this-answer');
+    await search.refine('something similar');
+    expect(places.queries, ['omakase', 'something similar']);
+    expect(places.previousIntents.last, {'textQuery': 'omakase'}, reason: 'a refine of this search, not a restart');
+    expect(places.excluded.last, ['a', 'b', 'c'], reason: 'the guest saw these; the same list must not come straight back');
+    expect(search.messages, ['omakase', 'something similar']);
+    expect([for (final p in search.closestPlaces) p.placeId], ['d'], reason: 'a place never listed is still eligible');
+  });
+
+  test('only rows that were on screen are left out of a refine, and they stay left out after a place is opened (TASK-UI-5)', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    Restaurant at(String id, int? minutes) => Restaurant(
+        placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001,
+        closesAt: minutes == null ? null : server.add(Duration(minutes: minutes)));
+    final places = FakePlaces((q) => q == 'omakase' ? [at('a', 5), at('b', null), at('c', null), at('d', null)] : <Restaurant>[])
+      ..matched = false
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('omakase', here);
+    for (final id in ['a', 'b', 'c']) {
+      search.closestRowShown(id);
+    }
+    watch = const Duration(minutes: 5); // "a" closes; "d" takes its row
+    expect([for (final p in search.closestPlaces) p.placeId], ['b', 'c', 'd']);
+
+    // A suggestion tapped before "d" has appeared: "d" was never seen.
+    await search.refine('something similar');
+    expect(places.excluded.last, ['a', 'b', 'c'], reason: 'a row that never appeared stays eligible');
+
+    // Again, but "d" appears, and then another row is opened: "d" stays seen.
+    watch = Duration.zero;
+    await search.start('omakase', here);
+    for (final id in ['a', 'b', 'c']) {
+      search.closestRowShown(id);
+    }
+    watch = const Duration(minutes: 5);
+    search.closestRowShown('d');
+    search.openClosest('b');
+    expect(search.current?.placeId, 'b');
+    await search.refine('something similar');
+    expect(places.excluded.last, unorderedEquals(['a', 'b', 'c', 'd']), reason: 'opening a place forgets none of the rows shown');
+  });
+
+  test('a second refine while one is on its way sends nothing (TASK-UI-5)', () async {
+    final gate = Completer<List<Restaurant>>();
+    final places = FakePlaces((q) => q == 'omakase' ? <Restaurant>[] : gate.future);
+    final search = CravingSearch(places: places);
+    await search.start('omakase', here);
+    final one = search.refine('surprise me');
+    await search.refine('surprise me');
+    await search.retry();
+    expect(search.messages, ['omakase', 'surprise me'], reason: 'one bubble');
+    gate.complete([place('a')]);
+    await one;
+    expect(places.understandRequests, hasLength(2), reason: 'the craving and one refine');
+    expect(places.queries, hasLength(2), reason: 'the craving and one refine');
+    expect(search.current?.placeId, 'a');
+  });
+
+  test('a listed place that closes leaves the list; once all have closed the results are out of date (TASK-UI-5)', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    Restaurant closing(String id, int minutes) => Restaurant(
+        placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001, closesAt: server.add(Duration(minutes: minutes)));
+    final places = FakePlaces((_) => [closing('a', 5), closing('b', 10)])
+      ..matched = false
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('omakase', here);
+    expect([for (final p in search.closestPlaces) p.placeId], ['a', 'b']);
+    expect(search.untilNextChange, const Duration(minutes: 5), reason: 'the screen wakes when the first listed place closes');
+
+    watch = const Duration(minutes: 5);
+    expect([for (final p in search.closestPlaces) p.placeId], ['b'], reason: 'closed at that very moment');
+    search.openClosest('a');
+    expect(search.status, SearchStatus.closest, reason: "a place that has closed can't be opened");
+    expect(places.detailRequests, isEmpty);
+
+    watch = const Duration(minutes: 10);
+    expect(search.isFresh, isFalse, reason: 'nothing listed is open any more');
+    expect(search.checkFresh(), isFalse);
+    expect(search.status, SearchStatus.expired);
+    expect(search.closestPlaces, isEmpty);
   });
 
   test('after more than 100 places, the earliest still never comes back', () async {
@@ -348,10 +475,13 @@ void main() {
     final search = CravingSearch(places: places, clock: () => now);
     await search.start('ramen', here);
 
-    now = now.add(const Duration(minutes: 15));
-    expect(search.checkFresh(), isTrue, reason: 'exactly 15 minutes is still fresh');
+    now = now.add(const Duration(minutes: 14, seconds: 59));
+    expect(search.checkFresh(), isTrue, reason: 'a second short of 15 minutes is still fresh');
+    expect(search.untilNextChange, const Duration(seconds: 1), reason: 'the screen wakes at the 15 minutes');
 
+    // At the 15 minutes themselves they are gone: a timer set for that moment finds them expired.
     now = now.add(const Duration(seconds: 1));
+    expect(search.isFresh, isFalse);
     search.next();
     expect(search.status, SearchStatus.expired, reason: 'No checks the age first');
     expect(search.current, isNull);

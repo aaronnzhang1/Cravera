@@ -150,7 +150,24 @@ void main() {
     await tester.tap(find.text('Continue as guest'));
     await _settle(tester);
     await _showPick(tester);
-    expect(find.textContaining('Nothing open matched'), findsOneWidget);
+    expect(find.textContaining("This search didn't find an open match"), findsOneWidget);
+    await _meetsAll(tester);
+    handle.dispose();
+  });
+
+  testWidgets('the closest-places chat meets the accessibility guidelines', (tester) async {
+    final handle = tester.ensureSemantics();
+    final session = AppSession(
+      locationService: const _FoundLocation(),
+      search: CravingSearch(places: FakePlaces((_) => [_pick])..matched = false),
+    );
+    await tester.pumpWidget(MyApp(session: session));
+    await tester.pump();
+    await tester.tap(find.text('Continue as guest'));
+    await _settle(tester);
+    await _showPick(tester);
+    expect(find.text('No exact match in this search.'), findsOneWidget);
+    expect(find.text('Test Noodle House'), findsOneWidget);
     await _meetsAll(tester);
     handle.dispose();
   });
