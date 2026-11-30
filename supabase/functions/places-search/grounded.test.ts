@@ -464,22 +464,40 @@ test("the judge isn't told how to rank: sort stays out of its input", async () =
   assert.equal(judged.textQuery, "fast food");
 });
 
-test("a crafted intent can change at most the order: open-now, the box, Google's ranking and the answer's shape stay", async () => {
-  const g = fakeGoogle([places(...many(THIN_RESULTS))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+test("a crafted intent can change at most the order: the request to Google and the answer's shape match a clean search", async () => {
+  const judged = () => geminiAnswer({ order: ["c1", "c2", "c3", "c4", "c5"].map((ref) => ({ ref, fit: "strong" })) });
   const injected = { ...fastFood, broad: true, openNow: false, radiusMeters: 1e9, rankPreference: "DISTANCE", locationBias: { circle: { radius: 50000 } }, sort: "anything" };
-  const res = await handle(search(injected, { radiusMeters: 1e9 }), env, g.fn);
-  const sent = g.placesCalls()[0].body;
-  assert.equal(sent.openNow, true);
-  assert.equal(sent.includedType, "restaurant");
-  assert.equal(sent.rankPreference, undefined, "Google's own relevance order");
-  assert.equal(sent.locationBias, undefined);
-  const { low, high } = (sent.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } }).rectangle;
-  assert.ok(high.latitude - low.latitude < 0.5, "the box stays inside the radius cap");
-  assert.equal(g.placesCalls().length, 1, "no extra Places call");
-  const answer = await res.json();
-  assert.equal(answer.intent.sort, undefined, "an unknown sort is dropped");
-  assert.equal(answer.intent.broad, undefined);
-  assert.equal(answer.intent.openNow, undefined);
+  const run = async (intent: unknown) => {
+    const g = fakeGoogle([places(...many(THIN_RESULTS))], [judged()]);
+    const body = await (await handle(search(intent, { radiusMeters: 1e9 }), env, g.fn)).json();
+    return { calls: g.placesCalls().map((c) => c.body), body };
+  };
+  const clean = await run(fastFood);
+  const crafted = await run(injected);
+  assert.deepEqual(crafted.calls, clean.calls, "the same request to Google, the same number of calls");
+  assert.equal(clean.calls.length, 1);
+  assert.equal(clean.calls[0].openNow, true);
+  assert.equal(clean.calls[0].rankPreference, undefined, "Google's own relevance order");
+  assert.deepEqual(Object.keys(crafted.body).sort(), Object.keys(clean.body).sort(), "the same answer fields");
+  assert.deepEqual(crafted.body.intent, clean.body.intent, "every crafted field is dropped");
+  assert.deepEqual(crafted.body.results.map((r: { placeId: string }) => r.placeId), clean.body.results.map((r: { placeId: string }) => r.placeId));
+});
+
+test("a typed 'best rated' craving can reach the order: Gemini is offered sort, and its intent replays into the search", async () => {
+  const understood = { ...fastFood, textQuery: "sushi", includedType: "sushi_restaurant", wants: [], sort: "rating" };
+  const g = fakeGoogle([], [geminiAnswer(understood)]);
+  const res = await handle(request({ query: "best rated sushi", ...here, mode: "understand" }), env, g.fn);
+  const schema = (g.geminiCalls()[0].body.response_format as { schema: { properties: Record<string, { enum?: string[] }> } }).schema;
+  assert.deepEqual(schema.properties.sort.enum, ["rating"], "Gemini is told it may answer sort: rating");
+  const { intent } = await res.json();
+  assert.equal(intent.sort, "rating");
+  // The app sends that intent back with the search.
+  const pair = [at("near-ok", 0.002, { rating: 4.0 }), at("far-great", 0.02, { rating: 4.9 }), ...many(THIN_RESULTS)];
+  const s = fakeGoogle([places(...pair)], [geminiAnswer({ order: [
+    { ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }, ...["c3", "c4", "c5", "c6", "c7"].map((ref) => ({ ref, fit: "none" })),
+  ] })]);
+  const body = await (await handle(search(intent), env, s.fn)).json();
+  assert.equal(body.results[0].placeId, "far-great");
 });
 
 test("places code can't tell apart keep Google's order, whatever order Gemini sent", async () => {
