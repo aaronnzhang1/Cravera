@@ -67,7 +67,12 @@ typedef AddressParts = ({String? street, String? neighborhood, String? city, Str
   }
   final typedNeighborhood = neighborhood != null && typed.toLowerCase().contains(neighborhood.toLowerCase());
   final label = distinct([street ?? (typedNeighborhood ? neighborhood : null), city, region, country]).take(2).toList();
-  return (label: label.join(', '), address: address.join(', '), near: street == null ? named : null);
+  return (
+    // Never empty: with nothing above the neighbourhood, it is the name.
+    label: label.isEmpty ? address.first : label.join(', '),
+    address: address.join(', '),
+    near: street == null ? named : null,
+  );
 }
 
 /// Why the device location could not be used.

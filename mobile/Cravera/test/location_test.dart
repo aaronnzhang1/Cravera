@@ -333,6 +333,11 @@ void main() {
       (label: 'Springfield, Testland', address: 'Springfield, Testland', near: null),
       reason: 'blank and repeated parts are left out',
     );
+    expect(
+      describeMatch((street: null, neighborhood: 'Old Town', city: null, region: null, country: null), typed: 'sample corner'),
+      (label: 'Old Town', address: 'Old Town', near: null),
+      reason: 'only a neighbourhood is known, and it was not typed: it is still the name, never an empty one',
+    );
     expect(describeMatch((street: null, neighborhood: '', city: null, region: null, country: null), typed: 'x'), isNull);
   });
 
@@ -436,6 +441,26 @@ void main() {
     await deviceLookup;
 
     expect(session.searchLocation?.label, '1 Example Street');
+  });
+
+  test('a confirmed match is the newest choice: a device lookup that started meanwhile does not undo it', () async {
+    final gps = Completer<LocationResult>();
+    const found = SearchLocation(latitude: 5, longitude: 6, label: 'Springfield, Testshire');
+    final session = AppSession(locationService: _PendingLocationService(device: gps.future, typed: Future.value(found)));
+    session.continueAsGuest();
+
+    // The sheet shows the match; a device lookup then starts on its own.
+    final shown = await session.findTypedPlace('Springfield');
+    expect(shown, same(found));
+    final deviceLookup = session.useDeviceLocation();
+    expect(session.isLocating, isTrue);
+    // "Search here".
+    session.useFoundPlace(shown!);
+    expect(session.isLocating, isFalse);
+    expect(session.searchLocation?.label, 'Springfield, Testshire');
+    gps.complete(const LocationResult.found(_nearby));
+    await deviceLookup;
+    expect(session.searchLocation?.label, 'Springfield, Testshire', reason: 'the late device answer is dropped');
   });
 
   test('two typed places finishing in reverse order keep the newer one', () async {

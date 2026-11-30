@@ -298,7 +298,9 @@ class AppSession extends ChangeNotifier {
   }
 
   /// Searches around a place [findTypedPlace] returned, once the guest has
-  /// confirmed it. It replaces any device or typed lookup still running.
+  /// confirmed it. It replaces any device or typed lookup still running:
+  /// pressing "Search here" is the newest choice, so a device lookup that
+  /// started on its own while the sheet was open never undoes it.
   void useFoundPlace(SearchLocation place) {
     ++_locationRequest;
     _locating = false;
