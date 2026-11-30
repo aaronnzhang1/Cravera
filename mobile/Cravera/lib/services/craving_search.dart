@@ -401,13 +401,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       ? const []
       : [for (final r in _results) if (!_hasClosed(r)) r].take(maxClosestListed).toList();
 
-  /// The places the chat lists count as seen, like a pick: a refine leaves
-  /// them out, so the same list can't come straight back (TASK-005). Places
-  /// of the answer that were never listed stay eligible.
-  void _markListed() {
-    for (final r in closestPlaces) {
-      if (!_shown.contains(r.placeId)) _shown.add(r.placeId);
-    }
+  /// The chat calls this when a row of [closestPlaces] has become visible.
+  /// A place the guest was shown in the list counts as seen, like a pick: a
+  /// refine leaves it out, so the same list can't come straight back
+  /// (TASK-005). Only rows actually revealed count: a place of the answer
+  /// that was never on screen stays eligible. Never notifies.
+  void closestRowShown(String placeId) {
+    if (_status != SearchStatus.closest || _shown.contains(placeId)) return;
+    if (_results.any((r) => r.placeId == placeId)) _shown.add(placeId);
   }
 
   /// Opens a place from [closestPlaces] as the pick: no request, the places
@@ -580,7 +581,6 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
                   ? SearchStatus.closest
                   : SearchStatus.showing;
       _markShown();
-      _markListed();
     } on PlacesSearchException catch (e) {
       if (request != _request) return;
       _error = e.error;
@@ -728,8 +728,6 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     // shown place's price or distance and returns only places that beat it.
     // A place without a price can't be beaten on price: the old rule applies.
     final shown = current;
-    // A place that moved up the list after another closed was seen too.
-    _markListed();
     final word = added.toLowerCase();
     final than = shown == null
         ? null

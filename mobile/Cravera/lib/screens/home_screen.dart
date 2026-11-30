@@ -457,9 +457,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ];
     // The answer arrives piece by piece, once per search.
     var piece = 0;
-    Widget appear(String name, Widget child) => _Appear(
+    Widget appear(String name, Widget child, {VoidCallback? onShown}) => _Appear(
           key: ValueKey('appear-${search.searchId}-$name'),
           delay: Duration(milliseconds: 40 * piece++),
+          onShown: onShown,
           child: child,
         );
     // Not a roadblock page: the answer reads like the next turn of a chat
@@ -533,6 +534,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     for (final place in closest) ...[
                       appear(
                         'place-${place.placeId}',
+                        // Seen from the moment it is visible (and tappable).
+                        onShown: () => search.closestRowShown(place.placeId),
                         _ClosestRow(
                           place: place,
                           onOpen: () {
@@ -1639,7 +1642,10 @@ class _Bubble extends StatelessWidget {
 class _Appear extends StatefulWidget {
   final Duration delay;
   final Widget child;
-  const _Appear({super.key, this.delay = Duration.zero, required this.child});
+
+  /// Called once, when the child has become visible and usable.
+  final VoidCallback? onShown;
+  const _Appear({super.key, this.delay = Duration.zero, this.onShown, required this.child});
 
   @override
   State<_Appear> createState() => _AppearState();
@@ -1657,12 +1663,23 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
     ),
   );
   bool _started = false;
+  bool _reported = false;
+
+  /// The same point from which the child takes touches and focus.
+  bool get _usable => _shown.value >= 0.5;
+
+  void _report() {
+    if (_reported || !_usable) return;
+    _reported = true;
+    widget.onShown?.call();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    _controller.addListener(_report);
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1;
     } else {
@@ -1687,9 +1704,9 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
         // be seen: nothing that still looks like empty space may open a place
         // or send a search.
         builder: (context, child) => IgnorePointer(
-          ignoring: _shown.value < 0.5,
+          ignoring: !_usable,
           child: ExcludeFocus(
-            excluding: _shown.value < 0.5,
+            excluding: !_usable,
             child: Transform.translate(offset: Offset(0, 8 * (1 - _shown.value)), child: child),
           ),
         ),

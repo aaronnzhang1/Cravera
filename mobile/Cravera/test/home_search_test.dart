@@ -335,6 +335,7 @@ void main() {
     await tester.tap(way, warnIfMissed: false); // again, before the screen has redrawn
     await _settle(tester);
     expect(places.queries, ['omakase', 'surprise me'], reason: 'one refine');
+    expect(places.excluded.last, ['a'], reason: 'the place the chat showed is not sent back');
     expect(places.understandRequests, hasLength(2));
     expect(places.previousIntents.last, {'textQuery': 'omakase'}, reason: 'the same search, changed');
     places.matched = true;

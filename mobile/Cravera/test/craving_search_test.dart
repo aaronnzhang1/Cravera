@@ -320,13 +320,17 @@ void main() {
     expect(search.closestPlaces, isEmpty, reason: 'the list is only for the chat');
   });
 
-  test('refining from the list changes the same search and leaves out the places it listed (TASK-UI-5)', () async {
+  test('refining from the list changes the same search and leaves out the places it showed (TASK-UI-5)', () async {
     final places = FakePlaces((_) => [place('a'), place('b'), place('c'), place('d')])
       ..matched = false
       ..intent = {'textQuery': 'omakase'};
     final search = CravingSearch(places: places);
     await search.start('omakase', here);
     expect([for (final p in search.closestPlaces) p.placeId], ['a', 'b', 'c']);
+    for (final p in search.closestPlaces) {
+      search.closestRowShown(p.placeId); // the chat, as each row becomes visible
+    }
+    search.closestRowShown('not-in-this-answer');
     await search.refine('something similar');
     expect(places.queries, ['omakase', 'something similar']);
     expect(places.previousIntents.last, {'textQuery': 'omakase'}, reason: 'a refine of this search, not a restart');
@@ -335,7 +339,7 @@ void main() {
     expect([for (final p in search.closestPlaces) p.placeId], ['d'], reason: 'a place never listed is still eligible');
   });
 
-  test('a place that moved up the list after another closed is left out of the refine too (TASK-UI-5)', () async {
+  test('only rows that were on screen are left out of a refine, and they stay left out after a place is opened (TASK-UI-5)', () async {
     final server = DateTime.utc(2026, 1, 1, 20);
     var watch = Duration.zero;
     Restaurant at(String id, int? minutes) => Restaurant(
@@ -346,10 +350,28 @@ void main() {
       ..serverClock = (() => server);
     final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
     await search.start('omakase', here);
+    for (final id in ['a', 'b', 'c']) {
+      search.closestRowShown(id);
+    }
     watch = const Duration(minutes: 5); // "a" closes; "d" takes its row
     expect([for (final p in search.closestPlaces) p.placeId], ['b', 'c', 'd']);
+
+    // A suggestion tapped before "d" has appeared: "d" was never seen.
     await search.refine('something similar');
-    expect(places.excluded.last, ['a', 'b', 'c', 'd']);
+    expect(places.excluded.last, ['a', 'b', 'c'], reason: 'a row that never appeared stays eligible');
+
+    // Again, but "d" appears, and then another row is opened: "d" stays seen.
+    watch = Duration.zero;
+    await search.start('omakase', here);
+    for (final id in ['a', 'b', 'c']) {
+      search.closestRowShown(id);
+    }
+    watch = const Duration(minutes: 5);
+    search.closestRowShown('d');
+    search.openClosest('b');
+    expect(search.current?.placeId, 'b');
+    await search.refine('something similar');
+    expect(places.excluded.last, unorderedEquals(['a', 'b', 'c', 'd']), reason: 'opening a place forgets none of the rows shown');
   });
 
   test('a second refine while one is on its way sends nothing (TASK-UI-5)', () async {
