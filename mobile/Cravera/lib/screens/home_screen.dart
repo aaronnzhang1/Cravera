@@ -665,7 +665,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         session: session,
         // The same account as the check below: taken before the sheet opens.
         openedFor: opened,
-        offerDeviceLocation: session.searchLocation?.label != 'Near you',
+        offerDeviceLocation: session.searchLocation?.isDevice != true,
       ),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.
@@ -984,7 +984,7 @@ class _PickView extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 10),
                                         // At a glance: rating, kind, price, distance as tidy pills.
-                                        _FactPills(restaurant: restaurant),
+                                        _FactPills(restaurant: restaurant, near: session.search.near),
                                         const SizedBox(height: 8),
                                         _HoursRow(restaurant: restaurant),
                                         if (hasAddress) ...[
@@ -2904,19 +2904,29 @@ class _HoursRow extends StatelessWidget {
 /// Rating, kind, price and distance as small pills, so the facts read at a glance.
 class _FactPills extends StatelessWidget {
   final Restaurant restaurant;
-  const _FactPills({required this.restaurant});
+
+  /// Where the search looked; the distance pill says it's from there.
+  final SearchLocation? near;
+  const _FactPills({required this.restaurant, this.near});
 
   @override
   Widget build(BuildContext context) {
     final r = restaurant;
     final cuisine = (r.cuisine ?? '').trim();
     final price = priceLabel(r.priceLevel);
+    // The device's location reads "from you"; a set place by its name.
+    final from = near == null || near!.isDevice ? null : near!.label;
     final pills = <(IconData, String, String, Color)>[
       if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold),
       if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
       if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary),
       if (r.distanceMeters != null)
-        (Icons.near_me_outlined, formatDistance(r.distanceMeters!), spokenDistance(r.distanceMeters!), AppColors.sage),
+        (
+          Icons.near_me_outlined,
+          distanceFrom(r.distanceMeters!, from),
+          spokenDistanceFrom(r.distanceMeters!, from),
+          AppColors.sage,
+        ),
     ];
     if (pills.isEmpty) return const SizedBox.shrink();
     final style = Theme.of(context).textTheme.labelLarge;

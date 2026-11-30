@@ -127,6 +127,10 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   int get searchId => _request;
   String get query => _query;
 
+  /// Where the current search and its refines looked, so the card says how
+  /// far a place is from there.
+  SearchLocation? get near => _near;
+
   /// The guest's messages in this search, oldest first.
   List<String> get messages => _messages;
   PlacesSearchError? get error => _error;

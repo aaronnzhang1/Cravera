@@ -58,6 +58,23 @@ Future<void> _searchFor(WidgetTester tester, String craving) async {
 }
 
 void main() {
+  testWidgets('the card says the distance is from you, or from the place the search used (TASK-007)', (tester) async {
+    final places = FakePlaces((q) => [_place('a', 'Test Noodle House')]);
+    final session = await _homeWith(tester, places);
+
+    await _searchFor(tester, 'ramen');
+    expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from you$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^\d+\.\d (miles|kilometres) from you$')), findsOneWidget);
+
+    // A new place drops the current search, back to Home.
+    session.useFoundPlace(const SearchLocation(latitude: 11, longitude: 21, label: 'Example Square'));
+    await _settle(tester);
+    await _searchFor(tester, 'ramen');
+    expect(places.locations.last.label, 'Example Square');
+    expect(find.textContaining(RegExp(r'^\d+\.\d (mi|km) from Example Square$')), findsOneWidget);
+    expect(find.textContaining('from you'), findsNothing);
+  });
+
   testWidgets('a craving shows a real result; No walks the results, then asks to refine', (tester) async {
     final places = FakePlaces((q) => q == 'ramen'
         ? [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')]

@@ -32,6 +32,12 @@ class SearchLocation {
     this.matchedNear,
     this.matchedByGoogle = false,
   });
+
+  /// The label of the device's own location.
+  static const deviceLabel = 'Near you';
+
+  /// True for the device's own location, false for a typed or picked place.
+  bool get isDevice => label == deviceLabel;
 }
 
 /// The parts of an address the phone's map service returned for a spot.
@@ -153,7 +159,7 @@ class LocationService {
       return LocationResult.found(SearchLocation(
         latitude: position.latitude,
         longitude: position.longitude,
-        label: 'Near you',
+        label: SearchLocation.deviceLabel,
       ));
     } catch (_) {
       return const LocationResult.failed(LocationProblem.failed);
