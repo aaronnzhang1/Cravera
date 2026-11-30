@@ -987,9 +987,12 @@ class _PickView extends StatelessWidget {
                           onPressed: onNewCraving,
                           icon: const Icon(Icons.arrow_back_rounded, size: 20),
                           label: const Text('New craving'),
+                          // Solid, with an edge: when the card is scrolled these
+                          // sit over its text, which must not show through.
                           style: TextButton.styleFrom(
-                            backgroundColor: AppColors.scrim,
+                            backgroundColor: AppColors.background,
                             foregroundColor: AppColors.textPrimary,
+                            side: const BorderSide(color: AppColors.glassEdge),
                             minimumSize: const Size(48, 44),
                           ),
                         ),
@@ -2561,8 +2564,13 @@ class _RoundIcon extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      // The opaque cream scrim keeps the icon readable over any photo (3:1+ for controls).
-      style: IconButton.styleFrom(backgroundColor: AppColors.scrim, foregroundColor: color),
+      // Solid cream keeps the icon readable over any photo (3:1+ for
+      // controls) and over the card's text once it is scrolled.
+      style: IconButton.styleFrom(
+        backgroundColor: AppColors.background,
+        foregroundColor: color,
+        side: const BorderSide(color: AppColors.glassEdge),
+      ),
       icon: Icon(icon),
     );
   }

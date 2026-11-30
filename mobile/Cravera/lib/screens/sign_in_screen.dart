@@ -62,7 +62,6 @@ class _SignInScreenState extends State<SignInScreen> {
                 shrinkWrap: true,
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
                 children: [
-                  const GuestBackButton(),
                   const SizedBox(height: 10),
                   const CraveraLogo(size: 92),
                   const SizedBox(height: 16),
