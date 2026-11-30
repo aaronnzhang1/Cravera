@@ -659,6 +659,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Above the nav bar, and tall enough to stay clear of the keyboard.
       useRootNavigator: true,
       isScrollControlled: true,
+      // However tall it grows (a short window, large text), it stays below the status bar.
+      useSafeArea: true,
       builder: (_) => _PlaceSheet(session: session, offerDeviceLocation: session.searchLocation?.label != 'Near you'),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.

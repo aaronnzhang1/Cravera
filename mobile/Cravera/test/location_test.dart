@@ -142,6 +142,38 @@ void main() {
     });
   }
 
+  testWidgets('on a short window at large text the place sheet fills it but stays below the status bar, and scrolls', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final session = AppSession(locationService: FakeLocationService(const LocationResult.found(_nearby)));
+    await _enterAsGuest(tester, session);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'Springfield');
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(find.text('Your phone matched'), findsOneWidget);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320, sideways
+    tester.view.padding = const FakeViewPadding(top: 80); // 40 dp
+    tester.view.viewPadding = const FakeViewPadding(top: 80);
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    await _settle(tester);
+    tester.takeException(); // Home behind the sheet is not this test's subject
+    final title = find.text('Where should I search?');
+    final sheet = tester.getRect(find.ancestor(of: title, matching: find.byType(SingleChildScrollView)).first);
+    expect(sheet.height, greaterThan(250), reason: 'the test needs a sheet that fills the window');
+    expect(sheet.top, greaterThanOrEqualTo(40), reason: 'clear of the status bar');
+    expect(tester.getRect(title).top, greaterThanOrEqualTo(40));
+    await tester.ensureVisible(find.text('Search here'));
+    await _settle(tester);
+    expect(find.text('Search here').hitTestable(), findsOneWidget, reason: 'the button can be scrolled to');
+    await tester.tap(find.text('Search here'));
+    await _settle(tester);
+    expect(session.searchLocation?.label, 'Springfield, Testshire');
+  });
+
   testWidgets('a match belongs to the words it was found for: editing them drops it, and a slow answer is ignored (TASK-UI-5)', (tester) async {
     final fake = FakeLocationService(const LocationResult.found(_nearby));
     final session = AppSession(locationService: fake);
