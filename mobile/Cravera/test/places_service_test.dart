@@ -658,7 +658,7 @@ void detailsTests() {
       final found = await service.suggestPlaces(
         '  1 example st ',
         sessionToken: session,
-        near: const SearchLocation(latitude: 37.7749, longitude: -122.4194, label: 'Near you'),
+        near: const SearchLocation(latitude: 37.774929, longitude: -122.419416, label: 'Near you'),
       );
       expect(sent.url, PlacesService.suggestEndpoint);
       expect(sent.url.path, endsWith('/functions/v1/place-suggest'));
@@ -667,8 +667,10 @@ void detailsTests() {
       expect(jsonDecode(sent.body), {
         'input': '1 example st',
         'sessionToken': session,
-        'near': {'latitude': 37.7749, 'longitude': -122.4194},
+        'near': {'latitude': 37.8, 'longitude': -122.4},
       });
+      expect(sent.body, isNot(contains('37.77')), reason: 'the exact location never leaves the phone for suggestions');
+      expect(sent.body, isNot(contains('122.41')));
       expect(found!.map((s) => (s.placeId, s.title, s.subtitle)), [
         ('fake-place-1', '1 Example Street', 'Exampleville, Testland'),
         ('fake-place-2', 'Example Square', null),

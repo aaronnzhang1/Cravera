@@ -249,6 +249,34 @@ void main() {
     expect(find.bySemanticsLabel('Google Maps'), findsNothing);
   });
 
+  testWidgets('closing the sheet before the pause ends sends nothing', (tester) async {
+    final (_, suggest, _) = await _openSheet(tester);
+    await tester.enterText(_field, 'Example');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byTooltip('Close'));
+    // The sheet is still on screen for its closing animation when the pause ends.
+    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
+    expect(suggest.asked, isEmpty, reason: 'what was typed in a sheet that was closed is not sent');
+  });
+
+  testWidgets('another account taking over before the pause ends sends nothing of what the first person typed', (tester) async {
+    final suggest = _Suggest();
+    final auth = FakeAuth();
+    final session = AppSession(auth: auth, locationService: _Phone(), search: CravingSearch(places: suggest));
+    await auth.signIn(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await tester.pumpWidget(MyApp(session: session));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Change location'));
+    await _settle(tester);
+    await tester.enterText(_field, 'Example');
+    await tester.pump(const Duration(milliseconds: 100));
+    auth.switchTo('other@example.test');
+    await tester.pump(const Duration(milliseconds: 400));
+    await _settle(tester);
+    expect(suggest.asked, isEmpty);
+  });
+
   test('a lookup or suggestions that finish after sign out, or for another account, give nothing', () async {
     final suggest = _Suggest();
     final auth = FakeAuth();

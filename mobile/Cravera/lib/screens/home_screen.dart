@@ -1558,11 +1558,26 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   /// one request per pause, not one per letter.
   static const _typingPause = Duration(milliseconds: 350);
 
+  /// Who the sheet was opened by. What was typed here is theirs: nothing is
+  /// sent once someone else is in the app.
+  late final int _openedFor = widget.session.accountGeneration;
+  ModalRoute<Object?>? _route;
+
+  /// False once the sheet is closing or closed (it stays on screen for its
+  /// closing animation), or the account changed: then nothing more is sent.
+  bool get _live => mounted && (_route?.isCurrent ?? true) && widget.session.accountGeneration == _openedFor;
+
   @override
   void initState() {
     super.initState();
     // A match belongs to the words it was found for: editing them drops it.
     _controller.addListener(_edited);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
   }
 
   String _foundFor = '';
@@ -1588,15 +1603,18 @@ class _PlaceSheetState extends State<_PlaceSheet> {
   }
 
   Future<void> _suggest() async {
+    // The pause ended after the sheet began to close, or after the account
+    // changed: what was typed is not sent.
+    if (!_live) return;
     final request = _suggestRequest;
     final found = await widget.session.suggestPlaces(_suggestedFor, _sessionToken);
-    if (!mounted || request != _suggestRequest) return;
+    if (!_live || request != _suggestRequest) return;
     setState(() => _suggestions = found ?? const []);
   }
 
   /// A suggestion was tapped: look up where it is and show it as the match.
   Future<void> _pick(PlaceSuggestion picked) async {
-    if (_finding) return;
+    if (_finding || !_live) return;
     _suggestSoon?.cancel();
     _suggestRequest++;
     final lookup = ++_lookup;

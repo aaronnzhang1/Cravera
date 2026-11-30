@@ -224,7 +224,8 @@ class PlacesService {
   /// Google's suggestions for the place being typed, best first (five at
   /// most). Null when they can't be had (offline, rate limited, server
   /// error): the sheet then simply shows none. [near] is the current search
-  /// area; the server passes Google only a rough version of it.
+  /// area: only a rough version of it (one decimal place, about 10 km) leaves
+  /// the phone, which is all the suggestions need; the server rounds again.
   Future<List<PlaceSuggestion>?> suggestPlaces(String input, {required String sessionToken, SearchLocation? near}) async {
     final words = input.trim();
     if (words.length < 3 || words.length > 120) return null;
@@ -234,7 +235,7 @@ class PlacesService {
       ..body = jsonEncode({
         'input': words,
         'sessionToken': sessionToken,
-        if (near != null) 'near': {'latitude': near.latitude, 'longitude': near.longitude},
+        if (near != null) 'near': {'latitude': _rough(near.latitude), 'longitude': _rough(near.longitude)},
       });
     try {
       final response = await _client.send(request).then(http.Response.fromStream).timeout(suggestTimeout);
@@ -261,6 +262,8 @@ class PlacesService {
       return null;
     }
   }
+
+  static double _rough(double degrees) => (degrees * 10).round() / 10;
 
   /// Where a picked suggestion is: coordinates and Google's address for it.
   /// Null on any failure. Sending the session's token ends the session.
