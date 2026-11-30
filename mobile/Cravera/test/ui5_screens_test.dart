@@ -169,15 +169,39 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Test Person');
     await tester.enterText(find.widgetWithText(TextField, 'Email'), 'new-tester@example.test');
     await tester.enterText(find.widgetWithText(TextField, 'Password'), 'correct-horse-1');
-    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
-    await _settle(tester);
-    await tester.tap(find.text('Go to sign in'));
-    await _settle(tester);
+    await _tapVisible(tester, find.widgetWithText(FilledButton, 'Create account'));
+    await _tapVisible(tester, find.text('Go to sign in'));
     expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
     expect(await tester.binding.handlePopRoute(), isTrue);
     await _settle(tester);
     expect(find.text('Create an account to save places'), findsOneWidget, reason: 'back on Saved, not Home');
     expect(session.isGuest, isTrue);
+  });
+
+  testWidgets('on a narrow phone at 2x text the sign-up form scrolls below Back, never under it', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _guestHome(tester);
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Saved')));
+    await _settle(tester);
+    await tester.tap(find.text('Create account'));
+    await _settle(tester);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final back = tester.getRect(find.text('Back'));
+    final form = find.byType(ListView).first;
+    expect(tester.getRect(form).top, greaterThanOrEqualTo(back.bottom), reason: 'the form starts below Back');
+    await tester.drag(form, const Offset(0, -400));
+    await _settle(tester);
+    expect(tester.state<ScrollableState>(find.descendant(of: form, matching: find.byType(Scrollable)).first).position.pixels,
+        greaterThan(100), reason: 'the test needs a form that scrolls');
+    expect(tester.getRect(form).top, greaterThanOrEqualTo(back.bottom), reason: 'scrolled, it still ends below Back');
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    expect(find.text('Create an account to save places'), findsOneWidget);
   });
 
   testWidgets('a guest on sign-in with nothing underneath goes Home on Back, never out of the app', (tester) async {
@@ -250,6 +274,19 @@ void main() {
     expect(tester.getRect(find.text('New craving')).bottom, lessThanOrEqualTo(barRect.bottom), reason: 'the button is inside the bar');
     expect(find.text('New craving').hitTestable(), findsOneWidget);
     expect(find.byTooltip('Bookmark').hitTestable(), findsOneWidget);
+
+    // A drag that starts on the bar still scrolls the card: on the button, and beside it.
+    double pixels() => tester.state<ScrollableState>(card).position.pixels;
+    for (final from in [tester.getCenter(find.text('New craving')), Offset(barRect.right - 80, barRect.center.dy)]) {
+      final before = pixels();
+      await tester.dragFrom(from, const Offset(0, 60));
+      await _settle(tester);
+      expect(pixels(), lessThan(before - 20), reason: 'a drag from $from scrolled the card back up');
+      expect(find.text('What are you craving?'), findsNothing, reason: 'a drag is not a tap on New craving');
+      await tester.drag(card, const Offset(0, -300));
+      await _settle(tester);
+    }
+    expect(bar(), 1);
     await tester.tap(find.text('New craving'));
     await _settle(tester);
     expect(find.text('What are you craving?'), findsOneWidget);

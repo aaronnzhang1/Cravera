@@ -1,6 +1,7 @@
 import 'dart:async' show Timer;
 import 'dart:typed_data' show Uint8List;
 
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:go_router/go_router.dart';
@@ -916,11 +917,10 @@ class _PickView extends StatelessWidget {
                   // behind them, so text passes under a bar, never half
                   // covered by a button.
                   child: _CardScroll(
-                    builder: (context, scrolled, onScroll) => Stack(
+                    builder: (context, scroll) => Stack(
                     children: [
-                  NotificationListener<ScrollNotification>(
-                    onNotification: onScroll,
-                    child: SingleChildScrollView(
+                  SingleChildScrollView(
+                    controller: scroll,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -989,17 +989,16 @@ class _PickView extends StatelessWidget {
                       ],
                     ),
                   ),
-                  ),
-                      _CardBar(scrolled: scrolled, solidFrom: photoHeight - _CardBar.height),
-                      Positioned(
-                        top: 12,
-                        left: 12,
-                        child: TextButton.icon(
+                      _CardBar(
+                        scroll: scroll,
+                        // Solid a little before the photo's lower edge reaches the
+                        // bar's, whatever height large text gives the bar.
+                        solidFrom: photoHeight - 96,
+                        leading: TextButton.icon(
                           onPressed: onNewCraving,
                           icon: const Icon(Icons.arrow_back_rounded, size: 20),
                           label: const Text('New craving'),
-                          // Solid, with an edge: when the card is scrolled these
-                          // sit over its text, which must not show through.
+                          // Solid, with an edge, so it reads over any photo.
                           style: TextButton.styleFrom(
                             backgroundColor: AppColors.background,
                             foregroundColor: AppColors.textPrimary,
@@ -1007,11 +1006,7 @@ class _PickView extends StatelessWidget {
                             minimumSize: const Size(48, 44),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: _RoundIcon(
+                        trailing: _RoundIcon(
                           icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
                           color: saved ? AppColors.accent : AppColors.textPrimary,
                           tooltip: saved ? 'Remove bookmark' : 'Bookmark',
@@ -1777,13 +1772,9 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Keeps how far the pick card has been scrolled, for [_CardBar].
+/// Owns the pick card's scroll position, shared with [_CardBar].
 class _CardScroll extends StatefulWidget {
-  final Widget Function(
-    BuildContext context,
-    ValueNotifier<double> scrolled,
-    NotificationListenerCallback<ScrollNotification> onScroll,
-  ) builder;
+  final Widget Function(BuildContext context, ScrollController scroll) builder;
   const _CardScroll({required this.builder});
 
   @override
@@ -1791,63 +1782,99 @@ class _CardScroll extends StatefulWidget {
 }
 
 class _CardScrollState extends State<_CardScroll> {
-  final _scrolled = ValueNotifier<double>(0);
-
-  /// Only the card's own up-and-down scrolling (not the photo gallery's pages).
-  bool _onScroll(ScrollNotification n) {
-    if (n.depth == 0 && n.metrics.axis == Axis.vertical) _scrolled.value = n.metrics.pixels;
-    return false;
-  }
+  final _scroll = ScrollController();
 
   @override
   void dispose() {
-    _scrolled.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, _scrolled, _onScroll);
+  Widget build(BuildContext context) => widget.builder(context, _scroll);
 }
 
-/// A solid strip behind the pick card's pinned controls. Invisible while the
-/// photo is under them; solid by the time the card's text gets there, so the
-/// text scrolls under a bar (as under any app bar) and no line is half
-/// covered by a floating button.
-class _CardBar extends StatelessWidget {
-  static const height = 68.0;
+/// The pick card's pinned controls ("New craving" and the bookmark) and a
+/// strip behind them. Over the photo the strip is invisible and the controls
+/// float; it is solid by the time the card's text gets there, so the text
+/// scrolls under a bar (as under any app bar) and no line is half covered by
+/// a floating button. Once solid, a tap on it reaches nothing hidden
+/// underneath. An up or down drag that starts anywhere on the bar, the
+/// buttons included, scrolls the card.
+class _CardBar extends StatefulWidget {
+  final ScrollController scroll;
 
-  final ValueNotifier<double> scrolled;
-
-  /// The scroll offset at which the photo's lower edge reaches the bar's.
+  /// The scroll offset from which the strip is fully solid.
   final double solidFrom;
-  const _CardBar({required this.scrolled, required this.solidFrom});
+  final Widget leading;
+  final Widget trailing;
+  const _CardBar({required this.scroll, required this.solidFrom, required this.leading, required this.trailing});
+
+  @override
+  State<_CardBar> createState() => _CardBarState();
+}
+
+class _CardBarState extends State<_CardBar> {
+  /// A drag that began on the bar, handed to the card's scroll view.
+  Drag? _drag;
+
+  @override
+  void dispose() {
+    _drag?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final scroll = widget.scroll;
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      height: height,
-      child: ValueListenableBuilder<double>(
-        valueListenable: scrolled,
-        builder: (context, offset, _) {
-          final shown = ((offset - (solidFrom - 32)) / 32).clamp(0.0, 1.0);
-          return IgnorePointer(
-            // Solid: touches don't reach what is hidden under it.
-            ignoring: shown < 1,
-            child: Opacity(
-              key: const Key('card-bar'),
-              opacity: shown,
-              child: const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
-                ),
+      child: GestureDetector(
+        onVerticalDragStart: (d) {
+          if (scroll.hasClients) _drag = scroll.position.drag(d, () => _drag = null);
+        },
+        onVerticalDragUpdate: (d) => _drag?.update(d),
+        onVerticalDragEnd: (d) => _drag?.end(d),
+        onVerticalDragCancel: () => _drag?.cancel(),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: scroll,
+                builder: (context, _) {
+                  final offset = scroll.hasClients ? scroll.offset : 0.0;
+                  final shown = ((offset - (widget.solidFrom - 32)) / 32).clamp(0.0, 1.0);
+                  return IgnorePointer(
+                    // Not solid yet: touches go to the photo underneath.
+                    ignoring: shown < 1,
+                    child: Opacity(
+                      key: const Key('card-bar'),
+                      opacity: shown,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors.background,
+                          border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
-          );
-        },
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Flexible(child: widget.leading),
+                  const Spacer(),
+                  widget.trailing,
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
