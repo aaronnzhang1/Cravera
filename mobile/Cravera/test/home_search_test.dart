@@ -435,6 +435,27 @@ void main() {
     expect(input.hitTestable(), findsOneWidget, reason: 'the input can be scrolled to');
   });
 
+  testWidgets('compact chat: a reply taller than the view starts at its first line (TASK-UI-5)', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _homeWith(tester, FakePlaces((_) => [])..intent = {'textQuery': 'x'});
+    await _searchFor(tester, 'nice dinner');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640); // 568 x 320
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240); // keyboard: ~200 pt left, the compact layout
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Tell me more…'), 'cheaper');
+    await _tapVisible(tester, find.byTooltip('Search again'));
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final reply = tester.getRect(find.text("This search didn't find an open match."));
+    final view = tester.getRect(find.ancestor(of: find.text("This search didn't find an open match."), matching: find.byType(SingleChildScrollView)).first);
+    expect(reply.height, greaterThan(view.height / 2), reason: 'the test needs a tall reply');
+    expect(reply.top, greaterThanOrEqualTo(view.top - 1), reason: 'the first line is in view, not scrolled above it');
+    expect(reply.top, lessThan(view.top + 40));
+  });
+
   testWidgets('nothing matched on a short sideways phone with the keyboard up: the input stays usable', (tester) async {
     addTearDown(tester.view.reset);
     await _homeWith(tester, FakePlaces((_) => []));
