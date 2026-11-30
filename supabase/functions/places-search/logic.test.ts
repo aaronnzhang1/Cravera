@@ -327,8 +327,8 @@ test("hours: anything malformed, past, too far ahead or too long is left out", (
   const now = Date.parse("2026-06-01T03:00:00Z");
   const bad = [
     { currentOpeningHours: { nextCloseTime: "2026-05-31T00:00:00Z", weekdayDescriptions: ["a"] }, utcOffsetMinutes: 0 },
-    { currentOpeningHours: { nextCloseTime: "2026-06-20T00:00:00Z", weekdayDescriptions: Array(7).fill("Monday: " + "x".repeat(61)) }, utcOffsetMinutes: 0 },
-    { currentOpeningHours: { nextCloseTime: "soon", weekdayDescriptions: Array(7).fill("Monday: 9 – 5") }, utcOffsetMinutes: 5000 },
+    { currentOpeningHours: { nextCloseTime: "2026-06-20T00:00:00Z", weekdayDescriptions: ["Monday: " + "x".repeat(61)] }, utcOffsetMinutes: 0 },
+    { currentOpeningHours: { nextCloseTime: "soon", weekdayDescriptions: ["Monday: 9 – 5"] }, utcOffsetMinutes: 5000 },
     {},
   ];
   for (const p of bad) {
@@ -362,7 +362,7 @@ test("hours: across the fall daylight-saving change, the closing time is the pla
   const now = Date.parse("2026-11-01T05:00:00Z");
   // Closes Sunday 3:00 AM PST (UTC-8) = 11:00 UTC. With the current -420 offset it would read 4 AM.
   const p = {
-    currentOpeningHours: { openNow: true, nextCloseTime: "2026-11-01T11:00:00Z", weekdayDescriptions: Array(7).fill("Day: 5:00 PM – 3:00 AM") },
+    currentOpeningHours: { openNow: true, nextCloseTime: "2026-11-01T11:00:00Z", weekdayDescriptions: ["Saturday: 5:00 PM – 3:00 AM"] },
     utcOffsetMinutes: -420,
     timeZone: { id: "America/Los_Angeles" },
   };
@@ -380,4 +380,16 @@ test("hours: the line is for the place's date at mapping time, sent with it", ()
 
 test("hours: an unknown time zone gives no clock time rather than a guess", () => {
   assert.equal(zoneWall(Date.now(), "Not/AZone"), null);
+});
+
+test("hours: today's line is found by its weekday, whatever order Google uses", () => {
+  const monday = Date.parse("2026-06-01T20:00:00Z"); // Monday 13:00 in Los Angeles
+  const mondayFirst = ["Monday: 9:00 AM – 10:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: Closed"];
+  const sundayFirst = ["Sunday: Closed", ...mondayFirst.slice(0, 6)];
+  for (const week of [mondayFirst, sundayFirst]) {
+    const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: week }, timeZone: { id: "America/Los_Angeles" } };
+    assert.equal(hoursOf(p, monday).hoursToday, "9:00 AM – 10:00 PM");
+  }
+  const other = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["lunes: 9–22", "Monday: a", "Monday: b"] }, timeZone: { id: "America/Los_Angeles" } };
+  assert.equal(hoursOf(other, monday).hoursToday, null, "no unique English line: nothing shown");
 });

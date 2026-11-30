@@ -365,6 +365,8 @@ export function mapPlaces(data: unknown, input: SearchInput, now = Date.now()): 
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Google's English weekday labels, by `getUTCDay()` (Sunday = 0). */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /**
  * Today's hours from Google's own fields only (TASK-UI-5): the next closing
@@ -389,11 +391,13 @@ export function hoursOf(
   let hoursToday: string | null = null;
   let hoursDate: string | null = null;
   const week = hours?.weekdayDescriptions;
-  if (today && Array.isArray(week) && week.length === 7) {
+  if (today && Array.isArray(week)) {
     const [y, m, d] = today.slice(0, 10).split("-").map(Number);
-    const day = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // Monday = 0
-    const line = week[day];
-    const text = typeof line === "string" ? line.slice(line.indexOf(":") + 1).replace(/\s+/g, " ").trim() : "";
+    const name = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    // Found by its label, not its position: Google's order depends on the
+    // language. Exactly one line for the day, or none is shown.
+    const lines = week.filter((l): l is string => typeof l === "string" && l.startsWith(`${name}:`));
+    const text = lines.length === 1 ? lines[0].slice(name.length + 1).replace(/\s+/g, " ").trim() : "";
     if (text.length > 0 && text.length <= 60) {
       hoursToday = text;
       hoursDate = today.slice(0, 10);
