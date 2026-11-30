@@ -1,0 +1,292 @@
+// TASK-UI-5 part 2, PR B: the nav bar, the every-screen pass, swipe feedback.
+// Fictional data only; the network and GPS are faked.
+import 'package:cravera/core/routes.dart';
+import 'package:cravera/core/session.dart';
+import 'package:cravera/main.dart';
+import 'package:cravera/models/place_details.dart';
+import 'package:cravera/models/restaurant.dart';
+import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/location_service.dart';
+import 'package:cravera/widgets/floating_cards.dart';
+import 'package:cravera/widgets/glass_nav.dart';
+import 'package:cravera/widgets/swipe_decision.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'craving_search_test.dart' show FakePlaces;
+
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+
+class _FoundLocation extends LocationService {
+  const _FoundLocation();
+  @override
+  Future<LocationResult> current() async => const LocationResult.found(_nearby);
+}
+
+Restaurant _place(String id, String name) => Restaurant(
+      placeId: id,
+      name: name,
+      cuisine: 'Ramen Restaurant',
+      address: '$id Example St',
+      latitude: 10.001,
+      longitude: 20.001,
+      distanceMeters: 150,
+      priceLevel: 2,
+    );
+
+Future<void> _settle(WidgetTester tester) async {
+  // The logo animates forever, so pumpAndSettle never finishes. Step time instead.
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+/// Scrolls the page's list until [finder] is built and on screen, then taps it.
+Future<void> _scrollToAndTap(WidgetTester tester, Finder finder) async {
+  await tester.dragUntilVisible(finder, find.byType(ListView).first, const Offset(0, -200));
+  await _settle(tester);
+  await _tapVisible(tester, finder);
+}
+
+/// The app with a guest on Home.
+Future<AppSession> _guestHome(WidgetTester tester, [FakePlaces? places]) async {
+  final session = AppSession(
+    locationService: const _FoundLocation(),
+    search: CravingSearch(places: places ?? FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')])),
+  );
+  await tester.pumpWidget(MyApp(session: session));
+  await tester.pump();
+  await tester.tap(find.text('Continue as guest'));
+  await _settle(tester);
+  return session;
+}
+
+Future<void> _searchFor(WidgetTester tester, String craving) async {
+  await tester.enterText(find.byKey(const Key('craving-input')), craving);
+  await tester.tap(find.byTooltip('Search'));
+  await _settle(tester);
+}
+
+Finder _inNav(IconData icon) => find.descendant(of: find.byType(GlassNav), matching: find.byIcon(icon));
+
+String _cravingText(WidgetTester tester) => tester
+    .widget<EditableText>(find.descendant(of: find.byKey(const Key('craving-input')), matching: find.byType(EditableText)))
+    .controller
+    .text;
+
+void main() {
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('nav bar at ${scale}x text: the current tab is filled, the others outlined, and nothing clips', (tester) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _guestHome(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await _settle(tester);
+      expect(_inNav(Icons.home_rounded), findsOneWidget);
+      for (final idle in [Icons.bookmark_border_rounded, Icons.group_outlined, Icons.person_outline_rounded]) {
+        expect(_inNav(idle), findsOneWidget);
+      }
+      expect(_inNav(Icons.bookmark_rounded), findsNothing);
+
+      await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Saved')));
+      await _settle(tester);
+      expect(_inNav(Icons.bookmark_rounded), findsOneWidget);
+      expect(_inNav(Icons.home_outlined), findsOneWidget);
+      expect(_inNav(Icons.home_rounded), findsNothing);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+    });
+  }
+
+  testWidgets('with the keyboard up, the nav bar is under it on Home and on the chat', (tester) async {
+    addTearDown(tester.view.reset);
+    await _guestHome(tester, FakePlaces((_) => []));
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    const keyboard = 300.0;
+    tester.view.viewInsets = FakeViewPadding(bottom: keyboard * tester.view.devicePixelRatio);
+    await _settle(tester);
+    Finder saved() => find.descendant(of: find.byType(GlassNav), matching: find.text('Saved'));
+    expect(tester.getRect(saved()).top, greaterThanOrEqualTo(screen.height - keyboard), reason: 'Home');
+    expect(tester.getRect(find.byKey(const Key('craving-input'))).bottom, lessThanOrEqualTo(screen.height - keyboard),
+        reason: 'the field is above the keyboard');
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await _settle(tester);
+    await _searchFor(tester, 'qzxv');
+    expect(find.text('New search'), findsOneWidget);
+    tester.view.viewInsets = FakeViewPadding(bottom: keyboard * tester.view.devicePixelRatio);
+    await _settle(tester);
+    expect(tester.getRect(saved()).top, greaterThanOrEqualTo(screen.height - keyboard), reason: 'the chat');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a guest who opens Create account gets back to their tab, by the Back button or the phone', (tester) async {
+    final session = await _guestHome(tester);
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Saved')));
+    await _settle(tester);
+    await tester.tap(find.text('Create account'));
+    await _settle(tester);
+    expect(find.text('Create your account'), findsOneWidget);
+
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    expect(find.text('Create an account to save places'), findsOneWidget, reason: 'back on Saved');
+
+    // Through sign-up to sign-in, then the phone's Back button.
+    await tester.tap(find.text('Create account'));
+    await _settle(tester);
+    await _scrollToAndTap(tester, find.text('Already have an account? Sign in'));
+    expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
+    expect(await tester.binding.handlePopRoute(), isTrue, reason: 'Back is handled: the app does not close');
+    await _settle(tester);
+    expect(find.text('Create an account to save places'), findsOneWidget, reason: 'back on Saved');
+    expect(session.isGuest, isTrue, reason: 'the guest session is kept');
+  });
+
+  testWidgets('a guest on sign-in with nothing underneath goes Home on Back, never out of the app', (tester) async {
+    final session = await _guestHome(tester);
+    GoRouter.of(tester.element(find.byType(GlassNav))).go(AppRoutes.signIn);
+    await _settle(tester);
+    expect(find.text('Don’t have an account? Sign up'), findsOneWidget);
+    expect(find.text('Back'), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue, reason: 'Back is handled: the app does not close');
+    await _settle(tester);
+    expect(find.text('What are you craving?'), findsOneWidget);
+    expect(session.isGuest, isTrue);
+  });
+
+  testWidgets('before anyone is in the app, sign-in has no Back', (tester) async {
+    final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: FakePlaces((_) => [])));
+    await tester.pumpWidget(MyApp(session: session));
+    await tester.pump();
+    expect(find.text('Continue as guest'), findsOneWidget);
+    expect(find.text('Back'), findsNothing);
+  });
+
+  testWidgets('a guest on Profile is offered Sign in, not Sign Out, and can come back', (tester) async {
+    final session = await _guestHome(tester);
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Profile')));
+    await _settle(tester);
+    expect(find.text('Sign Out'), findsNothing);
+    await _scrollToAndTap(tester, find.text('Sign in'));
+    expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    // Profile again, where it was left (scrolled to its last row).
+    expect(find.text('Don’t have an account? Sign up'), findsNothing);
+    expect(find.text('Sign in'), findsOneWidget, reason: 'back on Profile');
+    expect(find.descendant(of: find.byType(GlassNav), matching: find.byIcon(Icons.person_rounded)), findsOneWidget);
+    expect(session.isGuest, isTrue);
+  });
+
+  testWidgets('a new craving starts with an empty field, from the card and from the chat', (tester) async {
+    await _guestHome(tester, FakePlaces((q) => q == 'ramen' ? [_place('a', 'Test Noodle House')] : []));
+    await _searchFor(tester, 'ramen');
+    expect(find.text('Test Noodle House'), findsOneWidget);
+    await _tapVisible(tester, find.text('New craving'));
+    expect(find.text('What are you craving?'), findsOneWidget);
+    expect(_cravingText(tester), isEmpty, reason: 'after New craving');
+
+    await _searchFor(tester, 'qzxv');
+    await tester.tap(find.text('New search'));
+    await _settle(tester);
+    expect(_cravingText(tester), isEmpty, reason: 'after New search');
+  });
+
+  testWidgets('"New craving" stays in reach when the card is scrolled', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _guestHome(tester);
+    await _searchFor(tester, 'ramen');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    final card = find.descendant(of: find.byType(SwipeDecision), matching: find.byType(Scrollable)).first;
+    await tester.drag(card, const Offset(0, -300));
+    await _settle(tester);
+    expect(tester.state<ScrollableState>(card).position.pixels, greaterThan(100), reason: 'the card is scrolled');
+    expect(find.text('New craving').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Bookmark').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('New craving'));
+    await _settle(tester);
+    expect(find.text('What are you craving?'), findsOneWidget);
+  });
+
+  testWidgets('at large text the drifting cards are not drawn behind Home', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _guestHome(tester);
+    expect(find.byType(FloatingCards), findsOneWidget);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    expect(find.byType(FloatingCards), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a swipe in progress shows which way it goes, and fills in once letting go will decide', (tester) async {
+    final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')]);
+    await _guestHome(tester, places);
+    await _searchFor(tester, 'ramen');
+    Finder inBadge(String key, Finder what) => find.descendant(of: find.byKey(Key(key)), matching: what);
+
+    final finger = await tester.startGesture(tester.getCenter(find.text('Test Noodle House')));
+    await finger.moveBy(const Offset(40, 0));
+    await finger.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(inBadge('swipe-badge', find.text("Let's go")), findsOneWidget, reason: 'going right, not far enough yet');
+    expect(inBadge('swipe-badge', find.byIcon(Icons.navigation_rounded)), findsOneWidget);
+    expect(find.byKey(const Key('swipe-badge-armed')), findsNothing);
+
+    await finger.moveBy(const Offset(300, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(inBadge('swipe-badge-armed', find.text("Let's go")), findsOneWidget, reason: 'far enough: letting go decides');
+
+    await finger.moveBy(const Offset(-760, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(inBadge('swipe-badge-armed', find.text('Not this')), findsOneWidget, reason: 'the other way');
+    expect(inBadge('swipe-badge-armed', find.byIcon(Icons.close_rounded)), findsOneWidget);
+
+    // Back to the middle and let go: nothing is decided.
+    await finger.moveBy(const Offset(380, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('swipe-badge-armed')), findsNothing, reason: 'no longer far enough');
+    await finger.up();
+    await _settle(tester);
+    expect(find.byKey(const Key('swipe-badge')), findsNothing);
+    expect(find.byKey(const Key('swipe-badge-armed')), findsNothing);
+    expect(find.text('Test Noodle House'), findsOneWidget, reason: 'a swipe brought back decides nothing');
+    expect(places.queries, ['ramen']);
+  });
+
+  testWidgets('the card shows Google\'s summaries whole, never cut with "…"', (tester) async {
+    const about = 'A fictional noodle shop with a long description that goes on about broth, noodles, toppings, '
+        'the room, the music and the neighbours, written only to be longer than three lines on a phone.';
+    const people = 'People in this fictional summary like the broth, the noodles, the eggs, the service, the room, '
+        'the music, the prices and the short wait, and they say so at a length that needs more than three lines.';
+    final places = FakePlaces((_) => [_place('a', 'Test Noodle House')])
+      ..detailsAnswer = (_) => const PlaceDetails(
+            placeId: 'a',
+            editorialSummary: about,
+            reviewSummary: people,
+            reviewSummaryDisclosure: 'Summarized with Gemini',
+          );
+    addTearDown(tester.view.reset);
+    await _guestHome(tester, places);
+    await _searchFor(tester, 'ramen');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+    await _settle(tester);
+    for (final whole in [about, people]) {
+      final shown = tester.widget<Text>(find.text(whole));
+      expect(shown.maxLines, isNull, reason: 'no line limit');
+      expect(shown.overflow, isNull, reason: 'no "…"');
+    }
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+  });
+}

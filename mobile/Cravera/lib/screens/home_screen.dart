@@ -172,7 +172,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return Stack(
           fit: StackFit.expand,
           children: [
-            FloatingCards(key: _floatingCardsKey),
+            // Not behind large text, where they get in the way of reading.
+            if (MediaQuery.textScalerOf(context).scale(1) < 1.5) FloatingCards(key: _floatingCardsKey),
             // Fade the cards out toward the bottom, so the examples and the
             // input always sit on a calm background.
             IgnorePointer(
@@ -300,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       session: session,
       onNo: search.next,
       onYes: _onYes,
-      onNewCraving: search.reset,
+      onNewCraving: _newCraving,
       onRefine: _onReprompt,
       narrowDown: search.offerRefine && _narrowHiddenFor != search.searchId
           ? _NarrowDown(
@@ -310,6 +311,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           : null,
     );
+  }
+
+  /// Back to Home for a new craving, with an empty field: the last craving's
+  /// words are not left there to type into (TASK-UI-5).
+  void _newCraving() {
+    _promptController.clear();
+    _repromptController.clear();
+    AppSessionScope.of(context).search.reset();
   }
 
   /// True from a tap on Search until its request starts, so a second tap
@@ -480,7 +489,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final header = Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: search.reset,
+            onPressed: _newCraving,
             icon: const Icon(Icons.arrow_back_rounded, size: 20),
             label: const Text('New search'),
           ),
@@ -897,7 +906,12 @@ class _PickView extends StatelessWidget {
                   key: ValueKey('swipe-${restaurant.placeId}'),
                   onLeft: onNo,
                   onRight: onYes,
-                  child: SingleChildScrollView(
+                  // "New craving" and the bookmark sit over the card, not in
+                  // its scrolling part, so they stay in reach however far the
+                  // card is scrolled (TASK-UI-5).
+                  child: Stack(
+                    children: [
+                  SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -907,32 +921,6 @@ class _PickView extends StatelessWidget {
                           restaurant: restaurant,
                           photo: photo,
                           search: session.search,
-                          overlays: [
-                              Positioned(
-                                top: 12,
-                                left: 12,
-                                child: TextButton.icon(
-                                  onPressed: onNewCraving,
-                                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                                  label: const Text('New craving'),
-                                  style: TextButton.styleFrom(
-                                    backgroundColor: AppColors.scrim,
-                                    foregroundColor: AppColors.textPrimary,
-                                    minimumSize: const Size(48, 44),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                top: 12,
-                                right: 12,
-                                child: _RoundIcon(
-                                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                                  color: saved ? AppColors.accent : AppColors.textPrimary,
-                                  tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                                  onPressed: () => _toggleSaved(context, session, restaurant),
-                                ),
-                              ),
-                          ],
                         ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
@@ -991,6 +979,32 @@ class _PickView extends StatelessWidget {
                         ),
                       ],
                     ),
+                  ),
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        child: TextButton.icon(
+                          onPressed: onNewCraving,
+                          icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                          label: const Text('New craving'),
+                          style: TextButton.styleFrom(
+                            backgroundColor: AppColors.scrim,
+                            foregroundColor: AppColors.textPrimary,
+                            minimumSize: const Size(48, 44),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: _RoundIcon(
+                          icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+                          color: saved ? AppColors.accent : AppColors.textPrimary,
+                          tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+                          onPressed: () => _toggleSaved(context, session, restaurant),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1904,8 +1918,6 @@ class _WayForward extends StatelessWidget {
 Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, CravingSearch search) {
   return showModalBottomSheet<void>(
     context: context,
-    backgroundColor: AppColors.surface2,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (context) {
       return SafeArea(
         child: Column(
@@ -1924,8 +1936,8 @@ Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, Cravin
               },
             ),
             ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('Close for now'),
+              leading: const Icon(Icons.close_rounded),
+              title: const Text('Cancel'),
               onTap: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: 8),
@@ -2128,16 +2140,12 @@ class _PhotoArea extends StatefulWidget {
   final Uint8List? photo;
   final CravingSearch search;
 
-  /// Controls drawn over the photo (New craving, Bookmark).
-  final List<Widget> overlays;
-
   const _PhotoArea({
     super.key,
     required this.height,
     required this.restaurant,
     required this.photo,
     required this.search,
-    required this.overlays,
   });
 
   @override
@@ -2161,7 +2169,7 @@ class _PhotoAreaState extends State<_PhotoArea> {
         children: [
           SizedBox(
             height: widget.height,
-            child: Stack(fit: StackFit.expand, children: [_PhotoHeader(photo: widget.photo), ...widget.overlays]),
+            child: _PhotoHeader(photo: widget.photo),
           ),
           // Google requires crediting every photo author (avatar, name,
           // profile link) and a link to the photo on Maps. Directly under the
@@ -2190,7 +2198,6 @@ class _PhotoAreaState extends State<_PhotoArea> {
               search: search,
             ),
           ),
-          ...widget.overlays,
         ],
       ),
     );

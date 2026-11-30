@@ -30,8 +30,6 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - **Search anywhere.** "smashburgers in LA" from San Francisco finds nothing: the search is a hard box around the location chip (`logic.ts`, `locationRestriction`) and the intent prompt drops a named city (`gemini.ts`). The maintainer wants to browse places in another area from home. Checked live: plain "smashburgers" returns 20 places in San Francisco, so only the named area fails.
 - **Deeper understanding.** The maintainer wants Cravera to read a craving "like a waiter" (what was meant, not only what was said), beyond simple prompts, and to browse several places, including ones seen on TikTok. Cravera has no TikTok data and restaurant facts stay Google's, so "seen on TikTok" can only mean searching a place by name.
 - **Cravera's take is too generic** (TASK-008). Both picks seen in the app on 2026-11-29 showed the template sentence ("Here's a … restaurant where you can eat in…"), which is the fallback when the AI take fails or is rejected: find out why first (function logs). Wanted: an answer to the craving, for example that reviewers mention the mango sticky rice asked for, still only from that place's Google data (ADR 0005).
-- **Swipe feedback.** Mid-swipe, "Let's go" / "Not this" look too dull: make the direction obvious. PR B of step 3.
-- **A new craving from the card.** Once the card is scrolled, "New craving" is out of reach and only the refine chips remain. Keep it in reach. PR B of step 3.
 
 ## Data integrity
 
@@ -40,10 +38,6 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## App and UI (TASK-UI-5 part 2; each item's PR or reason is in [the plan](plans/v0.4-execution.md), step 3)
 
-- After "New craving", Home's field keeps the old search text, so new typing lands inside it.
-- Sign-up and sign-in have no Back for a guest, and Android Back from them closes the app and drops the guest session (seen 2026-11-29). PR B.
-- Guest Profile shows a red "Sign Out"; the nav bar's active tab differs only by colour. PR B.
-- At 2x text, the faint drifting cards pass behind some text.
 - The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.

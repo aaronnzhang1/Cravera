@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import '../core/app_colors.dart';
 
 /// Lets the guest decide on a pick by swiping: right is "Let's go", left is
-/// "Not this" (TASK-UI-5). The card follows the finger and tilts a little;
-/// a label shows which way it will go. Let go past the threshold (or flick)
-/// to decide; otherwise it springs back. The buttons stay for anyone who
+/// "Not this" (TASK-UI-5). The card follows the finger and tilts a little.
+/// A wash of colour and a large badge (olive arrow for "Let's go", tomato
+/// cross for "Not this") show which way it is going, and the badge fills in
+/// once letting go will decide. Let go past the threshold (or flick) to
+/// decide; otherwise it springs back. The buttons stay for anyone who
 /// can't or won't swipe, so this only adds a second way in.
 ///
 /// Horizontal swipes inside [child] that something else claims first (the
@@ -116,25 +118,27 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
           onHorizontalDragUpdate: _onUpdate,
           onHorizontalDragEnd: _onEnd,
           onHorizontalDragCancel: () => _springBack(animate: true),
-          child: Stack(
-            children: [
-              Transform.translate(
-                offset: Offset(_dx, 0),
-                child: Transform.rotate(angle: _dx / _width * 0.08, child: widget.child),
-              ),
-              if (_dx != 0)
-                Positioned(
-                  top: 24,
-                  left: right ? 24 : null,
-                  right: right ? null : 24,
-                  child: IgnorePointer(
-                    child: Opacity(
-                      opacity: progress,
-                      child: _DecisionLabel(text: right ? widget.rightLabel : widget.leftLabel, positive: right),
+          child: Transform.translate(
+            offset: Offset(_dx, 0),
+            child: Transform.rotate(
+              angle: _dx / _width * 0.08,
+              // The feedback rides on the card, like a stamp on it.
+              child: Stack(
+                children: [
+                  widget.child,
+                  if (_dx != 0)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: _SwipeFeedback(
+                          label: right ? widget.rightLabel : widget.leftLabel,
+                          positive: right,
+                          progress: progress,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         );
       },
@@ -142,24 +146,94 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 }
 
-class _DecisionLabel extends StatelessWidget {
-  final String text;
+/// What a swipe in progress looks like: a wash of the decision's colour over
+/// the card, strongest on the side that stays on screen longest, and a badge
+/// there. [progress] runs from 0 to 1 at the threshold; at 1 the badge fills
+/// in and grows a little, so it is plain that letting go will decide.
+class _SwipeFeedback extends StatelessWidget {
+  final String label;
   final bool positive;
-  const _DecisionLabel({required this.text, required this.positive});
+  final double progress;
+  const _SwipeFeedback({required this.label, required this.positive, required this.progress});
 
   @override
   Widget build(BuildContext context) {
-    final color = positive ? AppColors.accent : AppColors.textPrimary;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: color, width: 2),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Text(text, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: color)),
-      ),
+    final color = positive ? AppColors.accent : AppColors.tomato;
+    final armed = progress >= 1;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: positive ? Alignment.centerLeft : Alignment.centerRight,
+              end: positive ? Alignment.centerRight : Alignment.centerLeft,
+              colors: [color.withValues(alpha: 0.36 * progress), color.withValues(alpha: 0.08 * progress)],
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment(positive ? -0.7 : 0.7, -0.45),
+          child: AnimatedScale(
+            scale: armed ? 1.12 : 0.72 + 0.28 * progress,
+            duration: still ? Duration.zero : const Duration(milliseconds: 120),
+            curve: Curves.easeOutBack,
+            child: Opacity(
+              opacity: 0.4 + 0.6 * progress,
+              child: _DecisionBadge(text: label, positive: positive, armed: armed, color: color),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A round icon over the decision's name. Outlined on white while the card
+/// can still spring back; filled once letting go decides.
+class _DecisionBadge extends StatelessWidget {
+  final String text;
+  final bool positive;
+  final bool armed;
+  final Color color;
+  const _DecisionBadge({required this.text, required this.positive, required this.armed, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = armed ? color : AppColors.surface;
+    final ink = armed ? AppColors.onAccent : color;
+    return Column(
+      key: Key(armed ? 'swipe-badge-armed' : 'swipe-badge'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 76,
+          height: 76,
+          decoration: BoxDecoration(
+            color: fill,
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 3),
+            boxShadow: armed ? [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 22)] : null,
+          ),
+          child: Icon(positive ? Icons.navigation_rounded : Icons.close_rounded, size: 38, color: ink),
+        ),
+        const SizedBox(height: 8),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill,
+            border: Border.all(color: color, width: 2),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: ink, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

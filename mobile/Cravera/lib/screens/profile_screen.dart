@@ -98,7 +98,8 @@ class ProfileScreen extends StatelessWidget {
                 const SizedBox(height: 14),
                 FilledButton(
                   // Keep the guest session (and its location) until sign-up completes.
-                  onPressed: () => context.go(AppRoutes.signUp),
+                  // Pushed, so Back returns here and the guest session is kept.
+                  onPressed: () => context.push(AppRoutes.signUp),
                   child: const Text('Create account'),
                 ),
               ],
@@ -196,17 +197,25 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         Glass(
-          child: _Row(
-            icon: Icons.logout_rounded,
-            title: 'Sign Out',
-            color: AppColors.danger,
-            onTap: () {
-              // Clear any message that might mention the old user's place.
-              ScaffoldMessenger.of(context).clearSnackBars();
-              session.signOut();
-              context.go(AppRoutes.signIn);
-            },
-          ),
+          // A guest has nothing to sign out of: the row offers the account
+          // they may already have (TASK-UI-5). Their search and place are kept.
+          child: session.isGuest
+              ? _Row(
+                  icon: Icons.login_rounded,
+                  title: 'Sign in',
+                  onTap: () => context.push(AppRoutes.signIn),
+                )
+              : _Row(
+                  icon: Icons.logout_rounded,
+                  title: 'Sign Out',
+                  color: AppColors.danger,
+                  onTap: () {
+                    // Clear any message that might mention the old user's place.
+                    ScaffoldMessenger.of(context).clearSnackBars();
+                    session.signOut();
+                    context.go(AppRoutes.signIn);
+                  },
+                ),
         ),
       ],
     );

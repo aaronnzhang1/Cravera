@@ -67,7 +67,8 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
             icon: Icons.bookmark_add_outlined,
             title: 'Create an account to save places',
             body: 'Saved places stay with your account on any phone.',
-            action: FilledButton(onPressed: () => context.go(AppRoutes.signUp), child: const Text('Create account')),
+            // Pushed, so Back returns here and the guest session is kept.
+            action: FilledButton(onPressed: () => context.push(AppRoutes.signUp), child: const Text('Create account')),
           ),
         ],
       );

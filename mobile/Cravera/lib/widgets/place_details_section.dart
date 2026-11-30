@@ -165,11 +165,12 @@ class _Loaded extends StatelessWidget {
             const SizedBox(height: 20),
             Text('About', style: text.titleMedium),
             const SizedBox(height: 4),
-            Text(details.editorialSummary!, style: text.bodyMedium, maxLines: 3, overflow: TextOverflow.ellipsis),
+            // Whole, never cut with "…": the card scrolls (maintainer, 2026-11-29).
+            Text(details.editorialSummary!, style: text.bodyMedium),
           ],
           if (details.reviewSummary != null) ...[
             const SizedBox(height: 20),
-            _ReviewSummary(details: details, maxLines: 3),
+            _ReviewSummary(details: details, compact: true),
           ],
           if (offers.isNotEmpty) ...[
             const SizedBox(height: 20),
@@ -201,8 +202,10 @@ class _ReviewSummary extends StatelessWidget {
   final PlaceDetails details;
 
   /// Clamped on the card; the full page shows all of it.
-  final int? maxLines;
-  const _ReviewSummary({required this.details, this.maxLines});
+  /// The card's smaller text; the full page uses the larger size. Google's
+  /// summary is shown whole in both.
+  final bool compact;
+  const _ReviewSummary({required this.details, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
@@ -214,9 +217,7 @@ class _ReviewSummary extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           details.reviewSummary!,
-          style: maxLines == null ? text.bodyLarge : text.bodyMedium,
-          maxLines: maxLines,
-          overflow: maxLines == null ? null : TextOverflow.ellipsis,
+          style: compact ? text.bodyMedium : text.bodyLarge,
         ),
         // Google requires its disclosure with its AI review summary.
         if (details.reviewSummaryDisclosure != null) ...[
