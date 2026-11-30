@@ -427,6 +427,44 @@ void main() {
     expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
   });
 
+  testWidgets('"Find" keeps the suggestions Google already gave and never asks twice for the same words, even after the last request allowed', (tester) async {
+    final (_, suggest, phone) = await _openSheet(tester);
+    await tester.enterText(_field, 'Example Nowhere');
+    await _settle(tester);
+    expect(suggest.asked, hasLength(1));
+    expect(find.text('1 Example Street'), findsOneWidget);
+
+    // The phone finds nothing: the same suggestions, no second request. Twice.
+    for (var i = 1; i <= 2; i++) {
+      await tester.tap(find.text('Find'));
+      await _settle(tester);
+      expect(phone.lookUps, hasLength(i));
+      expect(suggest.asked, hasLength(1), reason: 'Find $i sent nothing more to Google');
+      expect(find.text("Your phone couldn't find that place. Google suggests:"), findsOneWidget);
+      expect(find.text('1 Example Street'), findsOneWidget);
+    }
+
+    // Use up the sheet's allowance, ending on words the phone can't find.
+    await tester.enterText(_field, 'Example Nowh');
+    await tester.pump(const Duration(milliseconds: 600));
+    var words = '';
+    for (var i = 0; i < 20; i++) {
+      words = i.isEven ? 'Example Nowher' : 'Example Nowhere';
+      await tester.enterText(_field, words);
+      await tester.pump(const Duration(milliseconds: 600));
+      if (suggest.asked.length == 12) break;
+    }
+    await _settle(tester);
+    expect(suggest.asked, hasLength(12));
+    expect(words, 'Example Nowhere', reason: 'the test needs the last request to be for words the phone misses');
+    expect(find.text('1 Example Street'), findsOneWidget);
+    await tester.tap(find.text('Find'));
+    await _settle(tester);
+    expect(suggest.asked, hasLength(12));
+    expect(find.text('1 Example Street'), findsOneWidget, reason: 'the last suggestions are still offered');
+    expect(find.text("Your phone couldn't find that place. Google suggests:"), findsOneWidget);
+  });
+
   testWidgets('when "Find" finds nothing and Google has nothing either, the sheet says so once', (tester) async {
     final (_, suggest, _) = await _openSheet(tester);
     suggest.up = false;

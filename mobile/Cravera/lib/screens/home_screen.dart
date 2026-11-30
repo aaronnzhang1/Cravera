@@ -1628,11 +1628,18 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     // changed: what was typed is not sent.
     if (!_live || _suggestSpent) return;
     final request = _suggestRequest;
+    final words = _suggestedFor;
     _suggestSent++;
-    final found = await widget.session.suggestPlaces(_suggestedFor, _sessionToken);
+    // Google has now been asked for these words: they are not asked for twice.
+    _askedFor = words;
+    final found = await widget.session.suggestPlaces(words, _sessionToken);
     if (!_live || request != _suggestRequest) return;
     setState(() => _suggestions = found ?? const []);
   }
+
+  /// The words of the last request to Google that was sent, or null. An edit
+  /// makes them stale by changing the words; "Find" does not.
+  String? _askedFor;
 
   /// A suggestion was tapped: look up where it is and show it as the match.
   Future<void> _pick(PlaceSuggestion picked) async {
@@ -1673,14 +1680,14 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     // Not from a sheet that is closing, or once someone else is in the app.
     if (words.isEmpty || _finding || !_live) return;
     // "Find" asks the phone, not Google: a suggestion request still waiting
-    // for the pause is dropped (it would be paid for and never shown), and a
-    // late answer to one already sent is ignored. The next edit asks again.
+    // for the pause is dropped (if the phone finds the place it would be paid
+    // for and never shown). Suggestions Google already gave for these words,
+    // or is about to, are kept: they are hidden while the phone looks and
+    // while its match shows, and are there again if it finds nothing.
     _suggestSoon?.cancel();
-    _suggestRequest++;
     final lookup = ++_lookup;
     _foundFor = words;
     setState(() {
-      _suggestions = const [];
       _finding = true;
       _notFound = false;
       _match = null;
@@ -1692,10 +1699,12 @@ class _PlaceSheetState extends State<_PlaceSheet> {
       _match = found;
       _notFound = found == null;
     });
-    // The phone found nothing: Google may still know the place. Ask it for
-    // the same words, so the guest can pick without retyping (one request,
-    // out of the sheet's allowance like any other).
-    if (found == null && words.length >= 3 && words == _suggestedFor && widget.session.canSuggestPlaces) unawaited(_suggest());
+    // The phone found nothing: Google may still know the place. Unless it
+    // was already asked for these very words, ask it now, so the guest can
+    // pick without retyping (one request, out of the sheet's allowance).
+    if (found == null && words.length >= 3 && words == _suggestedFor && _askedFor != words && widget.session.canSuggestPlaces) {
+      unawaited(_suggest());
+    }
   }
 
   void _editAgain() {
