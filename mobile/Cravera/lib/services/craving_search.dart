@@ -42,18 +42,23 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   final Duration Function() _elapsed;
 
   /// The time to judge opening hours and freshness by: the server's clock
-  /// from its last answer, plus the stopwatch time since that request left.
-  /// That is the latest the true time can be, so a pick expires early rather
-  /// than late; and neither a slow phone clock nor one set back later can
-  /// keep a closed place looking open. The phone's clock only without a
-  /// server time (an older server).
+  /// from its last answer, plus the time since that request left, which is
+  /// the latest the true time can be, so a pick expires early, never late.
+  /// "Time since" is the larger of the stopwatch (immune to the phone's clock
+  /// being set back) and the phone's clock (which keeps counting in deep
+  /// sleep, when Android's stopwatch stops). The phone's clock alone only
+  /// without a server time (an older server).
   DateTime get now {
     final server = _serverTime;
-    return server == null ? _now() : server.add(_elapsed() - _sentAt);
+    if (server == null) return _now();
+    final watched = _elapsed() - _sentAt;
+    final walled = _now().difference(_sentPhone);
+    return server.add(watched > walled ? watched : walled);
   }
 
   DateTime? _serverTime;
   Duration _sentAt = Duration.zero;
+  DateTime _sentPhone = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   DateTime? _searchedAt;
 
   /// Null when the app has no publishable key: every search then fails with
@@ -464,6 +469,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     try {
       // An older server already searched in the understand call: use that.
       final sentAt = _elapsed();
+      final sentPhone = _now();
       final answer = read?.legacy ?? await service.search(
         intent: intentRead,
         intentUnderstood: read?.understood ?? false,
@@ -499,10 +505,10 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _results = List.unmodifiable(results);
       _intent = answer.intent;
       final serverTime = answer.serverTime;
-      // A wild server time (over a day from the phone's) is ignored rather than trusted.
-      final sane = serverTime != null && serverTime.difference(_now()).abs() <= const Duration(days: 1);
-      _serverTime = sane ? serverTime : null;
+      // Our own server over HTTPS: trusted however far the phone's date is off.
+      _serverTime = serverTime;
       _sentAt = sentAt;
+      _sentPhone = sentPhone;
       _searchedAt = now;
       _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
       _markShown();

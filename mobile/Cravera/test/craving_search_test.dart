@@ -415,12 +415,31 @@ void main() {
     expect(search.checkFresh(), isFalse, reason: 'closed by the stopwatch, though the phone says 9:10');
   });
 
-  test('a server time over a day from the phone is ignored', () async {
-    final phone = DateTime.utc(2026, 1, 1, 20);
-    final places = FakePlaces((_) => [place('a')])..serverClock = () => DateTime.utc(2030, 1, 1);
-    final search = CravingSearch(places: places, clock: () => phone);
+  test("deep sleep (the stopwatch stopped, the phone clock didn't) still expires the pick at closing", () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 10));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
     await search.start('ramen', here);
-    expect(search.now, phone);
+    phone = phone.add(const Duration(minutes: 11)); // asleep: only the phone clock moved
+    expect(search.checkFresh(), isFalse);
+  });
+
+  test('a phone two days behind: the server time still decides', () async {
+    final server = DateTime.utc(2026, 1, 3, 20);
+    final phone = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    final closes = server.add(const Duration(minutes: 5));
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => watch);
+    await search.start('ramen', here);
+    expect(search.now, server);
+    watch += const Duration(minutes: 6);
+    expect(search.checkFresh(), isFalse, reason: 'closed, though the phone thinks it is two days earlier');
   });
 
   test('without a server time (an older server) the phone clock is used', () async {
