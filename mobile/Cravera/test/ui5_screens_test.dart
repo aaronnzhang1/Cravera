@@ -240,9 +240,14 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     await _settle(tester);
     final card = find.descendant(of: find.byType(SwipeDecision), matching: find.byType(Scrollable)).first;
+    double bar() => tester.widget<Opacity>(find.byKey(const Key('card-bar'))).opacity;
+    expect(bar(), 0, reason: 'over the photo the controls float, with no bar');
     await tester.drag(card, const Offset(0, -300));
     await _settle(tester);
     expect(tester.state<ScrollableState>(card).position.pixels, greaterThan(100), reason: 'the card is scrolled');
+    expect(bar(), 1, reason: "a solid bar is behind the controls once the card's text is under them");
+    final barRect = tester.getRect(find.byKey(const Key('card-bar')));
+    expect(tester.getRect(find.text('New craving')).bottom, lessThanOrEqualTo(barRect.bottom), reason: 'the button is inside the bar');
     expect(find.text('New craving').hitTestable(), findsOneWidget);
     expect(find.byTooltip('Bookmark').hitTestable(), findsOneWidget);
     await tester.tap(find.text('New craving'));

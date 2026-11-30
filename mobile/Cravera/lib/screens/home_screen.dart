@@ -911,10 +911,16 @@ class _PickView extends StatelessWidget {
                   onRight: onYes,
                   // "New craving" and the bookmark sit over the card, not in
                   // its scrolling part, so they stay in reach however far the
-                  // card is scrolled (TASK-UI-5).
-                  child: Stack(
+                  // card is scrolled (TASK-UI-5). Over the photo they float;
+                  // once the card's text reaches them a solid bar appears
+                  // behind them, so text passes under a bar, never half
+                  // covered by a button.
+                  child: _CardScroll(
+                    builder: (context, scrolled, onScroll) => Stack(
                     children: [
-                  SingleChildScrollView(
+                  NotificationListener<ScrollNotification>(
+                    onNotification: onScroll,
+                    child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -983,6 +989,8 @@ class _PickView extends StatelessWidget {
                       ],
                     ),
                   ),
+                  ),
+                      _CardBar(scrolled: scrolled, solidFrom: photoHeight - _CardBar.height),
                       Positioned(
                         top: 12,
                         left: 12,
@@ -1011,6 +1019,7 @@ class _PickView extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),
@@ -1763,6 +1772,82 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
             child: Transform.translate(offset: Offset(0, 8 * (1 - _shown.value)), child: child),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Keeps how far the pick card has been scrolled, for [_CardBar].
+class _CardScroll extends StatefulWidget {
+  final Widget Function(
+    BuildContext context,
+    ValueNotifier<double> scrolled,
+    NotificationListenerCallback<ScrollNotification> onScroll,
+  ) builder;
+  const _CardScroll({required this.builder});
+
+  @override
+  State<_CardScroll> createState() => _CardScrollState();
+}
+
+class _CardScrollState extends State<_CardScroll> {
+  final _scrolled = ValueNotifier<double>(0);
+
+  /// Only the card's own up-and-down scrolling (not the photo gallery's pages).
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth == 0 && n.metrics.axis == Axis.vertical) _scrolled.value = n.metrics.pixels;
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _scrolled.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _scrolled, _onScroll);
+}
+
+/// A solid strip behind the pick card's pinned controls. Invisible while the
+/// photo is under them; solid by the time the card's text gets there, so the
+/// text scrolls under a bar (as under any app bar) and no line is half
+/// covered by a floating button.
+class _CardBar extends StatelessWidget {
+  static const height = 68.0;
+
+  final ValueNotifier<double> scrolled;
+
+  /// The scroll offset at which the photo's lower edge reaches the bar's.
+  final double solidFrom;
+  const _CardBar({required this.scrolled, required this.solidFrom});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: height,
+      child: ValueListenableBuilder<double>(
+        valueListenable: scrolled,
+        builder: (context, offset, _) {
+          final shown = ((offset - (solidFrom - 32)) / 32).clamp(0.0, 1.0);
+          return IgnorePointer(
+            // Solid: touches don't reach what is hidden under it.
+            ignoring: shown < 1,
+            child: Opacity(
+              key: const Key('card-bar'),
+              opacity: shown,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
