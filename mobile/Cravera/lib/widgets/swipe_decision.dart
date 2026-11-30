@@ -9,8 +9,9 @@ import '../core/app_colors.dart';
 /// "Let's go", tomato cross for "Not this") show which way it is going, and
 /// the badge fills in once letting go will decide. The badge stays in the
 /// middle of the view, not on the moving card, so it is whole on any screen
-/// and at any text size. Let go past the threshold (or flick) to
-/// decide; otherwise it springs back. The buttons stay for anyone who
+/// and at any text size. Let go past the threshold to decide; otherwise it
+/// springs back. Distance alone decides (no flick rule), so the badge is
+/// always right about what letting go will do. The buttons stay for anyone who
 /// can't or won't swipe, so this only adds a second way in.
 ///
 /// Horizontal swipes inside [child] that something else claims first (the
@@ -39,9 +40,6 @@ class SwipeDecision extends StatefulWidget {
   /// badge on the card leaves the screen while the finger is still down. Only
   /// the drawing is capped: the decision follows the finger.
   static const maxTravel = 0.5;
-
-  /// A flick faster than this (logical pixels a second) decides too.
-  static const flickSpeed = 900.0;
 
   @override
   State<SwipeDecision> createState() => _SwipeDecisionState();
@@ -103,14 +101,12 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 
   void _onEnd(DragEndDetails d) {
-    final v = d.primaryVelocity ?? 0;
+    // The same rule the badge showed: far enough, or not.
     final far = _past;
-    // A flick only counts in the direction the card is already going.
-    final flick = v.abs() > SwipeDecision.flickSpeed && v.sign == _dx.sign;
     final right = _dx > 0;
     _armed = false;
     _dragging = false;
-    if (_dx != 0 && (far || flick)) {
+    if (far) {
       HapticFeedback.mediumImpact();
       // The card comes back to rest either way: after "Not this" the next
       // place takes its spot, after "Let's go" the directions sheet opens over it.
@@ -235,12 +231,11 @@ class _SwipeBadge extends StatelessWidget {
             scale: armed ? 1 : 0.64 + 0.25 * progress,
             duration: still ? Duration.zero : const Duration(milliseconds: 120),
             curve: Curves.easeOutBack,
-            child: Opacity(
-              opacity: 0.4 + 0.6 * progress,
-              child: MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.5,
-                child: _DecisionBadge(text: label, positive: positive, armed: armed, color: _decisionColor(positive)),
-              ),
+            // Always opaque, so the label keeps its contrast from the first
+            // moment; size and the outline-to-fill change show progress.
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.5,
+              child: _DecisionBadge(text: label, positive: positive, armed: armed, color: _decisionColor(positive)),
             ),
           ),
         ),

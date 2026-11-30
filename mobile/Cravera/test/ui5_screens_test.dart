@@ -392,6 +392,30 @@ void main() {
     expect(find.text('Cancel').hitTestable(), findsOneWidget, reason: 'the last row can be scrolled to');
   });
 
+  testWidgets('a fast, short swipe decides nothing: the badge was not filled, so letting go springs back', (tester) async {
+    final places = FakePlaces((_) => [_place('a', 'Test Noodle House'), _place('b', 'Sample Ramen Bar')]);
+    await _guestHome(tester, places);
+    await _searchFor(tester, 'ramen');
+    // 120 of 800 wide (the rule is 224), thrown at well over the old flick speed.
+    await tester.fling(find.text('Test Noodle House'), const Offset(-120, 0), 3000);
+    await _settle(tester);
+    expect(find.text('Test Noodle House'), findsOneWidget, reason: 'not rejected');
+    expect(find.text('Navigate there'), findsNothing);
+
+    // The badge is fully opaque from the start of a drag.
+    final finger = await tester.startGesture(tester.getCenter(find.text('Test Noodle House')));
+    await finger.moveBy(const Offset(30, 0));
+    await finger.moveBy(const Offset(30, 0));
+    await tester.pump();
+    final badge = find.byKey(const Key('swipe-badge'));
+    expect(badge, findsOneWidget);
+    expect(find.ancestor(of: badge, matching: find.byType(Opacity)).evaluate().where((e) => (e.widget as Opacity).opacity < 1), isEmpty,
+        reason: 'nothing fades the label');
+    await finger.moveBy(const Offset(-60, 0));
+    await finger.up();
+    await _settle(tester);
+  });
+
   testWidgets('a long drag that comes part of the way back still decides by where the finger is', (tester) async {
     addTearDown(tester.view.reset);
     await _guestHome(tester);
