@@ -238,11 +238,65 @@ void main() {
     expect(session.isGuest, isTrue);
   });
 
-  testWidgets('before anyone is in the app, sign-in has no Back', (tester) async {
+  testWidgets("before anyone is in the app, sign-in has no Back, and the phone's Back opens nothing", (tester) async {
     final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: FakePlaces((_) => [])));
     await tester.pumpWidget(MyApp(session: session));
     await tester.pump();
     expect(find.text('Continue as guest'), findsOneWidget);
+    expect(find.text('Back'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.byType(GlassNav), findsNothing, reason: 'still outside the app');
+    expect(session.canEnterApp, isFalse);
+  });
+
+  /// A guest, in an app that has accounts, on the sign-in form opened from Profile.
+  Future<AppSession> guestOnSignIn(WidgetTester tester) async {
+    final session = AppSession(
+      auth: FakeAuth(),
+      locationService: const _FoundLocation(),
+      search: CravingSearch(places: FakePlaces((_) => [_place('a', 'Test Noodle House')])),
+    );
+    await tester.pumpWidget(MyApp(session: session));
+    await tester.pump();
+    await tester.tap(find.text('Continue as guest'));
+    await _settle(tester);
+    await tester.enterText(find.byKey(const Key('craving-input')), 'a guest draft');
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Profile')));
+    await _settle(tester);
+    await _scrollToAndTap(tester, find.text('Sign in'));
+    expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
+    return session;
+  }
+
+  Future<void> submitSignIn(WidgetTester tester, String password) async {
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), FakeAuth.knownEmail);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), password);
+    await _tapVisible(tester, find.widgetWithText(FilledButton, 'Sign in'));
+  }
+
+  testWidgets('a wrong password on the sign-in a guest opened grants nothing: still a guest, with the way back', (tester) async {
+    final session = await guestOnSignIn(tester);
+    await submitSignIn(tester, 'wrong-password-1');
+    expect(find.text('That email and password don’t match.'), findsOneWidget);
+    expect(session.isSignedIn, isFalse);
+    expect(session.isGuest, isTrue);
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    expect(find.text('Sign in'), findsOneWidget, reason: 'back on the guest Profile');
+    expect(find.text('Sign Out'), findsNothing);
+  });
+
+  testWidgets("a guest who signs in from that form is in their account: the guest's draft is gone and Back leads to no sign-in", (tester) async {
+    final session = await guestOnSignIn(tester);
+    await submitSignIn(tester, FakeAuth.knownPassword);
+    expect(session.isSignedIn, isTrue);
+    expect(session.isGuest, isFalse);
+    expect(find.text('What are you craving?'), findsOneWidget, reason: 'on Home');
+    expect(_cravingText(tester), isEmpty, reason: 'what the guest typed is not carried into the account');
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.text('Don’t have an account? Sign up'), findsNothing, reason: 'the sign-in form is not underneath');
     expect(find.text('Back'), findsNothing);
   });
 
