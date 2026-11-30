@@ -320,17 +320,36 @@ void main() {
     expect(search.closestPlaces, isEmpty, reason: 'the list is only for the chat');
   });
 
-  test('refining from the list changes the same search and holds no listed place back (TASK-UI-5)', () async {
-    final places = FakePlaces((_) => [place('a'), place('b')])
+  test('refining from the list changes the same search and leaves out the places it listed (TASK-UI-5)', () async {
+    final places = FakePlaces((_) => [place('a'), place('b'), place('c'), place('d')])
       ..matched = false
       ..intent = {'textQuery': 'omakase'};
     final search = CravingSearch(places: places);
     await search.start('omakase', here);
+    expect([for (final p in search.closestPlaces) p.placeId], ['a', 'b', 'c']);
     await search.refine('something similar');
     expect(places.queries, ['omakase', 'something similar']);
     expect(places.previousIntents.last, {'textQuery': 'omakase'}, reason: 'a refine of this search, not a restart');
-    expect(places.excluded.last, isNull, reason: 'listed places were never shown as picks');
+    expect(places.excluded.last, ['a', 'b', 'c'], reason: 'the guest saw these; the same list must not come straight back');
     expect(search.messages, ['omakase', 'something similar']);
+    expect([for (final p in search.closestPlaces) p.placeId], ['d'], reason: 'a place never listed is still eligible');
+  });
+
+  test('a place that moved up the list after another closed is left out of the refine too (TASK-UI-5)', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var watch = Duration.zero;
+    Restaurant at(String id, int? minutes) => Restaurant(
+        placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001,
+        closesAt: minutes == null ? null : server.add(Duration(minutes: minutes)));
+    final places = FakePlaces((q) => q == 'omakase' ? [at('a', 5), at('b', null), at('c', null), at('d', null)] : <Restaurant>[])
+      ..matched = false
+      ..serverClock = (() => server);
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => watch);
+    await search.start('omakase', here);
+    watch = const Duration(minutes: 5); // "a" closes; "d" takes its row
+    expect([for (final p in search.closestPlaces) p.placeId], ['b', 'c', 'd']);
+    await search.refine('something similar');
+    expect(places.excluded.last, ['a', 'b', 'c', 'd']);
   });
 
   test('a second refine while one is on its way sends nothing (TASK-UI-5)', () async {
