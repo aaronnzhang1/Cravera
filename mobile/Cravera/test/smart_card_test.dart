@@ -223,7 +223,7 @@ void main() {
       hoursToday: split, hoursDate: nowUtc.toIso8601String().substring(0, 10),
       dayEndsAt: DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day + 1),
     );
-    await _card(tester, (_) => null, results: [hours]);
+    await _card(tester, (_) => null, results: [hours], serverClock: () => DateTime.now().toUtc());
     tester.view.physicalSize = const Size(320, 568);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

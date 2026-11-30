@@ -74,6 +74,27 @@ class Restaurant {
     this.closesLocal,
   });
 
+  /// This place without its hours: for an answer the app can't time
+  /// (no server clock), so nothing about closing is claimed.
+  Restaurant withoutHours() => Restaurant(
+        placeId: placeId,
+        name: name,
+        photoUrl: photoUrl,
+        photoName: photoName,
+        photoAuthor: photoAuthor,
+        photoAuthorUri: photoAuthorUri,
+        photoAuthors: photoAuthors,
+        photoMapsUri: photoMapsUri,
+        cuisine: cuisine,
+        address: address,
+        priceLevel: priceLevel,
+        distanceMeters: distanceMeters,
+        rating: rating,
+        latitude: latitude,
+        longitude: longitude,
+        reasons: reasons,
+      );
+
   /// Who to credit for the photo: [photoAuthors], or the single
   /// [photoAuthor] that older servers send.
   List<PhotoAuthor> get photoCredits => photoAuthors.isNotEmpty || photoAuthor == null

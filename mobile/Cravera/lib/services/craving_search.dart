@@ -487,7 +487,13 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       if (request != _request) return; // a newer search or a reset won
       // Also here, not only on the server: never show a place twice.
       // Cheaper / Closer are checked here too: an older server ignores `than`.
-      final results = [for (final r in answer.results) if (!exclude.contains(r.placeId) && beats(r, than)) r];
+      // Hours only with the server's clock to judge them by: without it (an
+      // older server) the card claims nothing about closing, as before hours.
+      final timed = answer.serverTime != null;
+      final results = [
+        for (final r in answer.results)
+          if (!exclude.contains(r.placeId) && beats(r, than)) timed ? r : r.withoutHours(),
+      ];
       // For Cheaper / Closer only a server that compared with the card is
       // believed (an older one ignores `than`).
       final trusted = than == null || answer.compared;

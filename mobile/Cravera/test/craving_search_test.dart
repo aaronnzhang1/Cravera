@@ -367,8 +367,9 @@ void main() {
     final places = FakePlaces((_) => [
           Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes),
           place('b'),
-        ]);
-    final search = CravingSearch(places: places, clock: () => now);
+        ])
+      ..serverClock = () => DateTime.utc(2026, 1, 1, 20);
+    final search = CravingSearch(places: places, clock: () => now, elapsed: () => Duration.zero);
     await search.start('ramen', here);
     expect(search.nextChange, closes, reason: 'already within "closes soon": the next change is closing');
     expect(search.untilNextChange, const Duration(minutes: 10));
@@ -442,6 +443,22 @@ void main() {
     expect(search.checkFresh(), isFalse, reason: 'closed, though the phone thinks it is two days earlier');
   });
 
+  test('hours without a server clock (an older server) are dropped: no closing claims on a slow phone', () async {
+    final closes = DateTime.utc(2026, 1, 1, 22);
+    final places = FakePlaces((_) => [
+          Restaurant(
+            placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001,
+            closesAt: closes, closesLocal: '2026-01-01T22:00', hoursDate: '2026-01-01', hoursToday: '9:00 AM – 10:00 PM',
+            dayEndsAt: DateTime.utc(2026, 1, 2),
+          ),
+        ]);
+    final search = CravingSearch(places: places, clock: () => DateTime.utc(2026, 1, 1, 21, 50));
+    await search.start('ramen', here);
+    final shown = search.current!;
+    expect([shown.closesAt, shown.closesLocal, shown.hoursDate, shown.hoursToday, shown.dayEndsAt], everyElement(isNull));
+    expect(shown.name, 'Test Place a');
+  });
+
   test('without a server time (an older server) the phone clock is used', () async {
     final phone = DateTime.utc(2026, 1, 1, 20);
     final places = FakePlaces((_) => [place('a')]);
@@ -453,12 +470,14 @@ void main() {
   test('the next change is "closes soon", then closing, then the 15 minutes', () async {
     final now = DateTime.utc(2026, 1, 1, 20);
     final closes = now.add(const Duration(hours: 1));
-    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)]);
+    final places = FakePlaces((_) => [Restaurant(placeId: 'a', name: 'Test Place a', latitude: 10.001, longitude: 20.001, closesAt: closes)])
+      ..serverClock = () => now;
     final search = CravingSearch(places: places, clock: () => now);
     await search.start('ramen', here);
     expect(search.nextChange, now.add(CravingSearch.freshFor), reason: 'the 15 minutes come before "closes soon" at 15 min to go');
 
-    final late = FakePlaces((_) => [Restaurant(placeId: 'b', name: 'Test Place b', latitude: 10.001, longitude: 20.001, closesAt: now.add(const Duration(minutes: 50)))]);
+    final late = FakePlaces((_) => [Restaurant(placeId: 'b', name: 'Test Place b', latitude: 10.001, longitude: 20.001, closesAt: now.add(const Duration(minutes: 50)))])
+      ..serverClock = () => now;
     final search2 = CravingSearch(places: late, clock: () => now);
     await search2.start('ramen', here);
     expect(search2.nextChange, now.add(const Duration(minutes: 5)), reason: '"closes soon" starts 45 minutes before closing');
