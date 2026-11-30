@@ -12,6 +12,9 @@ class GuestBack extends StatelessWidget {
   final Widget child;
   const GuestBack({super.key, required this.child});
 
+  /// The height kept free for the Back button above the page's content.
+  static const backHeight = 52.0;
+
   /// Back to where the guest came from; to Home when nothing is underneath.
   static void leave(BuildContext context) {
     if (context.canPop()) {
@@ -39,12 +42,21 @@ class GuestBack extends StatelessWidget {
         if (!didPop) context.go(AppRoutes.appHome);
       },
       // A visible Back too, in the top-left corner where it is looked for.
+      // The page is told its safe area starts below the button, so a form
+      // that has to scroll (a narrow phone, large text) never slides under it.
       child: Stack(
         children: [
-          child,
+          MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              padding: MediaQuery.paddingOf(context) + const EdgeInsets.only(top: backHeight),
+              viewPadding: MediaQuery.viewPaddingOf(context) + const EdgeInsets.only(top: backHeight),
+            ),
+            child: child,
+          ),
           Positioned(
             top: MediaQuery.paddingOf(context).top + 4,
-            left: 8,
+            // Clear of a camera cutout on the left when the phone is sideways.
+            left: MediaQuery.paddingOf(context).left + 8,
             child: Material(
               type: MaterialType.transparency,
               child: TextButton.icon(

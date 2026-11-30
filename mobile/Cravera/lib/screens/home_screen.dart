@@ -172,8 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // Not behind large text, where they get in the way of reading.
-            if (MediaQuery.textScalerOf(context).scale(1) < 1.5) FloatingCards(key: _floatingCardsKey),
+            if (_drifting(context)) FloatingCards(key: _floatingCardsKey),
             // Fade the cards out toward the bottom, so the examples and the
             // input always sit on a calm background.
             IgnorePointer(
@@ -266,6 +265,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Whether the drifting cards are drawn behind Home and the loading view:
+  /// not at large text, where they get in the way of reading (TASK-UI-5).
+  static bool _drifting(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) < 1.5;
+
   /// Shows the out-of-date screen and records the expiry right after this
   /// frame, so everything listening (the nav bar too) updates together.
   Widget _expiredNow(BuildContext context, CravingSearch search) {
@@ -281,7 +284,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          FloatingCards(key: _floatingCardsKey),
+          if (_drifting(context)) FloatingCards(key: _floatingCardsKey),
           Center(
             child: _LoadingView(
               understanding: AppSessionScope.of(context).search.understanding,
@@ -875,6 +878,10 @@ class _PickView extends StatelessWidget {
     required this.narrowDown,
   });
 
+  /// The toolbar is fixed above the card when the space above the footer is
+  /// at least this tall (dp); in less, it scrolls with the card.
+  static const pinToolbarFrom = 320.0;
+
   /// One-tap refines: label, and the words sent to the server with the
   /// current intent (TASK-002), so each one changes the search.
   static const refines = [('Cheaper', 'cheaper'), ('Closer', 'closer'), ('Something else', 'something different')];
@@ -889,126 +896,134 @@ class _PickView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, box) {
-        final photoHeight = (box.maxHeight * 0.42).clamp(160.0, 420.0);
+        // The photo gives up the room the toolbar takes (about 60 dp), so the
+        // place's name starts where it would without a toolbar.
+        final photoHeight = (box.maxHeight * 0.42 - 60).clamp(160.0, 420.0);
         // While typing in "Narrow it down", the footer keeps only that field,
         // so it fits above the keyboard even on a short or sideways phone.
         // Read the keyboard from the view: Scaffold hides it from the body's MediaQuery.
         final typing = View.of(context).viewInsets.bottom > 0;
+        final toolbar = _CardToolbar(
+          leading: TextButton.icon(
+            onPressed: onNewCraving,
+            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            label: const Text('New craving'),
+            style: TextButton.styleFrom(
+              backgroundColor: AppColors.background,
+              foregroundColor: AppColors.textPrimary,
+              side: const BorderSide(color: AppColors.glassEdge),
+              minimumSize: const Size(48, 44),
+            ),
+          ),
+          trailing: _RoundIcon(
+            icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+            color: saved ? AppColors.accent : AppColors.textPrimary,
+            tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+            onPressed: () => _toggleSaved(context, session, restaurant),
+          ),
+        );
         return Column(
           children: [
-            // Swipe the card: right is "Let's go", left is "Not this" (the
-            // buttons below do the same). Clipped so a tilted card never
-            // covers the footer.
+            // "New craving" and the bookmark sit in a toolbar above the card,
+            // never over it. With room (any upright phone) the toolbar is
+            // fixed, so they stay in reach however far the card is scrolled
+            // (TASK-UI-5). In a short space (a sideways phone, a small
+            // window, the keyboard up) the card needs the room more: the
+            // toolbar is then the card's first row and scrolls with it.
             Expanded(
-              child: ClipRect(
-                child: SwipeDecision(
-                  key: ValueKey('swipe-${restaurant.placeId}'),
-                  onLeft: onNo,
-                  onRight: onYes,
-                  // "New craving" and the bookmark sit over the card, not in
-                  // its scrolling part, so they stay in reach however far the
-                  // card is scrolled (TASK-UI-5).
-                  child: Stack(
+              child: LayoutBuilder(
+                builder: (context, room) {
+                  final pinned = room.maxHeight >= pinToolbarFrom;
+                  return Column(
                     children: [
-                  SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _PhotoArea(
-                          key: ValueKey(restaurant.placeId),
-                          height: photoHeight,
-                          restaurant: restaurant,
-                          photo: photo,
-                          search: session.search,
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (session.search.closestOnly) ...[
-                                _ClosestOnlyNote(comparedTo: session.search.comparedTo),
-                                const SizedBox(height: 12),
-                              ],
-                              Text(
-                                restaurant.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.headlineMedium,
-                              ),
-                              const SizedBox(height: 10),
-                              // At a glance: rating, kind, price, distance as tidy pills.
-                              _FactPills(restaurant: restaurant),
-                              const SizedBox(height: 8),
-                              _HoursRow(restaurant: restaurant),
-                              if (hasAddress) ...[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
-                                    const SizedBox(width: 4),
-                                    Expanded(
-                                      child: Text(
-                                        restaurant.address!.trim(),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: text.bodySmall?.copyWith(color: AppColors.textMuted),
-                                      ),
+                      // The same slots either way, so the card keeps its
+                      // scroll position and photo when this switches.
+                      pinned ? toolbar : const SizedBox.shrink(),
+                      // Swipe the card: right is "Let's go", left is "Not this" (the
+                      // buttons below do the same). Clipped so a tilted card never
+                      // covers the toolbar or the footer.
+                      Expanded(
+                        child: ClipRect(
+                          child: SwipeDecision(
+                            key: ValueKey('swipe-${restaurant.placeId}'),
+                            onLeft: onNo,
+                            onRight: onYes,
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  pinned ? const SizedBox.shrink() : toolbar,
+                                  _PhotoArea(
+                                    key: ValueKey(restaurant.placeId),
+                                    height: photoHeight,
+                                    restaurant: restaurant,
+                                    photo: photo,
+                                    search: session.search,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        if (session.search.closestOnly) ...[
+                                          _ClosestOnlyNote(comparedTo: session.search.comparedTo),
+                                          const SizedBox(height: 12),
+                                        ],
+                                        Text(
+                                          restaurant.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: text.headlineMedium,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        // At a glance: rating, kind, price, distance as tidy pills.
+                                        _FactPills(restaurant: restaurant),
+                                        const SizedBox(height: 8),
+                                        _HoursRow(restaurant: restaurant),
+                                        if (hasAddress) ...[
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
+                                              const SizedBox(width: 4),
+                                              Expanded(
+                                                child: Text(
+                                                  restaurant.address!.trim(),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                        // Why this pick: facts the server checked for this craving
+                                        // (ADR 0005), else the Places-only reasons from search.
+                                        if (why.isNotEmpty) ...[
+                                          const SizedBox(height: 14),
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 8,
+                                            children: [for (final w in why) _WhyChip(label: w)],
+                                          ),
+                                        ],
+                                        // TASK-UI-4: Cravera's take and more, loaded as the place shows.
+                                        PlaceDetailsSection(search: session.search, restaurant: restaurant),
+                                        // Places data shown outside a Google map needs this credit
+                                        // (the official logo, unmodified), at the end of the card.
+                                        const _GoogleMapsCredit(),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ],
-                              // Why this pick: facts the server checked for this craving
-                              // (ADR 0005), else the Places-only reasons from search.
-                              if (why.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [for (final w in why) _WhyChip(label: w)],
-                                ),
-                              ],
-                              // TASK-UI-4: Cravera's take and more, loaded as the place shows.
-                              PlaceDetailsSection(search: session.search, restaurant: restaurant),
-                              // Places data shown outside a Google map needs this credit
-                              // (the official logo, unmodified), at the end of the card.
-                              const _GoogleMapsCredit(),
-                            ],
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                      Positioned(
-                        top: 12,
-                        left: 12,
-                        child: TextButton.icon(
-                          onPressed: onNewCraving,
-                          icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                          label: const Text('New craving'),
-                          // Solid, with an edge: when the card is scrolled these
-                          // sit over its text, which must not show through.
-                          style: TextButton.styleFrom(
-                            backgroundColor: AppColors.background,
-                            foregroundColor: AppColors.textPrimary,
-                            side: const BorderSide(color: AppColors.glassEdge),
-                            minimumSize: const Size(48, 44),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: _RoundIcon(
-                          icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                          color: saved ? AppColors.accent : AppColors.textPrimary,
-                          tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                          onPressed: () => _toggleSaved(context, session, restaurant),
                         ),
                       ),
                     ],
-                  ),
-                ),
+                  );
+                },
               ),
             ),
             // Refine chips and Not this / Let's go stay on screen and in thumb reach,
@@ -1921,6 +1936,37 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
+/// The pick's toolbar: "New craving" on the left, the bookmark on the right.
+/// It sits above the card (fixed, outside its scroll view) or is the card's
+/// first row; either way nothing lies over the card, so no text, link or
+/// focused control can end up behind it.
+class _CardToolbar extends StatelessWidget {
+  final Widget leading;
+  final Widget trailing;
+  const _CardToolbar({required this.leading, required this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      key: const Key('card-toolbar'),
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(bottom: BorderSide(color: AppColors.glassEdge)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: leading)),
+            const SizedBox(width: 8),
+            trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// A round olive-tinted icon, at the start of a chat row.
 class _RowIcon extends StatelessWidget {
   final IconData icon;
@@ -2077,8 +2123,13 @@ class _WayForward extends StatelessWidget {
 Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, CravingSearch search) {
   return showModalBottomSheet<void>(
     context: context,
+    // As tall as its rows need (large text on a small phone), scrolling beyond
+    // that, and never under the status bar or a cutout.
+    isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) {
       return SafeArea(
+        child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2101,6 +2152,7 @@ Future<void> _showNavOptions(BuildContext context, Restaurant restaurant, Cravin
             ),
             const SizedBox(height: 8),
           ],
+        ),
         ),
       );
     },
@@ -2720,8 +2772,7 @@ class _RoundIcon extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      // Solid cream keeps the icon readable over any photo (3:1+ for
-      // controls) and over the card's text once it is scrolled.
+      // An outlined round button, matching "New craving" beside it.
       style: IconButton.styleFrom(
         backgroundColor: AppColors.background,
         foregroundColor: color,
