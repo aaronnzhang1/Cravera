@@ -4,7 +4,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## Release gates (before any build leaves the maintainer)
 
-- **Rate limits:** built in v0.4 step 2 ([ADR 0007](adr/0007-rate-limits.md)): a per-caller limit and a daily ceiling per Google API, checked before any Google or Gemini call. Open until shown working on the hosted project: the caller's address header checked (can it be forged?), the `RATE_LIMIT_SALT` secret set, the migration applied, and the 31st search in 10 minutes refused in the app. Then: lower the ceilings with the Google quotas below; a per-caller daily limit (one caller can use up a day's ceiling).
+- **Rate limits:** live since v0.4 step 2 ([ADR 0007](adr/0007-rate-limits.md), #59; the live proof is in its last comments). Before release: lower the ceilings with the Google quotas below; check the Gemini ceiling (1,000 a day) against Gemini's own quota; a per-caller daily limit (one caller can use up a day's ceiling); the two accepted risks in ADR 0007 if they start to matter.
 - **Google quotas:** SearchText, GetPlace and GetPhotoMedia have daily quotas. The maintainer raised them to 250/day for testing (2026-11-29); about 30/day keeps the Enterprise SKUs inside the free 1,000 a month. Lower them before release.
 - **Gemini paid tier** (ADR 0005): the free tier lets Google use what's sent (craving, candidate names, review text). Switch, then verify the deployed functions use it.
 - **Email:** Supabase's built-in mailer only sends to team addresses. Set up custom SMTP (or a Send Email hook), then test sign-up → confirm → sign-in with a non-team address. The confirmation link ends at `http://localhost:3000`: use an app deep link or a static "You're confirmed" page.

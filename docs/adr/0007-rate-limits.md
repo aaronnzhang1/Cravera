@@ -1,6 +1,6 @@
 # 0007 · Rate limits and daily ceilings in the Edge Functions
 
-- **Status:** Proposed (built in v0.4 step 2; the maintainer said "be automatic" on 2026-11-29 and the numbers are the plan's examples, so they are his to change)
+- **Status:** Accepted (maintainer, 2026-11-29: shown the limits and the two accepted risks below with a recommendation to accept them, he answered "run it for me and go"; the numbers are still his to change)
 - **Date:** 2026-11-29
 
 ## Context
@@ -34,7 +34,7 @@ Over a limit: `429`, with `limit: "client"` or `"daily"`, and nothing upstream i
 - `RATE_LIMIT_SALT` (16 characters or more) and the migration must be live **before** the functions that use them: a merge to `main` redeploys the functions about 30 s later, and without them every search answers 503.
 - Everyone behind one address (an office, a campus, a mobile carrier's gateway) shares one caller's limit.
 - One caller can still use up a day's ceiling (225 calls is under two hours at 30 searches per ten minutes). A per-caller daily limit would stop that; not built.
-- Not yet checked on the hosted project: which header carries the real address (`cf-connecting-ip`, else the first `x-forwarded-for` entry, is assumed), and whether a caller can forge it. Until checked, the per-caller limit may be weaker than it reads; the daily ceilings don't depend on it.
+- Checked on the hosted project (2026-11-29, a throwaway function that echoed the headers, deleted afterwards): the caller's real address arrives in `cf-connecting-ip`; a request that sends its own `CF-Connecting-IP` is refused by the network edge (403) before it reaches a function; a forged `X-Forwarded-For` is thrown away and replaced. `Forwarded` passes through as sent, and is not read.
 - `delete-account` is not limited here: it calls neither Google nor Gemini, and needs a valid sign-in.
 - Accepted, both on the safe side or inside the margin (review round 3 on #59; the fixes offered were reservation IDs with reconciliation, and expiry checks before every call):
   - If the database counts a charge but its answer is lost or arrives after 1.5 s, the function answers 503 and makes no call, and the unit stays counted. Only a failing or overloaded database does this; a ceiling is then reached early, which costs availability, never money.
