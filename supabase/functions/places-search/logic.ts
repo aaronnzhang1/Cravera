@@ -169,6 +169,8 @@ export type RestaurantResult = {
   hoursToday: string | null;
   /** The place's own date that [hoursToday] is for ("2026-11-29"). */
   hoursDate: string | null;
+  /** When that date ends at the place (ISO, UTC), from its time zone when known. */
+  dayEndsAt: string | null;
   /**
    * [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
    * zone, so a daylight-saving change can't shift it. Null without a zone.
@@ -376,7 +378,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 export function hoursOf(
   p: Record<string, any>,
   now: number,
-): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday" | "hoursDate" | "closesLocal"> {
+): Pick<RestaurantResult, "closesAt" | "utcOffsetMinutes" | "hoursToday" | "hoursDate" | "dayEndsAt" | "closesLocal"> {
   const hours = p?.currentOpeningHours;
   const close = typeof hours?.nextCloseTime === "string" ? Date.parse(hours.nextCloseTime) : NaN;
   const closesAt = Number.isFinite(close) && close > now && close - now <= WEEK_MS ? new Date(close).toISOString() : null;
@@ -398,12 +400,25 @@ export function hoursOf(
     // language. Exactly one line for the day, or none is shown.
     const lines = week.filter((l): l is string => typeof l === "string" && l.startsWith(`${name}:`));
     const text = lines.length === 1 ? lines[0].slice(name.length + 1).replace(/\s+/g, " ").trim() : "";
-    if (text.length > 0 && text.length <= 60) {
-      hoursToday = text;
-      hoursDate = today.slice(0, 10);
+    if (text.length > 0 && text.length <= 60) hoursToday = text;
+  }
+  if (today) hoursDate = today.slice(0, 10);
+  // The first moment the place's wall clock shows a later date: found by
+  // halving (to the minute), so any daylight-saving rule of the zone holds.
+  let dayEndsAt: string | null = null;
+  if (today) {
+    const date = today.slice(0, 10);
+    let lo = now, hi = now + 26 * 3_600_000;
+    if ((wall(hi) ?? "") > date) {
+      while (hi - lo > 60_000) {
+        const mid = Math.floor((lo + hi) / 2);
+        if ((wall(mid) ?? "").slice(0, 10) > date) hi = mid; else lo = mid;
+      }
+      // Midnight is on a whole minute, and it lies in (lo, hi], less than a minute wide.
+      dayEndsAt = new Date(Math.floor(lo / 60_000) * 60_000 + 60_000).toISOString();
     }
   }
-  return { closesAt, utcOffsetMinutes, hoursToday, hoursDate, closesLocal };
+  return { closesAt, utcOffsetMinutes, hoursToday, hoursDate, dayEndsAt, closesLocal };
 }
 
 /** [t] on the wall clock of IANA zone [zone] ("2026-11-30T02:00"), or null for an unknown zone. */

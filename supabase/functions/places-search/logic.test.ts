@@ -318,7 +318,8 @@ test("hours: Google's next closing time, offset and today's line, by the place's
   const week = ["Monday: 9:00 AM – 9:00 PM", "Tuesday: x", "Wednesday: x", "Thursday: x", "Friday: x", "Saturday: x", "Sunday: 10:00 AM – 11:00 PM"];
   const p = { currentOpeningHours: { openNow: true, nextCloseTime: "2026-06-01T06:00:00Z", weekdayDescriptions: week }, utcOffsetMinutes: -420 };
   assert.deepEqual(hoursOf(p, now), {
-    closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM", hoursDate: "2026-05-31", closesLocal: null,
+    closesAt: "2026-06-01T06:00:00.000Z", utcOffsetMinutes: -420, hoursToday: "10:00 AM – 11:00 PM", hoursDate: "2026-05-31",
+    dayEndsAt: "2026-06-01T07:00:00.000Z", closesLocal: null,
   }, "no time zone: no closing clock time, the date from the offset");
   assert.equal(hoursOf({ ...p, utcOffsetMinutes: 0 }, now).hoursToday, "9:00 AM – 9:00 PM", "Monday at UTC");
 });
@@ -392,4 +393,14 @@ test("hours: today's line is found by its weekday, whatever order Google uses", 
   }
   const other = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["lunes: 9–22", "Monday: a", "Monday: b"] }, timeZone: { id: "America/Los_Angeles" } };
   assert.equal(hoursOf(other, monday).hoursToday, null, "no unique English line: nothing shown");
+});
+
+test("hours: the place's day ends by its own zone, even when clocks fall back at midnight", () => {
+  // Santiago: on Sun 5 Apr 2026 at 00:00 (-03) clocks go back to Sat 23:00 (-04),
+  // so Saturday ends at 04:00 UTC, not 03:00.
+  const sat2230 = Date.parse("2026-04-05T01:30:00Z"); // Sat 22:30 -03
+  const p = { currentOpeningHours: { openNow: true, weekdayDescriptions: ["Saturday: 12:00 PM – 1:00 AM"] }, timeZone: { id: "America/Santiago" } };
+  const h = hoursOf(p, sat2230);
+  assert.equal(h.hoursDate, "2026-04-04");
+  assert.equal(h.dayEndsAt, "2026-04-05T04:00:00.000Z");
 });

@@ -217,8 +217,9 @@ void main() {
     final closes = nowUtc.add(const Duration(hours: 3));
     final hours = Restaurant(
       placeId: 'h', name: 'Test Split House', latitude: 10.001, longitude: 20.001,
-      closesAt: closes, closesLocal: closes.toIso8601String().substring(0, 16), utcOffsetMinutes: 0,
+      closesAt: closes, closesLocal: closes.toIso8601String().substring(0, 16),
       hoursToday: split, hoursDate: nowUtc.toIso8601String().substring(0, 10),
+      dayEndsAt: DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day + 1),
     );
     await _card(tester, (_) => null, results: [hours]);
     tester.view.physicalSize = const Size(320, 568);

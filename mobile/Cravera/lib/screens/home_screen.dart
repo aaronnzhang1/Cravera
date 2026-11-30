@@ -2057,7 +2057,7 @@ class _HoursRow extends StatelessWidget {
       closesAt: r.closesAt,
       closesLocal: r.closesLocal,
       hoursDate: r.hoursDate,
-      utcOffsetMinutes: r.utcOffsetMinutes,
+      dayEndsAt: r.dayEndsAt,
       today: r.hoursToday,
       use24h: MediaQuery.alwaysUse24HourFormatOf(context),
     );

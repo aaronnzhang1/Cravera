@@ -466,9 +466,9 @@ class PlacesService {
         longitude: longitude,
         reasons: _reasons(item['reasons']),
         closesAt: _time(item['closesAt']),
-        utcOffsetMinutes: _offset(item['utcOffsetMinutes']),
         hoursToday: _shortText(item['hoursToday']),
         hoursDate: _pattern(item['hoursDate'], _dateOnly),
+        dayEndsAt: _time(item['dayEndsAt']),
         closesLocal: _pattern(item['closesLocal'], _wallTime),
       ));
     }
@@ -575,12 +575,6 @@ class PlacesService {
 
   /// A UTC timestamp (ISO 8601), or null.
   static DateTime? _time(Object? v) => v is String ? DateTime.tryParse(v)?.toUtc() : null;
-
-  /// A real-world UTC offset (UTC-14:00 to UTC+14:00), or null.
-  static int? _offset(Object? v) {
-    final m = _int(v);
-    return m != null && m.abs() <= 14 * 60 ? m : null;
-  }
 
   static final _dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
   static final _wallTime = RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$');

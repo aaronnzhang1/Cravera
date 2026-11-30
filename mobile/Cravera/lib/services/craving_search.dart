@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../core/opening_hours.dart' show closesSoonWithin, endOfPlaceDate;
+import '../core/opening_hours.dart' show closesSoonWithin;
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
@@ -554,7 +554,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       at.add(freshFor),
       if (closes != null) ...[closes.subtract(closesSoonWithin), closes],
       // Google's "today" line stops being today at the place's midnight.
-      if (shown?.hoursToday != null) ?endOfPlaceDate(shown!.hoursDate, shown.utcOffsetMinutes),
+      ?shown?.dayEndsAt,
     ];
     DateTime? next;
     for (final m in moments) {

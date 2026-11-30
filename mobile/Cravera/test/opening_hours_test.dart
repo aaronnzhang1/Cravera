@@ -2,63 +2,70 @@ import 'package:cravera/core/opening_hours.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  // Monday 1 June 2026, 20:00 UTC = 13:00 at UTC-7 (the place's own date: 2026-06-01).
+  // Monday 1 June 2026, 20:00 UTC = 13:00 in Los Angeles (PDT); that date ends at 07:00 UTC.
   final now = DateTime.utc(2026, 6, 1, 20);
-  const offset = -420;
+  final dayEnds = DateTime.utc(2026, 6, 2, 7);
+  HoursLine? line({DateTime? at, DateTime? closesAt, String? closesLocal, String? today, String? date = '2026-06-01', DateTime? ends}) =>
+      hoursLine(now: at ?? now, closesAt: closesAt, closesLocal: closesLocal, hoursDate: date, dayEndsAt: ends ?? dayEnds, today: today);
 
   test('more than 45 minutes left: "Open until" on the place\'s own clock', () {
-    final line = hoursLine(
-      now: now, closesAt: DateTime.utc(2026, 6, 2, 6), closesLocal: '2026-06-01T23:00',
-      hoursDate: '2026-06-01', today: '11:00 AM – 11:00 PM', utcOffsetMinutes: offset,
-    );
-    expect(line?.label, 'Open until 11 PM');
-    expect(line?.closesSoon, false);
-    expect(line?.today, '11:00 AM – 11:00 PM');
+    final l = line(closesAt: DateTime.utc(2026, 6, 2, 6), closesLocal: '2026-06-01T23:00', today: '11:00 AM – 11:00 PM');
+    expect(l?.label, 'Open until 11 PM');
+    expect(l?.closesSoon, false);
+    expect(l?.today, '11:00 AM – 11:00 PM');
   });
 
   test('45 minutes or less: "Closes soon" with the time', () {
-    final line = hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 1, 20, 45), closesLocal: '2026-06-01T13:45', utcOffsetMinutes: offset);
-    expect(line?.label, 'Closes soon · 1:45 PM');
-    expect(line?.closesSoon, true);
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 1, 20, 46), closesLocal: '2026-06-01T13:46', utcOffsetMinutes: offset)?.closesSoon, false);
+    final l = line(closesAt: DateTime.utc(2026, 6, 1, 20, 45), closesLocal: '2026-06-01T13:45');
+    expect(l?.label, 'Closes soon · 1:45 PM');
+    expect(l?.closesSoon, true);
+    expect(line(closesAt: DateTime.utc(2026, 6, 1, 20, 46), closesLocal: '2026-06-01T13:46')?.closesSoon, false);
   });
 
   test('a closing on a later day says so', () {
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 2, 9), closesLocal: '2026-06-02T02:00', utcOffsetMinutes: offset)?.label, 'Open until 2 AM tomorrow');
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 3, 9), closesLocal: '2026-06-03T02:00', utcOffsetMinutes: offset)?.label, 'Open until Wed 2 AM');
+    expect(line(closesAt: DateTime.utc(2026, 6, 2, 9), closesLocal: '2026-06-02T02:00')?.label, 'Open until 2 AM tomorrow');
+    expect(line(closesAt: DateTime.utc(2026, 6, 3, 9), closesLocal: '2026-06-03T02:00')?.label, 'Open until Wed 2 AM');
   });
 
   test("the server's clock time is used as is: a daylight-saving change can't shift it", () {
-    // Closes 3 AM after the clocks fall back; the current offset alone would say 4 AM.
-    final line = hoursLine(
-      now: DateTime.utc(2026, 11, 1, 5), closesAt: DateTime.utc(2026, 11, 1, 11), closesLocal: '2026-11-01T03:00', utcOffsetMinutes: -420,
+    final l = hoursLine(
+      now: DateTime.utc(2026, 11, 1, 5), closesAt: DateTime.utc(2026, 11, 1, 11), closesLocal: '2026-11-01T03:00',
+      hoursDate: '2026-10-31', dayEndsAt: DateTime.utc(2026, 11, 1, 7),
     );
-    expect(line?.label, 'Open until 3 AM tomorrow');
+    expect(l?.label, 'Open until 3 AM tomorrow');
   });
 
-  test('without the place\'s clock time, no time is promised', () {
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 2, 6), utcOffsetMinutes: offset)?.label, 'Open now');
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 1, 20, 30), utcOffsetMinutes: offset)?.label, 'Closes soon');
+  test('Santiago: clocks fall back at midnight, so the place stays on its date until the server says it ends', () {
+    // Sat 4 Apr 2026, 23:50 (-03); midnight becomes 23:00 (-04), so Saturday ends at 04:00 UTC.
+    final ends = DateTime.utc(2026, 4, 5, 4);
+    HoursLine? at(DateTime t) => hoursLine(
+          now: t, closesAt: DateTime.utc(2026, 4, 5, 4, 5), closesLocal: '2026-04-05T00:05',
+          hoursDate: '2026-04-04', dayEndsAt: ends, today: '12:00 PM – 12:05 AM',
+        );
+    final after03 = at(DateTime.utc(2026, 4, 5, 3, 10)); // 23:10 (-04), still Saturday
+    expect(after03?.today, '12:00 PM – 12:05 AM');
+    expect(after03?.label, 'Open until 12:05 AM tomorrow');
+    final afterMidnight = at(DateTime.utc(2026, 4, 5, 4, 1)); // Sunday 00:01
+    expect(afterMidnight?.today, isNull);
+    expect(afterMidnight?.label, 'Closes soon · 12:05 AM');
   });
 
-  test("today's line shows only on the place's date it was given for", () {
-    HoursLine? at(DateTime t) => hoursLine(now: t, hoursDate: '2026-06-01', today: '9:00 AM – 2:00 AM', utcOffsetMinutes: offset);
-    expect(at(DateTime.utc(2026, 6, 2, 6, 59))?.today, '9:00 AM – 2:00 AM', reason: '23:59 at the place');
-    expect(at(DateTime.utc(2026, 6, 2, 7, 1))?.today, isNull, reason: 'past its midnight');
-    expect(hoursLine(now: now, hoursDate: '2026-05-31', today: 'x', utcOffsetMinutes: offset)?.today, isNull, reason: 'a date already past');
-    expect(hoursLine(now: now, today: 'x', utcOffsetMinutes: offset)?.today, isNull, reason: 'no date: not shown');
+  test('without the clock time or the dates, no time is promised', () {
+    expect(line(closesAt: DateTime.utc(2026, 6, 2, 6))?.label, 'Open now');
+    expect(line(closesAt: DateTime.utc(2026, 6, 1, 20, 30))?.label, 'Closes soon');
+    expect(line(closesAt: DateTime.utc(2026, 6, 2, 6), closesLocal: '2026-06-01T23:00', date: null)?.label, 'Open now');
+  });
+
+  test("today's line shows only until the place's date ends", () {
+    expect(line(at: DateTime.utc(2026, 6, 2, 6, 59), today: '9:00 AM – 2:00 AM')?.today, '9:00 AM – 2:00 AM');
+    expect(line(at: DateTime.utc(2026, 6, 2, 7), today: '9:00 AM – 2:00 AM')?.today, isNull);
+    expect(line(today: 'x', date: null)?.today, isNull, reason: 'no date: not shown');
   });
 
   test('no closing time from Google: "Open now"; a past closing time: nothing', () {
-    expect(hoursLine(now: now)?.label, 'Open now');
-    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 1, 19)), isNull);
-    expect(hoursLine(now: now, closesAt: now), isNull);
-  });
-
-  test('the end of the place\'s date', () {
-    expect(endOfPlaceDate('2026-06-01', -420), DateTime.utc(2026, 6, 2, 7));
-    expect(endOfPlaceDate('2026-06-01', 330), DateTime.utc(2026, 6, 1, 18, 30), reason: 'India, UTC+5:30');
-    expect(endOfPlaceDate(null, 0), isNull);
+    expect(line()?.label, 'Open now');
+    expect(line(closesAt: DateTime.utc(2026, 6, 1, 19)), isNull);
+    expect(line(closesAt: now), isNull);
   });
 
   test('clock formats', () {

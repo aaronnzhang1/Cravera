@@ -36,15 +36,15 @@ class Restaurant {
   /// Google's next closing time for the place (UTC), if Google gave one.
   final DateTime? closesAt;
 
-  /// The place's own UTC offset in minutes, so hours show in its local time.
-  final int? utcOffsetMinutes;
-
   /// Google's opening hours for today at the place, without the weekday
   /// (for example "11:00 AM – 10:00 PM" or "Open 24 hours").
   final String? hoursToday;
 
   /// The place's own date that [hoursToday] is for ("2026-11-29").
   final String? hoursDate;
+
+  /// When [hoursDate] ends at the place (UTC), from its time zone.
+  final DateTime? dayEndsAt;
 
   /// [closesAt] on the place's own clock ("2026-11-30T02:00"), from its time
   /// zone; null when the server couldn't work it out.
@@ -68,9 +68,9 @@ class Restaurant {
     this.longitude,
     this.reasons = const [],
     this.closesAt,
-    this.utcOffsetMinutes,
     this.hoursToday,
     this.hoursDate,
+    this.dayEndsAt,
     this.closesLocal,
   });
 
