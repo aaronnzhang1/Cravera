@@ -14,11 +14,17 @@ class SearchLocation {
   /// for the device location, and when the phone couldn't name the spot.
   final String? matchedAddress;
 
+  /// The street the phone named for these coordinates, when it isn't already
+  /// part of [matchedAddress] (nothing with a number was typed). Shown with
+  /// the match, so a street the guest didn't mean can be seen.
+  final String? matchedNear;
+
   const SearchLocation({
     required this.latitude,
     required this.longitude,
     required this.label,
     this.matchedAddress,
+    this.matchedNear,
   });
 }
 
@@ -34,9 +40,14 @@ typedef AddressParts = ({String? street, String? neighborhood, String? city, Str
 /// a number (an address); a neighbourhood leads the label only when they
 /// typed it. Otherwise the label is the city and the next part up, which is
 /// what tells two places with one name apart ("Springfield, Illinois").
-({String label, String address})? describeMatch(AddressParts parts, {String typed = ''}) {
+///
+/// A street that is left out of [address] is returned as [near], so the
+/// sheet can still show it: someone who typed a street without a number
+/// must be able to see that the phone picked another one.
+({String label, String address, String? near})? describeMatch(AddressParts parts, {String typed = ''}) {
   String? clean(String? s) => (s == null || s.trim().isEmpty) ? null : s.trim();
-  final street = RegExp(r'\d').hasMatch(typed) ? clean(parts.street) : null;
+  final named = clean(parts.street);
+  final street = RegExp(r'\d').hasMatch(typed) ? named : null;
   final neighborhood = clean(parts.neighborhood);
   final city = clean(parts.city);
   final region = clean(parts.region);
@@ -50,10 +61,13 @@ typedef AddressParts = ({String? street, String? neighborhood, String? city, Str
   }
 
   final address = distinct([street, neighborhood, city, region, country]);
-  if (address.isEmpty) return null;
+  if (address.isEmpty) {
+    // Only a street is known: it is the name.
+    return named == null ? null : (label: named, address: named, near: null);
+  }
   final typedNeighborhood = neighborhood != null && typed.toLowerCase().contains(neighborhood.toLowerCase());
   final label = distinct([street ?? (typedNeighborhood ? neighborhood : null), city, region, country]).take(2).toList();
-  return (label: label.join(', '), address: address.join(', '));
+  return (label: label.join(', '), address: address.join(', '), near: street == null ? named : null);
 }
 
 /// Why the device location could not be used.
@@ -155,7 +169,7 @@ class LocationService {
     } catch (_) {
       return null;
     }
-    ({String label, String address})? match;
+    ({String label, String address, String? near})? match;
     try {
       final marks = await geocoding.Geocoding().placemarkFromCoordinates(latitude, longitude);
       if (marks.isNotEmpty) {
@@ -184,6 +198,7 @@ class LocationService {
       longitude: longitude,
       label: match?.label ?? query,
       matchedAddress: match?.address,
+      matchedNear: match?.near,
     );
   }
 }

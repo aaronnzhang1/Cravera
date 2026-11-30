@@ -36,6 +36,7 @@ class FakeLocationService extends LocationService {
         longitude: 6,
         label: 'Springfield, Testshire',
         matchedAddress: 'Springfield, Testshire, Testland',
+        matchedNear: '1 Sample Road',
       );
     }
     // Found, but the phone couldn't name the spot: the typed words stay.
@@ -120,6 +121,8 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'no overflow');
       expect(find.text('Your phone matched'), findsOneWidget);
       expect(find.text('Springfield, Testshire, Testland'), findsOneWidget, reason: 'the matched address, in full');
+      expect(find.text('Near 1 Sample Road'), findsOneWidget, reason: 'and the street the phone picked');
+      expect(find.bySemanticsLabel('Your phone matched Springfield, Testshire, Testland, near 1 Sample Road'), findsOneWidget);
       expect(session.searchLocation?.label, 'Near you', reason: 'nothing is set until "Search here"');
 
       // Not the place meant: back to the field, the words kept.
@@ -264,22 +267,36 @@ void main() {
     const full = (street: '1 Example Street', neighborhood: 'Old Town', city: 'Exampleville', region: 'Testshire', country: 'Testland');
     expect(
       describeMatch(full, typed: '1 example street'),
-      (label: '1 Example Street, Exampleville', address: '1 Example Street, Old Town, Exampleville, Testshire, Testland'),
+      (label: '1 Example Street, Exampleville', address: '1 Example Street, Old Town, Exampleville, Testshire, Testland', near: null),
       reason: 'an address was typed (it has a number): the street leads',
     );
     expect(
       describeMatch(full, typed: 'exampleville'),
-      (label: 'Exampleville, Testshire', address: 'Old Town, Exampleville, Testshire, Testland'),
-      reason: 'a city was typed: no street (the phone names one for any point), and the next part up tells two cities apart',
+      (label: 'Exampleville, Testshire', address: 'Old Town, Exampleville, Testshire, Testland', near: '1 Example Street'),
+      reason: 'a city was typed: the street is not its name (the phone names one for any point) but is still given, '
+          'and the next part up tells two cities apart',
+    );
+    expect(
+      describeMatch(
+        (street: '5 Other Road', neighborhood: 'Old Town', city: 'Exampleville', region: 'Testshire', country: 'Testland'),
+        typed: 'sample street',
+      ),
+      (label: 'Exampleville, Testshire', address: 'Old Town, Exampleville, Testshire, Testland', near: '5 Other Road'),
+      reason: 'a street typed without a number: the other street the phone picked can be seen',
+    );
+    expect(
+      describeMatch((street: 'Sample Street', neighborhood: null, city: ' ', region: null, country: null), typed: 'sample street'),
+      (label: 'Sample Street', address: 'Sample Street', near: null),
+      reason: 'only a street is known: it is the name',
     );
     expect(
       describeMatch(full, typed: 'old town exampleville'),
-      (label: 'Old Town, Exampleville', address: 'Old Town, Exampleville, Testshire, Testland'),
+      (label: 'Old Town, Exampleville', address: 'Old Town, Exampleville, Testshire, Testland', near: '1 Example Street'),
       reason: 'a neighbourhood leads only when it was typed',
     );
     expect(
       describeMatch((street: ' ', neighborhood: 'Springfield', city: 'springfield', region: null, country: 'Testland'), typed: 'springfield'),
-      (label: 'Springfield, Testland', address: 'Springfield, Testland'),
+      (label: 'Springfield, Testland', address: 'Springfield, Testland', near: null),
       reason: 'blank and repeated parts are left out',
     );
     expect(describeMatch((street: null, neighborhood: '', city: null, region: null, country: null), typed: 'x'), isNull);

@@ -1599,6 +1599,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     final text = Theme.of(context).textTheme;
     final match = _match;
     final named = match?.matchedAddress;
+    final near = named == null ? null : match?.matchedNear;
     return SafeArea(
       child: Padding(
         // Above the keyboard.
@@ -1662,7 +1663,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   liveRegion: true,
                   label: named == null
                       ? "Your phone found a spot for this, but couldn't name it."
-                      : 'Your phone matched $named',
+                      : 'Your phone matched $named${near == null ? '' : ', near $near'}',
                   child: ExcludeSemantics(
                     child: Glass(
                       radius: AppRadius.medium,
@@ -1684,6 +1685,9 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                                   named ?? "It couldn't name it. Check the words, or search there anyway.",
                                   style: named == null ? text.bodyMedium : text.titleMedium,
                                 ),
+                                // The exact spot, when the address above is only an area.
+                                if (near != null)
+                                  Text('Near $near', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
                               ],
                             ),
                           ),
