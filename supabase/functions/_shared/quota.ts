@@ -238,13 +238,16 @@ export function createQuota(env: QuotaEnv, fetchFn: FetchFn): Quota {
       // Only an explicit yes lets a request through.
       const a = (typeof answer === "object" && answer !== null ? answer : {}) as { ok?: unknown; bucket?: unknown };
       if (a.ok === true) return null;
-      if (a.ok !== false || typeof a.bucket !== "string") {
+      // A no counts only when it names a limit this check asked about: any
+      // other answer is a counter that can't be trusted, not a limit reached.
+      const byCaller = own !== null && a.bucket === own.bucket;
+      const byCeiling = shared.some((c) => c.bucket === a.bucket);
+      if (a.ok !== false || !(byCaller || byCeiling)) {
         console.error("quota: unexpected counter answer");
         return unavailable();
       }
-      const limit = own !== null && a.bucket === own.bucket ? "client" : "daily";
-      console.log(`${fn}: refused,`, limit === "client" ? "caller limit" : `daily ceiling ${shared.some((c) => c.bucket === a.bucket) ? a.bucket : "?"}`);
-      return tooMany(limit);
+      console.log(`${fn}: refused,`, byCaller ? "caller limit" : `daily ceiling ${a.bucket}`);
+      return tooMany(byCaller ? "client" : "daily");
     },
   };
 }

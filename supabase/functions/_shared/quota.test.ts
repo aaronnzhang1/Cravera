@@ -115,6 +115,9 @@ test("fails closed: the counter down, slow, refusing or answering anything but a
     ["ok: 1", () => new Response('{"ok":1}', { status: 200 })],
     ["a list", () => new Response('[{"ok":true}]', { status: 200 })],
     ["a no without a bucket", () => new Response('{"ok":false}', { status: 200 })],
+    ["a no naming a limit that wasn't asked about", () => new Response('{"ok":false,"bucket":"gemini:day"}', { status: 200 })],
+    ["a no naming another function's caller limit", () => new Response('{"ok":false,"bucket":"places-search:client"}', { status: 200 })],
+    ["a no with a bucket that isn't text", () => new Response('{"ok":false,"bucket":7}', { status: 200 })],
   ];
   for (const [name, answer] of cases) {
     const refused = await createQuota(env, fakeDb(answer).fn).check(request(), "place-photo", charges);
