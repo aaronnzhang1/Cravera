@@ -8,8 +8,9 @@ import 'place_viewer.dart' show PlacePageMedia;
 import 'places_service.dart';
 
 /// Where a craving search is: nothing yet, asking the server, showing one
-/// place, out of places, failed, or too old to trust (places may have closed).
-enum SearchStatus { idle, loading, showing, exhausted, failed, expired }
+/// place, listing the closest places because none fit ([closest]), out of
+/// places, failed, or too old to trust (places may have closed).
+enum SearchStatus { idle, loading, showing, closest, exhausted, failed, expired }
 
 /// One craving search and the user's way through its results.
 ///
@@ -389,6 +390,37 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   bool get closestOnly => _status == SearchStatus.showing && _closestOnly;
   bool _closestOnly = false;
 
+  /// The most places the chat lists when nothing fit the craving.
+  static const maxClosestListed = 3;
+
+  /// While [status] is [SearchStatus.closest]: the first open places of an
+  /// answer in which nothing fit the craving, for the chat to list. Nothing
+  /// is loaded for them (no details, no photo) until the guest opens one
+  /// with [openClosest]. A place whose closing time has passed is left out.
+  List<Restaurant> get closestPlaces => _status != SearchStatus.closest
+      ? const []
+      : [for (final r in _results) if (!_hasClosed(r)) r].take(maxClosestListed).toList();
+
+  /// Opens a place from [closestPlaces] as the pick: no request, the places
+  /// already answered. The others follow it in the server's order, so "No"
+  /// walks on through them. Its details (and the search's one photo) load
+  /// now, as they do for any pick.
+  void openClosest(String placeId) {
+    if (_status != SearchStatus.closest || !checkFresh()) return;
+    final at = _results.indexWhere((r) => r.placeId == placeId);
+    if (at < 0 || _hasClosed(_results[at])) {
+      notifyListeners(); // the list drops a place that has closed
+      return;
+    }
+    _results = List.unmodifiable([_results[at], for (final (i, r) in _results.indexed) if (i != at) r]);
+    _index = 0;
+    _status = SearchStatus.showing;
+    _markShown();
+    notifyListeners();
+    _loadPhoto();
+    openDetails();
+  }
+
   /// Searches for [query] around [near]. Empty queries are ignored.
   Future<void> start(String query, SearchLocation near) async {
     final trimmed = query.trim();
@@ -529,11 +561,15 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _results = List.unmodifiable(results);
       _intent = answer.intent;
       _searchedAt = now;
+      // Nothing fit: the chat lists the closest places instead of presenting
+      // one of them as the pick (TASK-UI-5).
       _status = closedOnTheWay
           ? SearchStatus.expired
           : results.isEmpty
               ? SearchStatus.exhausted
-              : SearchStatus.showing;
+              : _closestOnly
+                  ? SearchStatus.closest
+                  : SearchStatus.showing;
       _markShown();
     } on PlacesSearchException catch (e) {
       if (request != _request) return;
@@ -596,8 +632,12 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   bool get isFresh {
     final at = _searchedAt;
-    return (at == null || now.difference(at) <= freshFor) && !_shownHasClosed;
+    return (at == null || now.difference(at) <= freshFor) && !_shownHasClosed && !_listedAllClosed;
   }
+
+  /// Every place the answer could list has closed since: nothing of it is
+  /// open now any more.
+  bool get _listedAllClosed => _status == SearchStatus.closest && _results.every(_hasClosed);
 
   /// Google's closing time for the place on screen has passed: it is no
   /// longer open now, whatever the search's age.
@@ -622,16 +662,24 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// time can be), "Closes soon" by [earliestNow] (the earliest).
   Duration? get untilNextChange {
     final at = _searchedAt;
-    if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
-    final shown = _status == SearchStatus.showing ? _results[_index] : null;
-    final closes = shown?.closesAt;
-    final dayEnds = shown?.dayEndsAt; // Google's "today" line stops at the place's midnight
+    if (at == null ||
+        (_status != SearchStatus.showing && _status != SearchStatus.exhausted && _status != SearchStatus.closest)) {
+      return null;
+    }
+    // The places on screen: the pick, or the listed closest places.
+    final onScreen = _status == SearchStatus.showing ? [_results[_index]] : closestPlaces;
     final late = now;
     final early = earliestNow;
     final waits = [
       at.add(freshFor).difference(late),
-      if (closes != null) ...[closes.difference(late), closes.subtract(closesSoonWithin).difference(early)],
-      if (dayEnds != null) dayEnds.difference(late),
+      for (final shown in onScreen) ...[
+        if (shown.closesAt != null) ...[
+          shown.closesAt!.difference(late),
+          shown.closesAt!.subtract(closesSoonWithin).difference(early),
+        ],
+        // Google's "today" line stops at the place's midnight.
+        if (shown.dayEndsAt != null) shown.dayEndsAt!.difference(late),
+      ],
     ];
     Duration? next;
     for (final w in waits) {
@@ -644,7 +692,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final at = _searchedAt;
     if (isFresh) return true;
     if (at == null) return true;
-    if (_status == SearchStatus.showing || _status == SearchStatus.exhausted) {
+    if (_status == SearchStatus.showing || _status == SearchStatus.exhausted || _status == SearchStatus.closest) {
       _status = SearchStatus.expired;
       _results = const [];
       notifyListeners();
@@ -659,7 +707,9 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   Future<void> refine(String extra) async {
     final near = _near;
     final added = extra.trim();
-    if (near == null || added.isEmpty) return;
+    // One request per refine: a second tap while the first is on its way
+    // (before the screen has redrawn) sends nothing and adds no bubble.
+    if (near == null || added.isEmpty || _status == SearchStatus.loading) return;
     final intent = _intent;
     // Cheaper / Closer mean "than this place" (TASK-006): the server gets the
     // shown place's price or distance and returns only places that beat it.
@@ -685,7 +735,7 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// Runs the same search again, for example after a network error.
   Future<void> retry() async {
     final near = _near;
-    if (near == null || _sentQuery.isEmpty) return;
+    if (near == null || _sentQuery.isEmpty || _status == SearchStatus.loading) return;
     // The same request, but never a place said No to since it was sent.
     final exclude = [..._sentExcluded, for (final id in _rejected) if (!_sentExcluded.contains(id)) id];
     await _run(display: _query, send: _sentQuery, previous: _sentIntent, near: near, exclude: exclude, than: _sentThan);

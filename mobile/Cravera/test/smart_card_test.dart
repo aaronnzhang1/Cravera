@@ -88,6 +88,13 @@ Future<FakePlaces> _card(WidgetTester tester, FutureOr<PlaceDetails?> Function(S
   await tester.enterText(find.byKey(const Key('craving-input')), 'ramen');
   await tester.tap(find.byTooltip('Search'));
   await _settle(tester);
+  if (!matched) {
+    // Nothing fit: the chat lists the closest places; open the first as the pick.
+    await _tapVisible(tester, find.text((results ?? const [])
+        .map((r) => r.name)
+        .firstWhere((_) => true, orElse: () => 'Test Noodle House')));
+    await _settle(tester);
+  }
   return places;
 }
 
