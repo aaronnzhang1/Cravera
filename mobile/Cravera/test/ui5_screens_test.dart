@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import 'auth_test.dart' show FakeAuth;
 import 'craving_search_test.dart' show FakePlaces;
 
 const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
@@ -149,6 +150,34 @@ void main() {
     expect(session.isGuest, isTrue, reason: 'the guest session is kept');
   });
 
+  testWidgets('after "check your email", Go to sign in keeps the guest\'s way back to their tab', (tester) async {
+    final session = AppSession(
+      auth: FakeAuth(), // sign-up answers "confirm your email"
+      locationService: const _FoundLocation(),
+      search: CravingSearch(places: FakePlaces((_) => [])),
+    );
+    await tester.pumpWidget(MyApp(session: session));
+    await tester.pump();
+    await tester.tap(find.text('Continue as guest'));
+    await _settle(tester);
+    await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Saved')));
+    await _settle(tester);
+    await tester.tap(find.text('Create account'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Test Person');
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), 'new-tester@example.test');
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'correct-horse-1');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+    await _settle(tester);
+    await tester.tap(find.text('Go to sign in'));
+    await _settle(tester);
+    expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await _settle(tester);
+    expect(find.text('Create an account to save places'), findsOneWidget, reason: 'back on Saved, not Home');
+    expect(session.isGuest, isTrue);
+  });
+
   testWidgets('a guest on sign-in with nothing underneath goes Home on Back, never out of the app', (tester) async {
     final session = await _guestHome(tester);
     GoRouter.of(tester.element(find.byType(GlassNav))).go(AppRoutes.signIn);
@@ -252,11 +281,19 @@ void main() {
     expect(inBadge('swipe-badge-armed', find.text('Not this')), findsOneWidget, reason: 'the other way');
     expect(inBadge('swipe-badge-armed', find.byIcon(Icons.close_rounded)), findsOneWidget);
 
-    // Back to the middle and let go: nothing is decided.
-    await finger.moveBy(const Offset(380, 0));
+    // Back short of the middle and let go: nothing is decided, and while the
+    // card springs back (it overshoots the middle) no badge shows at all,
+    // least of all the opposite one.
+    await finger.moveBy(const Offset(300, 0));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const Key('swipe-badge-armed')), findsNothing, reason: 'no longer far enough');
+    expect(inBadge('swipe-badge', find.text('Not this')), findsOneWidget, reason: 'still left of the middle');
     await finger.up();
+    for (var i = 0; i < 11; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text("Let's go"), findsOneWidget, reason: 'only the button: no badge during the spring back (frame $i)');
+      expect(find.byKey(const Key('swipe-badge')), findsNothing, reason: 'frame $i');
+    }
     await _settle(tester);
     expect(find.byKey(const Key('swipe-badge')), findsNothing);
     expect(find.byKey(const Key('swipe-badge-armed')), findsNothing);

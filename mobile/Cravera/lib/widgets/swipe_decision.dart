@@ -49,6 +49,11 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   /// when it crosses, not on every frame.
   bool _armed = false;
 
+  /// True only while a finger is dragging the card. The direction feedback
+  /// shows only then: a card springing back overshoots the middle for a
+  /// moment, and must not flash the opposite decision on its way.
+  bool _dragging = false;
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +71,7 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   void _onStart(DragStartDetails _) {
     _back.stop();
     _return = null;
+    _dragging = true;
   }
 
   void _onUpdate(DragUpdateDetails d) {
@@ -84,6 +90,7 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
     final flick = v.abs() > SwipeDecision.flickSpeed && v.sign == _dx.sign;
     final right = _dx > 0;
     _armed = false;
+    _dragging = false;
     if (_dx != 0 && (far || flick)) {
       HapticFeedback.mediumImpact();
       // The card comes back to rest either way: after "Not this" the next
@@ -117,7 +124,10 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
           onHorizontalDragStart: _onStart,
           onHorizontalDragUpdate: _onUpdate,
           onHorizontalDragEnd: _onEnd,
-          onHorizontalDragCancel: () => _springBack(animate: true),
+          onHorizontalDragCancel: () {
+            _dragging = false;
+            _springBack(animate: true);
+          },
           child: Transform.translate(
             offset: Offset(_dx, 0),
             child: Transform.rotate(
@@ -126,7 +136,7 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
               child: Stack(
                 children: [
                   widget.child,
-                  if (_dx != 0)
+                  if (_dragging && _dx != 0)
                     Positioned.fill(
                       child: IgnorePointer(
                         child: _SwipeFeedback(

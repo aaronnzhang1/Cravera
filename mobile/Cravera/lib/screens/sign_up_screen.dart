@@ -103,7 +103,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: () => context.go(AppRoutes.signIn),
+                      // Keeps a guest's way back, like the link below.
+                      onPressed: () => GuestBack.swap(context, AppRoutes.signIn),
                       child: const Text('Go to sign in'),
                     ),
                   ] else ...[
