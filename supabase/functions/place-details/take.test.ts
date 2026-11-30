@@ -2,6 +2,7 @@
 // Fictional data only. Gemini is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll } from "../_shared/quota.testing.ts";
 import { checkFacts, checkTake, explain, orderReviews, parseTakeInput, templateTake } from "./take.ts";
 import { handle, type Details } from "./logic.ts";
 
@@ -147,7 +148,7 @@ test("handle: the craving is never logged", async () => {
         headers: { "Content-Type": "application/json", apikey: "k" },
         body: JSON.stringify({ placeId: "fake-1", craving: "secret fictional craving" }),
       }),
-      { placesKey: "p", publishableKeys: "k", geminiKey: "g" },
+      { placesKey: "p", publishableKeys: "k", geminiKey: "g", quota: allowAll() },
       fetchFn,
     );
     assert.equal(res.status, 200);

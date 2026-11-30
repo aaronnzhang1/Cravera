@@ -2,11 +2,13 @@
 // Fictional data only. The network is faked; nothing calls Google or Supabase.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { cityOf, FIELD_MASK, handle, mapBasics } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
 const TOKEN = "fake.user.token-0123456789abcdef";
-const env = { supabaseUrl: "https://fake.supabase.test", placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { supabaseUrl: "https://fake.supabase.test", placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 
 function request(headers: Record<string, string> = { apikey: KEY, authorization: `Bearer ${TOKEN}` }, method = "POST", body: unknown = {}) {
   return new Request("http://localhost/saved-places", {
@@ -153,4 +155,81 @@ test("logs never carry a place ID, the caller's token or the Places key", async 
       assert.ok(!line.includes(secret), `log line carries ${secret}: ${line}`);
     }
   }
+});
+
+// Rate limits (v0.4 step 2).
+const savedList = (n: number, google: (url: string) => Promise<Response> | Response) => {
+  const lookups: string[] = [];
+  const fn = async (url: string) => {
+    if (url.includes("/rest/v1/saved_places")) return new Response(JSON.stringify(Array.from({ length: n }, (_, i) => ({ place_id: `fake-${i}` }))));
+    lookups.push(url);
+    return google(url);
+  };
+  return { fn, lookups };
+};
+const found = (url: string) => new Response(JSON.stringify({ id: url.split("/").pop(), displayName: { text: "Test Place" } }));
+
+test("over the limit, or the counter can't be checked, before any lookup: that answer, and Google is not called", async () => {
+  for (const [quotaForTest, status] of [[refuseAll(429), 429], [refuseAll(503), 503], [undefined, 503]] as const) {
+    const list = savedList(2, () => {
+      throw new Error("Google must not be called");
+    });
+    const res = await handle(request(), { ...env, quota: quotaForTest }, list.fn);
+    assert.equal(res.status, status);
+    assert.equal(list.lookups.length, 0);
+  }
+});
+
+test("each lookup is charged on its own, to the caller and to the day, just before it is made; an empty list costs nothing", async () => {
+  const mine = allowAll();
+  await handle(request(), { ...env, quota: mine }, savedList(0, found).fn);
+  assert.equal(mine.asked.length, 0);
+  const list = savedList(3, found);
+  const res = await handle(request(), { ...env, quota: mine }, list.fn);
+  assert.equal(res.status, 200);
+  assert.equal(list.lookups.length, 3);
+  assert.deepEqual(mine.asked, Array(3).fill({ fn: "saved-places", charges: { daily: { "places.getPlace": 1 } } }));
+});
+
+test("lookups the deadline never lets start are never charged", async () => {
+  const mine = allowAll();
+  // Every lookup stalls: only the first batch of workers ever starts one.
+  const list = savedList(20, () => new Promise<Response>(() => {}));
+  const res = await handle(request(), { ...env, quota: mine }, list.fn, 150);
+  assert.equal(res.status, 200);
+  assert.ok(list.lookups.length > 0 && list.lookups.length < 20, "the test needs a list longer than one batch");
+  assert.equal(mine.asked.length, list.lookups.length, "one charge per lookup started, none for the queue");
+  assert.ok((await res.json()).places.every((p: { error?: string }) => p.error === "unavailable"));
+});
+
+test("the limit reached part of the way through a list: no more lookups, what was looked up is returned", async () => {
+  let allowed = 2;
+  const twoThenNo = {
+    check: () => Promise.resolve(allowed-- > 0 ? null : new Response("{}", { status: 429 })),
+  };
+  const list = savedList(8, found);
+  const res = await handle(request(), { ...env, quota: twoThenNo }, list.fn);
+  assert.equal(res.status, 200);
+  assert.equal(list.lookups.length, 2, "only the lookups that were paid for");
+  const places = (await res.json()).places as { name?: string; error?: string }[];
+  assert.equal(places.filter((p) => p.name === "Test Place").length, 2);
+  assert.equal(places.filter((p) => p.error === "unavailable").length, 6);
+});
+
+test("reading the saved list used up the deadline: nothing is counted and Google is not called", async () => {
+  const mine = allowAll();
+  let lookups = 0;
+  const fn = async (url: string) => {
+    if (url.includes("/rest/v1/saved_places")) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return new Response(JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ place_id: `fake-${i}` }))));
+    }
+    lookups++;
+    return found(url);
+  };
+  const res = await handle(request(), { ...env, quota: mine }, fn, 30);
+  assert.equal(res.status, 200);
+  assert.equal(mine.asked.length, 0);
+  assert.equal(lookups, 0);
+  assert.ok((await res.json()).places.every((p: { error?: string }) => p.error === "unavailable"));
 });

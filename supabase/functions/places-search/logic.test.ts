@@ -2,6 +2,8 @@
 // Fictional data only. The network is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
+import { MIN_DISPATCH_MS, UNDERSTAND_BUDGET_MS, understandTime } from "./logic.ts";
 import {
   buildRequestBody,
   zoneWall,
@@ -29,7 +31,8 @@ function shift(openDate: string, openHour: number, closeDate: string, closeHour:
 }
 
 const KEY = "sb_publishable_test_key";
-const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 const here = { latitude: 37.0, longitude: -122.0 };
 const input = { query: "ramen", ...here, radiusMeters: 5000 };
 
@@ -440,4 +443,100 @@ test("hours: a truncated opening (Google clipped the start of its week) is an un
   const periods = [clipped, shift("2026-06-02", 18, "2026-06-02", 23)];
   assert.equal(shiftStartedToday(periods, "2026-06-02T00:30"), false);
   assert.equal(shiftStartedToday(periods, "2026-06-02T19:00"), true, "the evening shift really began today");
+});
+
+// Rate limits (v0.4 step 2).
+const mustNotFetch = async () => {
+  throw new Error("nothing upstream may be called");
+};
+
+test("over the limit, or the counter can't be checked: that answer, and neither Google nor Gemini is called", async () => {
+  const withGemini = { ...env, geminiKey: "fake-gemini-key" };
+  for (const body of [{ query: "ramen", ...here }, { query: "ramen", ...here, mode: "understand" }]) {
+    for (const status of [429, 503] as const) {
+      const res = await handle(request(body), { ...withGemini, quota: refuseAll(status) }, mustNotFetch);
+      assert.equal(res.status, status);
+    }
+    const res = await handle(request(body), { ...withGemini, quota: undefined }, mustNotFetch);
+    assert.equal(res.status, 503, "a function started without a quota calls nothing");
+  }
+});
+
+test("each call is charged just before it is made; a request that calls nothing spends nothing", async () => {
+  const mine = allowAll();
+  const down = async () => new Response("", { status: 500 });
+  const charged = async (body: Record<string, unknown>, gemini: boolean, fetchFn = down) => {
+    mine.asked.length = 0;
+    const res = await handle(request(body), { ...env, ...(gemini ? { geminiKey: "fake-gemini-key" } : {}), quota: mine }, fetchFn);
+    assert.ok(mine.asked.every((a) => a.fn === "places-search"));
+    return { status: res.status, charges: mine.asked.map((a) => a.charges) };
+  };
+  const search = { query: "ramen", ...here };
+  const intent = { textQuery: "ramen", priceLevels: [], cuisines: ["ramen"] };
+  const caller = (gemini: 0 | 1) => ({ daily: { gemini } });
+  const textSearch = (calls: 1 | 2) => ({ clientCost: 0, daily: { "places.searchText": calls } });
+
+  // Refused before any call: not a valid request, no key, or no time left at all.
+  assert.deepEqual((await charged({ query: "", ...here }, true, mustNotFetch)).charges, []);
+  mine.asked.length = 0;
+  await handle(request(search, {}), { ...env, quota: mine }, mustNotFetch);
+  assert.equal(mine.asked.length, 0);
+  const expired = await charged({ ...search, budgetMs: 1000, intent, intentUnderstood: false }, true, mustNotFetch);
+  assert.deepEqual(expired, { status: 502, charges: [] }, "a search with no time left calls nothing and spends nothing");
+  assert.deepEqual((await charged({ ...search, budgetMs: 400, mode: "understand" }, true, mustNotFetch)).charges, []);
+
+  // A search: the caller (with the Gemini call that reads the craving, when one is made), then both Places calls it may make.
+  assert.deepEqual((await charged(search, false)).charges, [caller(0), textSearch(2)]);
+  assert.deepEqual((await charged(search, true)).charges, [caller(1), textSearch(2)]);
+  assert.deepEqual((await charged({ ...search, mode: "understand" }, true)).charges, [caller(1)], "understand-only never touches Text Search");
+  assert.deepEqual((await charged({ ...search, intent, intentUnderstood: true }, true)).charges, [caller(0), textSearch(2)], "the app already read the craving");
+  // Cheaper / Closer make one Places call at most, or none when the answer is known without one.
+  assert.deepEqual((await charged({ ...search, intent, than: { distanceMeters: 500 } }, false)).charges, [caller(0), textSearch(1)]);
+  assert.deepEqual((await charged({ ...search, intent, than: { priceLevel: 2 } }, false)).charges, [caller(0), textSearch(1)]);
+  const free = await charged({ ...search, intent, than: { priceLevel: 0 } }, false, mustNotFetch);
+  assert.deepEqual(free, { status: 200, charges: [caller(0)] }, "nothing is cheaper than free: no Places call, no Text Search charge");
+  const here0 = await charged({ ...search, intent, than: { distanceMeters: 0 } }, false, mustNotFetch);
+  assert.deepEqual(here0, { status: 200, charges: [caller(0)] }, "nothing is closer than 0 m: the same");
+});
+
+test("the day's Text Search ceiling reached: 429 before Places is called, after the craving was read", async () => {
+  const urls: string[] = [];
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    if (url.includes("places.googleapis.com")) throw new Error("Places must not be called");
+    return new Response("", { status: 500 });
+  };
+  const noTextSearch = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) =>
+      Promise.resolve(charges.daily["places.searchText"] ? new Response(JSON.stringify({ limit: "daily" }), { status: 429 }) : null),
+  };
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, geminiKey: "fake-gemini-key", quota: noTextSearch }, fetchFn);
+  assert.equal(res.status, 429);
+  assert.equal(urls.length, 1, "only the Gemini call that was paid for");
+});
+
+test("the request's time running out while the counter is asked: the Places call that was counted is still made", async () => {
+  let clock = 0;
+  let placesCalls = 0;
+  // Asking for the Text Search ceiling takes the whole budget.
+  const slowCounter = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) => {
+      if (charges.daily["places.searchText"]) clock += 60_000;
+      return Promise.resolve(null);
+    },
+  };
+  const fetchFn = async (url: string) => {
+    if (url.includes("places.googleapis.com")) placesCalls++;
+    return new Response("", { status: 500 });
+  };
+  const res = await handle(request({ query: "ramen", ...here }), { ...env, now: () => clock, quota: slowCounter }, fetchFn);
+  assert.equal(res.status, 502);
+  assert.equal(placesCalls, 1, "counted, so called");
+});
+
+test("the understand step's time includes the time spent asking the counter", () => {
+  assert.equal(understandTime(10_000, 0), UNDERSTAND_BUDGET_MS, "nothing spent: its whole budget");
+  assert.equal(understandTime(10_000, 1200), UNDERSTAND_BUDGET_MS - 1200, "a slow counter comes off it, so the answer still reaches the app in time");
+  assert.equal(understandTime(900, 100), 900, "never more than the request has left");
+  assert.equal(understandTime(10_000, UNDERSTAND_BUDGET_MS + 500), MIN_DISPATCH_MS, "a call that was counted is still made");
 });

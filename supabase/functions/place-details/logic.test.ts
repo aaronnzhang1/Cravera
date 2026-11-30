@@ -2,10 +2,12 @@
 // Fictional data only. The network is faked; nothing calls Google.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { cleanText, FIELD_MASK, handle, mapDetails, MAX_PHOTOS, MAX_REVIEWS, webUrl } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
-const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }) };
+const quota = allowAll();
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), quota };
 const PLACE = "fake-place_1";
 
 function request(body: unknown, headers: Record<string, string> = { apikey: KEY }, method = "POST") {
@@ -165,4 +167,79 @@ test("reviews are kept whole, never cut", () => {
   const long = "Fictional opening. ".repeat(120) + "But not for vegans.";
   const d = mapDetails({ reviews: [{ authorAttribution: { displayName: "A" }, text: { text: long } }] }, PLACE);
   assert.equal(d.reviews[0].text, long.trim());
+});
+
+// Rate limits (v0.4 step 2).
+const mustNotFetch = async () => {
+  throw new Error("nothing upstream may be called");
+};
+
+test("over the limit, or the counter can't be checked: that answer, and neither Google nor Gemini is called", async () => {
+  for (const status of [429, 503] as const) {
+    const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: refuseAll(status) }, mustNotFetch);
+    assert.equal(res.status, status);
+  }
+  const res = await handle(request({ placeId: PLACE }), { ...env, quota: undefined }, mustNotFetch);
+  assert.equal(res.status, 503, "a function started without a quota calls nothing");
+});
+
+test("details are charged one Places lookup with the caller, then one Gemini call just before it is made", async () => {
+  const mine = allowAll();
+  await handle(request({ placeId: "../etc" }), { ...env, quota: mine }, mustNotFetch);
+  await handle(request({ placeId: PLACE }, {}), { ...env, quota: mine }, mustNotFetch);
+  assert.equal(mine.asked.length, 0, "a refused request spends nothing");
+
+  // Places fails: Gemini is never reached, so never charged.
+  const down = async () => new Response("", { status: 500 });
+  await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: mine }, down);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [{ daily: { "places.getPlace": 1 } }]);
+
+  // Places answers: without Gemini set up nothing more is charged; with it, one Gemini call.
+  const placesOnly = async (url: string) =>
+    url.includes("places.googleapis.com") ? new Response(JSON.stringify({ id: PLACE })) : new Response("", { status: 500 });
+  mine.asked.length = 0;
+  await handle(request({ placeId: PLACE }), { ...env, quota: mine }, placesOnly);
+  await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: mine }, placesOnly);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [
+    { daily: { "places.getPlace": 1 } },
+    { daily: { "places.getPlace": 1 } },
+    { clientCost: 0, daily: { gemini: 1 } },
+  ]);
+});
+
+test("the day's Gemini ceiling reached (or its counter down): details still come, with the template take and no Gemini call", async () => {
+  for (const status of [429, 503]) {
+    const urls: string[] = [];
+    const fetchFn = async (url: string) => {
+      urls.push(url);
+      if (url.includes("places.googleapis.com")) return new Response(JSON.stringify({ id: PLACE }));
+      throw new Error("Gemini must not be called");
+    };
+    const noGemini = {
+      check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) =>
+        Promise.resolve(charges.daily.gemini ? new Response("{}", { status }) : null),
+    };
+    const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: noGemini }, fetchFn);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).take.source, "template");
+    assert.equal(urls.length, 1);
+  }
+});
+
+test("the request's time running out while the counter is asked: the Gemini call that was counted is still made", async () => {
+  let clock = 0;
+  const urls: string[] = [];
+  const slowCounter = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) => {
+      if (charges.daily.gemini) clock += 60_000;
+      return Promise.resolve(null);
+    },
+  };
+  const fetchFn = async (url: string) => {
+    urls.push(url);
+    return url.includes("places.googleapis.com") ? new Response(JSON.stringify({ id: PLACE })) : new Response("", { status: 500 });
+  };
+  const res = await handle(request({ placeId: PLACE }), { ...env, geminiKey: "fake-gemini-key", quota: slowCounter }, fetchFn, () => clock);
+  assert.equal(res.status, 200);
+  assert.equal(urls.length, 2, "Places, then the Gemini call that was counted");
 });

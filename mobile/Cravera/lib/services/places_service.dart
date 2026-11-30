@@ -24,6 +24,12 @@ enum PlacesSearchError {
 
   /// The server refused the request as invalid (a bug on our side).
   rejected,
+
+  /// Too many requests from this phone's connection in a few minutes (429).
+  tooMany,
+
+  /// Cravera's limit for the day, for everyone, is used up (429).
+  dailyLimit,
 }
 
 class PlacesSearchException implements Exception {
@@ -440,8 +446,21 @@ class PlacesService {
       case 401:
       case 403:
         throw const PlacesSearchException(PlacesSearchError.notConfigured);
+      case 429:
+        // The server's rate limits: nothing was searched. Which limit decides
+        // what to tell the guest ("a few minutes" or "tomorrow").
+        throw PlacesSearchException(_isDailyLimit(response) ? PlacesSearchError.dailyLimit : PlacesSearchError.tooMany);
       default:
         throw const PlacesSearchException(PlacesSearchError.server);
+    }
+  }
+
+  static bool _isDailyLimit(http.Response response) {
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      return body is Map && body['limit'] == 'daily';
+    } on FormatException {
+      return false;
     }
   }
 

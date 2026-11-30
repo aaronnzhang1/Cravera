@@ -12,6 +12,7 @@
 import { parsePublishableKeys } from "../places-search/logic.ts";
 import { cleanText, PLACE_ID } from "../place-details/logic.ts";
 import { bearer } from "../delete-account/logic.ts";
+import { enforce, type Quota } from "../_shared/quota.ts";
 
 export const MAX_PLACES = 50;
 export const FIELD_MASK = "id,displayName,formattedAddress,location,addressComponents";
@@ -21,7 +22,13 @@ export const DEADLINE_MS = 10_000;
 /** At most this many Google requests at once. */
 const CONCURRENCY = 6;
 
-export type Env = { supabaseUrl: string | undefined; placesKey: string | undefined; publishableKeys: string | undefined };
+export type Env = {
+  supabaseUrl: string | undefined;
+  placesKey: string | undefined;
+  publishableKeys: string | undefined;
+  /** Rate limits (_shared/quota.ts). Without one, nothing upstream is called. */
+  quota?: Quota;
+};
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export type Basics =
@@ -123,9 +130,25 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   const out: Basics[] = ids.map((placeId) => ({ placeId, error: "unavailable" as const }));
   const stop = new AbortController();
   let next = 0;
+  // Rate limits (_shared/quota.ts), one lookup at a time, just before it is
+  // made: the caller's own limit and the day's Place Details ceiling. A list
+  // is never charged for lookups the deadline stops it from starting. After
+  // the first refusal no more are started.
+  let refusal: Response | null = null;
+  let counted = 0;
   const worker = async () => {
-    while (next < ids.length && !stop.signal.aborted) {
+    // No time left (the clock, not only the timer below, which may not have
+    // fired yet): nothing more is counted or started.
+    while (next < ids.length && !stop.signal.aborted && refusal === null && left() > 0) {
       const i = next++;
+      const refused = await enforce(env.quota, req, "saved-places", { daily: { "places.getPlace": 1 } });
+      if (refused) {
+        refusal ??= refused;
+        return;
+      }
+      counted++;
+      // Counted, so started, even if the deadline came while the counter was
+      // asked (the lookup is then cancelled at once: at most one per worker).
       const b = await one(ids[i], env.placesKey!, fetchFn, stop.signal);
       if (!stop.signal.aborted) out[i] = b;
     }
@@ -140,5 +163,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
   await Promise.race([Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker)), deadline]);
   clearTimeout(timer);
   stop.abort(); // nothing more after the answer
+  // Refused before anything was looked up: say so (429 or 503). Otherwise the
+  // places that were looked up, and the rest as unavailable.
+  if (refusal !== null && counted === 0) return refusal;
   return json(200, { places: out });
 }

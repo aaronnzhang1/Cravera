@@ -3,13 +3,16 @@
 // is faked; nothing calls Google or Gemini.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { readFileSync } from "node:fs";
 import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
 import { fallbackRefine, fallbackText, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
+const quota = allowAll();
 const env = {
+  quota,
   placesKey: "fake-places-key",
   publishableKeys: JSON.stringify({ default: KEY }),
   geminiKey: "fake-gemini-key",
@@ -998,4 +1001,86 @@ test("Closer from a card under 500 m searches only that close", async () => {
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
   assert.ok(halfHeightM > 100 && halfHeightM < 110, String(halfHeightM));
+});
+
+// Rate limits (v0.4 step 2): the judge's Gemini call is charged just before it is made.
+test("the judge is charged one Gemini call, to the day's ceiling only", async () => {
+  const mine = allowAll();
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [place("a"), place("b")] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ judgements: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "partial" }] })],
+  );
+  const res = await handle(request({ query: "protein bowl", ...here }), { ...env, quota: mine }, g.fn);
+  assert.equal(res.status, 200);
+  assert.deepEqual(mine.asked.map((a) => a.charges), [
+    { daily: { gemini: 1 } },
+    { clientCost: 0, daily: { "places.searchText": 2 } },
+    { clientCost: 0, daily: { gemini: 1 } },
+  ]);
+  assert.equal(g.geminiCalls().length, 2);
+});
+
+test("the day's Gemini ceiling reached before the judge (or its counter down): no judge call, and the places still come", async () => {
+  for (const status of [429, 503]) {
+    let asked = 0;
+    // The first Gemini charge (reading the craving) is allowed, the judge's is not.
+    const judgeRefused = {
+      check: (_req: Request, _fn: string, charges: { clientCost?: number; daily: Record<string, number | undefined> }) =>
+        Promise.resolve(charges.daily.gemini && charges.clientCost === 0 && ++asked ? new Response("{}", { status }) : null),
+    };
+    const g = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], [geminiAnswer(gymIntent)]);
+    const res = await handle(request({ query: "protein bowl", ...here }), { ...env, quota: judgeRefused }, g.fn);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).results.length, 2);
+    assert.equal(g.geminiCalls().length, 1, "only the call that read the craving");
+    assert.equal(asked, 1);
+  }
+});
+
+test("the day's Gemini ceiling reached: understand answers with the guest's own words, and the search still runs on Places, with no Gemini call", async () => {
+  // What the real quota answers when only the day's Gemini ceiling refuses.
+  const geminiSpent = {
+    check: (_req: Request, _fn: string, charges: { daily: Record<string, number | undefined> }) =>
+      Promise.resolve(
+        charges.daily.gemini
+          ? new Response(JSON.stringify({ error: "Cravera has reached today's limit. Try again tomorrow.", limit: "daily" }), { status: 429 })
+          : null,
+      ),
+  };
+  const spent = { ...env, quota: geminiSpent };
+
+  // Step 1 of the app's search: understand.
+  const g1 = fakeGoogle([], []);
+  const read = await handle(request({ query: "protein bowl", ...here, mode: "understand" }), spent, g1.fn);
+  assert.equal(read.status, 200);
+  const first = await read.json();
+  assert.equal(first.understood, false);
+  assert.equal(first.intent.textQuery, "protein bowl");
+  assert.equal(g1.calls.length, 0, "nothing was called");
+
+  // Step 2: the search, with that fallback intent. No Gemini charge is asked for, and Places answers.
+  const g2 = fakeGoogle([new Response(JSON.stringify({ places: [place("a"), place("b")] }))], []);
+  const found = await handle(request({ query: "protein bowl", ...here, intent: first.intent, intentUnderstood: false }), spent, g2.fn);
+  assert.equal(found.status, 200);
+  assert.equal((await found.json()).results.length, 2);
+  assert.equal(g2.placesCalls().length, 1);
+
+  // An older app that searches in one request: the same.
+  const g3 = fakeGoogle([new Response(JSON.stringify({ places: [place("a")] }))], []);
+  const oneStep = await handle(request({ query: "protein bowl", ...here }), spent, g3.fn);
+  assert.equal(oneStep.status, 200);
+  assert.equal((await oneStep.json()).results.length, 1);
+  assert.equal(g3.geminiCalls().length, 0);
+});
+
+test("the caller's own limit, or a counter that can't be checked, still refuses a search that would have used Gemini", async () => {
+  for (const [status, body] of [[429, { limit: "client" }], [429, {}], [503, { limit: "daily" }], [503, {}]] as const) {
+    const refusing = { check: () => Promise.resolve(new Response(JSON.stringify(body), { status })) };
+    for (const mode of ["understand", "search"]) {
+      const g = fakeGoogle([], []);
+      const res = await handle(request({ query: "protein bowl", ...here, mode }), { ...env, quota: refusing }, g.fn);
+      assert.equal(res.status, status, `${status} ${JSON.stringify(body)} ${mode}`);
+      assert.equal(g.calls.length, 0);
+    }
+  }
 });

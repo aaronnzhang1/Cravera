@@ -1131,6 +1131,8 @@ String? priceLabel(int? level) => switch (level) {
   PlacesSearchError.server => ("Search isn't working right now.", 'Try again in a moment.'),
   PlacesSearchError.notConfigured => ("Search isn't set up in this app.", 'Try again, or reinstall the app.'),
   PlacesSearchError.rejected => ('Something went wrong with that search.', 'Try again.'),
+  PlacesSearchError.tooMany => ("That's a lot of searches in a short time.", 'Wait a few minutes, then try again.'),
+  PlacesSearchError.dailyLimit => ("Cravera has reached today's search limit.", 'Try again tomorrow.'),
 };
 
 /// A small glass pill showing where searches happen. Tap it to change.
