@@ -325,6 +325,24 @@ void main() {
     expect(places.queries, ['ramen']);
   });
 
+  testWidgets('a long drag that comes part of the way back still decides by where the finger is', (tester) async {
+    addTearDown(tester.view.reset);
+    await _guestHome(tester);
+    await _searchFor(tester, 'ramen');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(640, 1136); // 320 wide: letting go decides from 89.6
+    await _settle(tester);
+    final finger = await tester.startGesture(tester.getCenter(find.byType(SwipeDecision)));
+    await finger.moveBy(const Offset(20, 0)); // the drag starts
+    await finger.moveBy(const Offset(280, 0)); // far right: the card is drawn at its limit (160)
+    await finger.moveBy(const Offset(-150, 0)); // part of the way back: the finger is still 130 to 150 right
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('swipe-badge-armed')), findsOneWidget, reason: 'still far enough, and the badge says so');
+    await finger.up();
+    await _settle(tester);
+    expect(find.text('Navigate there'), findsOneWidget, reason: "Let's go was decided");
+  });
+
   testWidgets('the card shows Google\'s summaries whole, never cut with "…"', (tester) async {
     const about = 'A fictional noodle shop with a long description that goes on about broth, noodles, toppings, '
         'the room, the music and the neighbours, written only to be longer than three lines on a phone.';

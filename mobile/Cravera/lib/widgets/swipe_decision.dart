@@ -32,9 +32,10 @@ class SwipeDecision extends StatefulWidget {
   /// Share of the width the card must travel to count as a decision.
   static const threshold = 0.28;
 
-  /// The furthest the card travels, as a share of the width, however far the
-  /// finger goes: far enough to decide, never so far that the badge on the
-  /// card leaves the screen while the finger is still down.
+  /// The furthest the card is drawn from the middle, as a share of the width,
+  /// however far the finger goes: far enough to decide, never so far that the
+  /// badge on the card leaves the screen while the finger is still down. Only
+  /// the drawing is capped: the decision follows the finger.
   static const maxTravel = 0.5;
 
   /// A flick faster than this (logical pixels a second) decides too.
@@ -46,8 +47,19 @@ class SwipeDecision extends StatefulWidget {
 
 class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProviderStateMixin {
   late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+  /// How far the finger has dragged (or, while springing back, where the card is).
   double _dx = 0;
   double _width = 1;
+
+  /// Where the card is drawn: [_dx], capped at [SwipeDecision.maxTravel].
+  double get _shownDx {
+    final limit = _width * SwipeDecision.maxTravel;
+    return _dx.clamp(-limit, limit);
+  }
+
+  /// Far enough that letting go decides. One rule for the badge filling in,
+  /// the haptic tick and the release, so they can never disagree.
+  bool get _past => _dx.abs() >= _width * SwipeDecision.threshold;
   Animation<double>? _return;
 
   /// Whether the drag is past the threshold, so the haptic tick fires once
@@ -80,9 +92,8 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
   }
 
   void _onUpdate(DragUpdateDetails d) {
-    final limit = _width * SwipeDecision.maxTravel;
-    setState(() => _dx = (_dx + d.delta.dx).clamp(-limit, limit));
-    final armed = _dx.abs() > _width * SwipeDecision.threshold;
+    setState(() => _dx += d.delta.dx);
+    final armed = _past;
     if (armed != _armed) {
       _armed = armed;
       if (armed) HapticFeedback.selectionClick();
@@ -91,7 +102,7 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
 
   void _onEnd(DragEndDetails d) {
     final v = d.primaryVelocity ?? 0;
-    final far = _dx.abs() > _width * SwipeDecision.threshold;
+    final far = _past;
     // A flick only counts in the direction the card is already going.
     final flick = v.abs() > SwipeDecision.flickSpeed && v.sign == _dx.sign;
     final right = _dx > 0;
@@ -115,6 +126,8 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
       setState(() => _dx = 0);
       return;
     }
+    // From where the card is drawn, not from where the finger got to.
+    _dx = _shownDx;
     _return = Tween(begin: _dx, end: 0.0).animate(CurvedAnimation(parent: _back, curve: Curves.easeOutBack));
     _back.forward(from: 0);
   }
@@ -124,8 +137,9 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
     return LayoutBuilder(
       builder: (context, box) {
         _width = box.maxWidth.isFinite && box.maxWidth > 0 ? box.maxWidth : 1;
-        final progress = (_dx.abs() / (_width * SwipeDecision.threshold)).clamp(0.0, 1.0);
+        final progress = _past ? 1.0 : (_dx.abs() / (_width * SwipeDecision.threshold)).clamp(0.0, 1.0);
         final right = _dx > 0;
+        final shown = _shownDx;
         return GestureDetector(
           onHorizontalDragStart: _onStart,
           onHorizontalDragUpdate: _onUpdate,
@@ -135,9 +149,9 @@ class _SwipeDecisionState extends State<SwipeDecision> with SingleTickerProvider
             _springBack(animate: true);
           },
           child: Transform.translate(
-            offset: Offset(_dx, 0),
+            offset: Offset(shown, 0),
             child: Transform.rotate(
-              angle: _dx / _width * 0.08,
+              angle: shown / _width * 0.08,
               // The feedback rides on the card, like a stamp on it.
               child: Stack(
                 children: [
