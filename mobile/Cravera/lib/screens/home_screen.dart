@@ -1710,10 +1710,23 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     final named = match?.matchedAddress;
     final near = named == null ? null : match?.matchedNear;
     final who = match?.matchedByGoogle == true ? 'Google' : 'Your phone';
+    // Google's logo must be on screen whenever its suggestions are. It is
+    // pinned in a strip under the list (above the keyboard), outside the
+    // scrolling part, so no scrolling can separate the two. Only with almost
+    // no room at all (a window barely taller than the keyboard) is it the
+    // first row of the list instead, so the strip can never crowd out the list.
+    final showsSuggestions = !_finding && !_notFound && match == null && _suggestions.isNotEmpty;
+    final room = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.viewPaddingOf(context).top;
+    final pinLogo = showsSuggestions && room >= 120;
     return SafeArea(
       child: Padding(
         // Above the keyboard.
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
           child: Column(
@@ -1818,13 +1831,14 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               ]
               // Google's suggestions for the words so far. Every word in a row
               // is Google's, and its logo says so (its terms ask for that).
-              // The logo comes first, right under the field, so it is on
-              // screen with the rows (the sheet scrolls to the field being typed in).
+              // (The logo is pinned under the list, see above; here only when
+              // there is no room to pin it.)
               else if (_suggestions.isNotEmpty) ...[
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 0)),
-                ),
+                if (!pinLogo)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(padding: EdgeInsets.only(left: 4), child: _GoogleMapsCredit(topPadding: 0)),
+                  ),
                 for (final s in _suggestions) _SuggestionRow(suggestion: s, onTap: () => _pick(s)),
               ]
               // The sheet has asked as often as it may: say what still works.
@@ -1855,6 +1869,15 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               ),
             ],
           ),
+        ),
+            ),
+            if (pinLogo)
+              const Padding(
+                key: Key('suggestions-credit'),
+                padding: EdgeInsets.fromLTRB(24, 4, 24, 8),
+                child: Align(alignment: Alignment.centerLeft, child: _GoogleMapsCredit(topPadding: 0)),
+              ),
+          ],
         ),
       ),
     );

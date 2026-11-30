@@ -284,19 +284,61 @@ void main() {
     expect(session.searchLocation?.label, 'Near you');
   });
 
-  testWidgets("Google's logo is above its suggestions, and inside the card of the match it made", (tester) async {
+  testWidgets("Google's logo stays on screen however the suggestions are scrolled, and is inside the card of the match it made", (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await _openSheet(tester);
+    // A short sideways phone at 2x text with the keyboard up: 568 x 320, 200 dp of keyboard.
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1136, 640);
+    tester.view.padding = const FakeViewPadding(top: 48);
+    tester.view.viewPadding = const FakeViewPadding(top: 48);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    tester.takeException(); // Home behind the sheet is not this test's subject
     await tester.enterText(_field, 'Exam');
     await _settle(tester);
-    final logo = find.bySemanticsLabel('Google Maps');
-    expect(tester.getRect(logo).bottom, lessThanOrEqualTo(tester.getRect(find.text('1 Example Street')).top), reason: 'first, right under the field');
-    expect(tester.getRect(logo).top, greaterThanOrEqualTo(tester.getRect(_field).bottom));
+    expect(tester.takeException(), isNull, reason: 'no overflow');
 
+    const keyboardTop = 320.0 - 200.0;
+    final logo = find.bySemanticsLabel('Google Maps');
+    final list = find.ancestor(of: _field, matching: find.byType(SingleChildScrollView)).first;
+    void expectLogoOnScreen(String when) {
+      expect(logo, findsOneWidget, reason: when);
+      final rect = tester.getRect(logo);
+      expect(rect.top, greaterThanOrEqualTo(24), reason: '$when: below the status bar');
+      expect(rect.bottom, lessThanOrEqualTo(keyboardTop), reason: '$when: above the keyboard');
+      expect(rect.top, greaterThanOrEqualTo(tester.getRect(list).bottom), reason: '$when: outside the part that scrolls');
+      expect(rect.height, greaterThan(8));
+    }
+
+    expectLogoOnScreen('at first');
+    // Scroll to the last suggestion: the field and the first rows leave the view, the logo does not.
+    await tester.ensureVisible(find.text('Example Slow Lane'));
+    await _settle(tester);
+    expect(find.text('Example Slow Lane').hitTestable(), findsOneWidget);
+    expect(tester.getRect(_field).bottom, lessThanOrEqualTo(tester.getRect(list).top + 1), reason: 'the test needs the field scrolled away');
+    expectLogoOnScreen('scrolled to the last suggestion');
+
+    // With no room at all to pin it, it is the first row of the list instead.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 480); // 240 dp of keyboard: 56 dp left
+    await _settle(tester);
+    tester.takeException();
+    expect(find.byKey(const Key('suggestions-credit')), findsNothing);
+    expect(find.descendant(of: list, matching: find.bySemanticsLabel('Google Maps')), findsOneWidget);
+
+    // A match Google made carries the logo inside its own card.
+    tester.view.viewInsets = FakeViewPadding.zero;
+    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    await _settle(tester);
+    await tester.ensureVisible(find.text('1 Example Street'));
     await tester.tap(find.text('1 Example Street'));
     await _settle(tester);
     final card = tester.getRect(find.ancestor(of: find.text('Google matched'), matching: find.byType(Glass)).first);
     final inCard = tester.getRect(_logoInCard('Google matched'));
     expect(card.expandToInclude(inCard), card, reason: 'the logo is part of the card that shows the address');
+    expect(find.byKey(const Key('suggestions-credit')), findsNothing);
   });
 
   testWidgets('"Find" before the pause ends asks the phone only: no suggestion request is sent or shown', (tester) async {
