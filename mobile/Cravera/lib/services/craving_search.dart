@@ -632,7 +632,10 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   bool get isFresh {
     final at = _searchedAt;
-    return (at == null || now.difference(at) <= freshFor) && !_shownHasClosed && !_listedAllClosed;
+    // Gone at the 15 minutes themselves, like a place at its closing moment:
+    // the screen's timer fires at that instant and must find them expired
+    // (it is not set again for a moment already reached).
+    return (at == null || now.difference(at) < freshFor) && !_shownHasClosed && !_listedAllClosed;
   }
 
   /// Every place the answer could list has closed since: nothing of it is

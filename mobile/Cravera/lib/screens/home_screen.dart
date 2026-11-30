@@ -1682,7 +1682,13 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
       child: AnimatedBuilder(
         animation: _shown,
         child: widget.child,
-        builder: (context, child) => Transform.translate(offset: Offset(0, 8 * (1 - _shown.value)), child: child),
+        // Not tappable (by touch or a screen reader) until it can be seen: a
+        // touch on what still looks like empty space must never open a place
+        // or send a search.
+        builder: (context, child) => IgnorePointer(
+          ignoring: _shown.value < 0.5,
+          child: Transform.translate(offset: Offset(0, 8 * (1 - _shown.value)), child: child),
+        ),
       ),
     );
   }

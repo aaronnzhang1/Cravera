@@ -613,6 +613,61 @@ void main() {
     expect(places.queries, ['ramen', 'ramen']);
   });
 
+  for (final matched in [true, false]) {
+    testWidgets('${matched ? 'a pick' : 'the closest-places list'} left open goes out of date at 15 minutes exactly, with no tap', (tester) async {
+      var now = DateTime(2026, 1, 1, 12);
+      final places = FakePlaces((_) => [_place('a', 'Test Noodle House')])..matched = matched;
+      final session = AppSession(
+        locationService: const _FoundLocation(),
+        search: CravingSearch(places: places, clock: () => now),
+      );
+      await tester.pumpWidget(MyApp(session: session));
+      await tester.pump();
+      await tester.tap(find.text('Continue as guest'));
+      await _settle(tester);
+      await _searchFor(tester, 'ramen');
+      expect(find.text('Test Noodle House'), findsOneWidget);
+      expect(session.search.status, matched ? SearchStatus.showing : SearchStatus.closest);
+
+      // Nothing is tapped and nothing else redraws Home: only its own timer.
+      final left = session.search.untilNextChange!;
+      now = now.add(left);
+      await tester.pump(left);
+      await tester.pump();
+      expect(session.search.status, SearchStatus.expired);
+      expect(find.text('These results are out of date.'), findsOneWidget);
+      expect(find.text('Test Noodle House'), findsNothing, reason: 'no place stays on screen as open');
+      expect(places.detailRequests, hasLength(matched ? 1 : 0));
+    });
+  }
+
+  testWidgets('a row that has not appeared yet cannot be tapped: no place opens and no search is sent (TASK-UI-5)', (tester) async {
+    final gate = Completer<List<Restaurant>>();
+    final places = FakePlaces((_) => gate.future)..matched = false;
+    final session = await _homeWith(tester, places);
+    await _searchFor(tester, 'omakase');
+    gate.complete([_place('a', 'Test Noodle House')]);
+    // The answer arrives; no time passes, so every piece is still invisible.
+    await tester.pump();
+    await tester.pump();
+    expect(session.search.status, SearchStatus.closest);
+    for (final label in ['Test Noodle House', 'Surprise me']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pump();
+      await tester.tap(find.text(label), warnIfMissed: false);
+      await tester.pump();
+    }
+    expect(session.search.status, SearchStatus.closest, reason: 'the place did not open');
+    expect(places.detailRequests, isEmpty);
+    expect(places.queries, ['omakase'], reason: 'no refine was sent');
+
+    await _settle(tester); // now they are on screen
+    await _tapVisible(tester, find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(session.search.status, SearchStatus.showing);
+    expect(places.detailRequests, ['a']);
+  });
+
   testWidgets('a pick that goes stale on a redraw brings the nav bar back with the out-of-date screen', (tester) async {
     var now = DateTime(2026, 1, 1, 12);
     final session = AppSession(

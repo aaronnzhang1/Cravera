@@ -37,7 +37,6 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Guest Profile shows a red "Sign Out"; the nav bar's active tab differs only by colour. PR B.
 - At 2x text, the faint drifting cards pass behind some text.
 - The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
-- A card left open past the 15-minute window stays visible until a redraw (Yes/No/resume re-check it). #53 added a wake timer on Home: test it in PR B, then remove this item or fix it.
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.
 - The typed place is the phone's first geocoder match, never shown (the chip repeats the typed words). PR C shows the matched address; TASK-009a adds Google's suggestions.

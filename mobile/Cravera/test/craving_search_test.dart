@@ -434,10 +434,13 @@ void main() {
     final search = CravingSearch(places: places, clock: () => now);
     await search.start('ramen', here);
 
-    now = now.add(const Duration(minutes: 15));
-    expect(search.checkFresh(), isTrue, reason: 'exactly 15 minutes is still fresh');
+    now = now.add(const Duration(minutes: 14, seconds: 59));
+    expect(search.checkFresh(), isTrue, reason: 'a second short of 15 minutes is still fresh');
+    expect(search.untilNextChange, const Duration(seconds: 1), reason: 'the screen wakes at the 15 minutes');
 
+    // At the 15 minutes themselves they are gone: a timer set for that moment finds them expired.
     now = now.add(const Duration(seconds: 1));
+    expect(search.isFresh, isFalse);
     search.next();
     expect(search.status, SearchStatus.expired, reason: 'No checks the age first');
     expect(search.current, isNull);
