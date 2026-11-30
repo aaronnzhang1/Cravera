@@ -35,11 +35,13 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 - `profiles` (#35, round 3) and `saved_places` notes (TASK-004 part 1, round 4): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
+- Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` too; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 
 ## App and UI (TASK-UI-5 part 2; each item's PR or reason is in [the plan](plans/v0.4-execution.md), step 3)
 
 - The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
+- Keyboard: Tab forward does not scroll a page up to a link that is above the view (Flutter reveals downward on Tab, upward on Shift+Tab), so focus can land out of sight on the scrolled card (#57).
 - Unverified: some first picks showed the placeholder instead of a photo (Berkeley ramen, Perbacco). Watch for it during live checks; chasing it costs paid photo calls.
 - The typed place is the phone's first geocoder match, never shown (the chip repeats the typed words). PR C shows the matched address; TASK-009a adds Google's suggestions.
 - "kangaroo steak" (San Francisco) makes the live server answer `matched: false` with places: use it to see the closest-places chat. The places it lists (bars, a sandwich chain) show how weak "closest" is today: part of the search work below.
