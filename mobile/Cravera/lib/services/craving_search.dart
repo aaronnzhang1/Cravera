@@ -490,9 +490,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       // Hours only with the server's clock to judge them by: without it (an
       // older server) the card claims nothing about closing, as before hours.
       final timed = answer.serverTime != null;
+      // Our own server over HTTPS: trusted however far the phone's date is off.
+      _serverTime = answer.serverTime;
+      _sentAt = sentAt;
+      _sentPhone = sentPhone;
       final results = [
         for (final r in answer.results)
-          if (!exclude.contains(r.placeId) && beats(r, than)) timed ? r : r.withoutHours(),
+          // A place that closed on the way here is never shown or loaded.
+          if (!exclude.contains(r.placeId) && beats(r, than) && !(timed && _hasClosed(r))) timed ? r : r.withoutHours(),
       ];
       // For Cheaper / Closer only a server that compared with the card is
       // believed (an older one ignores `than`).
@@ -510,11 +515,6 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
       _closestOnly = !answer.matched;
       _results = List.unmodifiable(results);
       _intent = answer.intent;
-      final serverTime = answer.serverTime;
-      // Our own server over HTTPS: trusted however far the phone's date is off.
-      _serverTime = serverTime;
-      _sentAt = sentAt;
-      _sentPhone = sentPhone;
       _searchedAt = now;
       _status = results.isEmpty ? SearchStatus.exhausted : SearchStatus.showing;
       _markShown();
@@ -554,8 +554,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     _rejections++;
     final id = _results[_index].placeId;
     if (!_rejected.contains(id)) _rejected.add(id);
-    if (_index + 1 < _results.length) {
-      _index++;
+    // The next place still open; one that closed since the search is
+    // skipped before it is shown or its details are loaded.
+    var next = _index + 1;
+    while (next < _results.length && _hasClosed(_results[next])) {
+      next++;
+    }
+    if (next < _results.length) {
+      _index = next;
       _markShown();
     } else {
       _status = SearchStatus.exhausted;
@@ -578,9 +584,11 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
 
   /// Google's closing time for the place on screen has passed: it is no
   /// longer open now, whatever the search's age.
-  bool get _shownHasClosed {
-    if (_status != SearchStatus.showing) return false;
-    final closes = _results[_index].closesAt;
+  bool get _shownHasClosed => _status == SearchStatus.showing && _hasClosed(_results[_index]);
+
+  /// Google's closing time for [r] has passed (by [now]).
+  bool _hasClosed(Restaurant r) {
+    final closes = r.closesAt;
     return closes != null && !now.isBefore(closes);
   }
 

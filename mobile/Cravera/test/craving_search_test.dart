@@ -467,6 +467,36 @@ void main() {
     expect(search.now, phone);
   });
 
+  test("Not this skips a place that has closed since the search: no details for it, no new search", () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    var phone = server;
+    Restaurant at(String id, Duration open) =>
+        Restaurant(placeId: id, name: 'Test Place $id', latitude: 10.001, longitude: 20.001, closesAt: server.add(open));
+    final places = FakePlaces((_) => [at('a', const Duration(hours: 2)), at('b', const Duration(minutes: 5)), at('c', const Duration(hours: 2))])
+      ..serverClock = (() => server)
+      ..detailsAnswer = (_) => null;
+    final search = CravingSearch(places: places, clock: () => phone, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.current?.placeId, 'a');
+    phone = phone.add(const Duration(minutes: 6)); // b closed meanwhile
+    search.next();
+    expect(search.current?.placeId, 'c');
+    expect(places.detailRequests, isNot(contains('b')));
+    expect(places.queries, ['ramen'], reason: 'no new search');
+  });
+
+  test('a place closed on the way to the app is never shown', () async {
+    final server = DateTime.utc(2026, 1, 1, 20);
+    final places = FakePlaces((_) => [
+          Restaurant(placeId: 'gone', name: 'Test Place gone', latitude: 10.001, longitude: 20.001, closesAt: server),
+          place('b'),
+        ])
+      ..serverClock = () => server;
+    final search = CravingSearch(places: places, clock: () => server, elapsed: () => Duration.zero);
+    await search.start('ramen', here);
+    expect(search.current?.placeId, 'b');
+  });
+
   test('the next change is "closes soon", then closing, then the 15 minutes', () async {
     final now = DateTime.utc(2026, 1, 1, 20);
     final closes = now.add(const Duration(hours: 1));
