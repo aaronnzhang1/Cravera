@@ -329,13 +329,25 @@ void main() {
       expect(tester.getRect(card).expandToInclude(shown), tester.getRect(card), reason: 'and whole, inside the card');
       expect(credit.hitTestable(), findsOneWidget);
 
-      // With the keyboard up the toolbar steps aside, like the chips and buttons.
-      tester.view.viewInsets = const FakeViewPadding(bottom: 400); // 200 pt keyboard
+      // Turned sideways there is no room to keep a toolbar fixed: it becomes
+      // the card's first row, the card keeps all the room above the footer,
+      // and where the guest had scrolled to is kept.
+      tester.view.physicalSize = const Size(1136, 640); // 568 x 320
       await _settle(tester);
-      expect(find.text('New craving'), findsNothing);
       expect(tester.takeException(), isNull, reason: 'no overflow');
-      tester.view.viewInsets = FakeViewPadding.zero;
+      expect(find.descendant(of: card, matching: toolbar), findsOneWidget, reason: 'the toolbar is part of the card');
+      expect(tester.state<ScrollableState>(card).position, same(position), reason: 'the same card, not a new one');
+      expect(position.pixels, greaterThan(0), reason: 'still scrolled');
+      expect(tester.getRect(card).top, 0, reason: 'the card starts at the top of the window');
+      expect(tester.getRect(card).height, greaterThanOrEqualTo(80), reason: 'the card keeps room to be read and swiped');
+      position.jumpTo(0);
       await _settle(tester);
+      for (final control in controls) {
+        expect(control.hitTestable(), findsOneWidget, reason: 'at the top of the card');
+      }
+      tester.view.physicalSize = const Size(640, 1136);
+      await _settle(tester);
+      expectToolbarAboveCard('upright again');
 
       await tester.tap(find.text('New craving'));
       await _settle(tester);

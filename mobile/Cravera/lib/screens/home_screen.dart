@@ -879,6 +879,10 @@ class _PickView extends StatelessWidget {
     required this.narrowDown,
   });
 
+  /// The toolbar is fixed above the card when the space above the footer is
+  /// at least this tall (dp); in less, it scrolls with the card.
+  static const pinToolbarFrom = 320.0;
+
   /// One-tap refines: label, and the words sent to the server with the
   /// current intent (TASK-002), so each one changes the search.
   static const refines = [('Cheaper', 'cheaper'), ('Closer', 'closer'), ('Something else', 'something different')];
@@ -900,112 +904,127 @@ class _PickView extends StatelessWidget {
         // so it fits above the keyboard even on a short or sideways phone.
         // Read the keyboard from the view: Scaffold hides it from the body's MediaQuery.
         final typing = View.of(context).viewInsets.bottom > 0;
+        final toolbar = _CardToolbar(
+          leading: TextButton.icon(
+            onPressed: onNewCraving,
+            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            label: const Text('New craving'),
+            style: TextButton.styleFrom(
+              backgroundColor: AppColors.background,
+              foregroundColor: AppColors.textPrimary,
+              side: const BorderSide(color: AppColors.glassEdge),
+              minimumSize: const Size(48, 44),
+            ),
+          ),
+          trailing: _RoundIcon(
+            icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
+            color: saved ? AppColors.accent : AppColors.textPrimary,
+            tooltip: saved ? 'Remove bookmark' : 'Bookmark',
+            onPressed: () => _toggleSaved(context, session, restaurant),
+          ),
+        );
         return Column(
           children: [
-            // "New craving" and the bookmark sit in a fixed toolbar above the
-            // card, so they stay in reach however far the card is scrolled
-            // (TASK-UI-5) and nothing ever lies over the card. Hidden while
-            // typing, like the chips and buttons below, so "Narrow it down"
-            // still fits above the keyboard on a short phone.
-            if (!typing)
-              _CardToolbar(
-                leading: TextButton.icon(
-                  onPressed: onNewCraving,
-                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                  label: const Text('New craving'),
-                  style: TextButton.styleFrom(
-                    backgroundColor: AppColors.background,
-                    foregroundColor: AppColors.textPrimary,
-                    side: const BorderSide(color: AppColors.glassEdge),
-                    minimumSize: const Size(48, 44),
-                  ),
-                ),
-                trailing: _RoundIcon(
-                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
-                  color: saved ? AppColors.accent : AppColors.textPrimary,
-                  tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-                  onPressed: () => _toggleSaved(context, session, restaurant),
-                ),
-              ),
-            // Swipe the card: right is "Let's go", left is "Not this" (the
-            // buttons below do the same). Clipped so a tilted card never
-            // covers the toolbar or the footer.
+            // "New craving" and the bookmark sit in a toolbar above the card,
+            // never over it. With room (any upright phone) the toolbar is
+            // fixed, so they stay in reach however far the card is scrolled
+            // (TASK-UI-5). In a short space (a sideways phone, a small
+            // window, the keyboard up) the card needs the room more: the
+            // toolbar is then the card's first row and scrolls with it.
             Expanded(
-              child: ClipRect(
-                child: SwipeDecision(
-                  key: ValueKey('swipe-${restaurant.placeId}'),
-                  onLeft: onNo,
-                  onRight: onYes,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _PhotoArea(
-                          key: ValueKey(restaurant.placeId),
-                          height: photoHeight,
-                          restaurant: restaurant,
-                          photo: photo,
-                          search: session.search,
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (session.search.closestOnly) ...[
-                                _ClosestOnlyNote(comparedTo: session.search.comparedTo),
-                                const SizedBox(height: 12),
-                              ],
-                              Text(
-                                restaurant.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.headlineMedium,
-                              ),
-                              const SizedBox(height: 10),
-                              // At a glance: rating, kind, price, distance as tidy pills.
-                              _FactPills(restaurant: restaurant),
-                              const SizedBox(height: 8),
-                              _HoursRow(restaurant: restaurant),
-                              if (hasAddress) ...[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
-                                    const SizedBox(width: 4),
-                                    Expanded(
-                                      child: Text(
-                                        restaurant.address!.trim(),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: text.bodySmall?.copyWith(color: AppColors.textMuted),
-                                      ),
+              child: LayoutBuilder(
+                builder: (context, room) {
+                  final pinned = room.maxHeight >= pinToolbarFrom;
+                  return Column(
+                    children: [
+                      // The same slots either way, so the card keeps its
+                      // scroll position and photo when this switches.
+                      pinned ? toolbar : const SizedBox.shrink(),
+                      // Swipe the card: right is "Let's go", left is "Not this" (the
+                      // buttons below do the same). Clipped so a tilted card never
+                      // covers the toolbar or the footer.
+                      Expanded(
+                        child: ClipRect(
+                          child: SwipeDecision(
+                            key: ValueKey('swipe-${restaurant.placeId}'),
+                            onLeft: onNo,
+                            onRight: onYes,
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  pinned ? const SizedBox.shrink() : toolbar,
+                                  _PhotoArea(
+                                    key: ValueKey(restaurant.placeId),
+                                    height: photoHeight,
+                                    restaurant: restaurant,
+                                    photo: photo,
+                                    search: session.search,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        if (session.search.closestOnly) ...[
+                                          _ClosestOnlyNote(comparedTo: session.search.comparedTo),
+                                          const SizedBox(height: 12),
+                                        ],
+                                        Text(
+                                          restaurant.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: text.headlineMedium,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        // At a glance: rating, kind, price, distance as tidy pills.
+                                        _FactPills(restaurant: restaurant),
+                                        const SizedBox(height: 8),
+                                        _HoursRow(restaurant: restaurant),
+                                        if (hasAddress) ...[
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.place_outlined, size: 16, color: AppColors.textMuted),
+                                              const SizedBox(width: 4),
+                                              Expanded(
+                                                child: Text(
+                                                  restaurant.address!.trim(),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                        // Why this pick: facts the server checked for this craving
+                                        // (ADR 0005), else the Places-only reasons from search.
+                                        if (why.isNotEmpty) ...[
+                                          const SizedBox(height: 14),
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 8,
+                                            children: [for (final w in why) _WhyChip(label: w)],
+                                          ),
+                                        ],
+                                        // TASK-UI-4: Cravera's take and more, loaded as the place shows.
+                                        PlaceDetailsSection(search: session.search, restaurant: restaurant),
+                                        // Places data shown outside a Google map needs this credit
+                                        // (the official logo, unmodified), at the end of the card.
+                                        const _GoogleMapsCredit(),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ],
-                              // Why this pick: facts the server checked for this craving
-                              // (ADR 0005), else the Places-only reasons from search.
-                              if (why.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [for (final w in why) _WhyChip(label: w)],
-                                ),
-                              ],
-                              // TASK-UI-4: Cravera's take and more, loaded as the place shows.
-                              PlaceDetailsSection(search: session.search, restaurant: restaurant),
-                              // Places data shown outside a Google map needs this credit
-                              // (the official logo, unmodified), at the end of the card.
-                              const _GoogleMapsCredit(),
-                            ],
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
             // Refine chips and Not this / Let's go stay on screen and in thumb reach,
@@ -1761,9 +1780,10 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
-/// The pick's fixed toolbar: "New craving" on the left, the bookmark on the
-/// right. It sits above the card, outside its scroll view, so nothing lies
-/// over the card: no text, link or focused control can end up behind it.
+/// The pick's toolbar: "New craving" on the left, the bookmark on the right.
+/// It sits above the card (fixed, outside its scroll view) or is the card's
+/// first row; either way nothing lies over the card, so no text, link or
+/// focused control can end up behind it.
 class _CardToolbar extends StatelessWidget {
   final Widget leading;
   final Widget trailing;
