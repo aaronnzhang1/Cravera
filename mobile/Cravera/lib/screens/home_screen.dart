@@ -444,14 +444,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final canRetry = expired || (failed && search.error != PlacesSearchError.rejected);
     // Out of matches (none, or all rejected): the concierge suggests ways on.
     final canRefine = !canRetry && !failed;
-    // Each is one refine of this search: the words are sent as typed text would be.
-    const similar = (Icons.auto_awesome_rounded, 'Something similar', 'Search for food like this', 'something similar');
+    // Each is one refine of this search: the words are sent as typed text would
+    // be, so a hint says what is asked for, never what the answer will be.
+    const similar = (Icons.auto_awesome_rounded, 'Something similar', 'Ask for food like this', 'something similar');
     const surprise = (Icons.shuffle_rounded, 'Surprise me', 'Let Cravera choose', 'surprise me');
     final suggestions = search.foundNothing || closest.isNotEmpty
-        ? const [similar, (Icons.restaurant_menu_rounded, 'Any cuisine', 'Search again without the cuisine', 'any cuisine'), surprise]
+        ? const [similar, (Icons.restaurant_menu_rounded, 'Any cuisine', 'Ask for any kind of food', 'any cuisine'), surprise]
         : const [
-            (Icons.savings_outlined, 'Cheaper', 'Search for lower prices', 'cheaper'),
-            (Icons.swap_horiz_rounded, 'Something different', 'Search for another kind of food', 'something different'),
+            (Icons.savings_outlined, 'Cheaper', 'Ask for lower prices', 'cheaper'),
+            (Icons.swap_horiz_rounded, 'Something different', 'Ask for another kind of food', 'something different'),
             surprise,
           ];
     // The answer arrives piece by piece, once per search.
