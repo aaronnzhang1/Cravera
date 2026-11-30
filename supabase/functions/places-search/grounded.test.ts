@@ -438,7 +438,7 @@ test("names to leave out are dropped in code, whatever Gemini judges", async () 
 
 // --- TASK-007: the nearest place that fits ---
 
-const fastFood = { textQuery: "fast food", includedType: null, priceLevels: [], distance: "any", wants: ["late-night"], avoids: [], broad: true };
+const fastFood = { textQuery: "fast food", includedType: "fast_food_restaurant", priceLevels: [], distance: "any", wants: ["late-night"], avoids: [] };
 /** A place this far north of `here` (about 111 m per 0.001°). */
 const at = (id: string, northDeg: number, extra: Record<string, unknown> = {}) =>
   place(id, { location: { latitude: 37.0 + northDeg, longitude: -122.0 }, ...extra });
@@ -456,63 +456,30 @@ test("code orders what the judge kept: strong first, nearest first, whatever ord
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["near", "mid", "far", "partial-nearest"]);
 });
 
-test("the judge isn't told how to rank: broad and sort stay out of its input", async () => {
+test("the judge isn't told how to rank: sort stays out of its input", async () => {
   const g = fakeGoogle([places(...many(THIN_RESULTS))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
   await handle(search({ ...fastFood, sort: "rating" }), env, g.fn);
   const judged = JSON.parse(String(g.geminiCalls()[0].body.input)).intent;
-  assert.equal(judged.broad, undefined);
   assert.equal(judged.sort, undefined);
   assert.equal(judged.textQuery, "fast food");
 });
 
-test("a broad craving asks Places for the nearest; open-now, restaurants and the box stay set", async () => {
-  const broad = fakeGoogle([places(...many(THIN_RESULTS))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
-  await handle(search(fastFood), env, broad.fn);
-  const body = broad.placesCalls()[0].body;
-  assert.equal(body.rankPreference, "DISTANCE");
-  assert.equal(body.openNow, true);
-  assert.equal(body.includedType, "restaurant");
-  assert.equal(body.strictTypeFiltering, true);
-  assert.ok(body.locationRestriction, "still inside the box around the guest");
-  assert.equal(broad.placesCalls().length, 1, "no extra Places call");
-
-  // A specific ask keeps Google's relevance order, even if "broad" is sent with it.
-  for (const intent of [omakase, { ...omakase, broad: true }, { ...fastFood, broad: "yes" }]) {
-    const g = fakeGoogle([places(...many(THIN_RESULTS))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
-    await handle(search(intent), env, g.fn);
-    assert.equal(g.placesCalls()[0].body.rankPreference, undefined, JSON.stringify(intent));
-  }
-});
-
-test("a broad intent with an injection can't widen the search or change the answer's shape", async () => {
+test("a crafted intent can change at most the order: open-now, the box, Google's ranking and the answer's shape stay", async () => {
   const g = fakeGoogle([places(...many(THIN_RESULTS))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
-  const injected = { ...fastFood, openNow: false, radiusMeters: 1e9, rankPreference: "RELEVANCE", locationBias: { circle: { radius: 50000 } }, sort: "anything" };
+  const injected = { ...fastFood, broad: true, openNow: false, radiusMeters: 1e9, rankPreference: "DISTANCE", locationBias: { circle: { radius: 50000 } }, sort: "anything" };
   const res = await handle(search(injected, { radiusMeters: 1e9 }), env, g.fn);
   const sent = g.placesCalls()[0].body;
   assert.equal(sent.openNow, true);
-  assert.equal(sent.rankPreference, "DISTANCE");
+  assert.equal(sent.includedType, "restaurant");
+  assert.equal(sent.rankPreference, undefined, "Google's own relevance order");
   assert.equal(sent.locationBias, undefined);
   const { low, high } = (sent.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } }).rectangle;
   assert.ok(high.latitude - low.latitude < 0.5, "the box stays inside the radius cap");
+  assert.equal(g.placesCalls().length, 1, "no extra Places call");
   const answer = await res.json();
   assert.equal(answer.intent.sort, undefined, "an unknown sort is dropped");
+  assert.equal(answer.intent.broad, undefined);
   assert.equal(answer.intent.openNow, undefined);
-});
-
-test("a broad craving never makes the extra search: one Places call even when the page is thin", async () => {
-  const g = fakeGoogle(
-    [places(place("a"))],
-    [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
-  );
-  const body = await (await handle(search({ ...fastFood, altQueries: ["burgers and fries"] }), env, g.fn)).json();
-  const calls = g.placesCalls();
-  assert.equal(calls.length, 1, "distance ranking can't change how many calls a search makes");
-  assert.equal(calls[0].body.rankPreference, "DISTANCE");
-  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["a"]);
-  // The same thin page for a specific craving still gets its extra search.
-  const specific = fakeGoogle([places(place("a")), places(place("b"))], [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })]);
-  await handle(search(omakase), env, specific.fn);
-  assert.equal(specific.placesCalls().length, 2);
 });
 
 test("places code can't tell apart keep Google's order, whatever order Gemini sent", async () => {

@@ -251,19 +251,6 @@ test("fallback Cheaper steps below the lowest previous price", () => {
   assert.deepEqual(fallbackRefine({ ...base, priceLevels: [1] }, input).priceLevels, [1]);
 });
 
-test("a refine that falls back drops broad when the words change, and keeps it for Cheaper / Closer (TASK-007)", async () => {
-  const input = { query: "omakase", latitude: 0, longitude: 0, radiusMeters: 5000, localHour: null, previousIntent: null, excludePlaceIds: [] };
-  const fastFood = { ...gymIntent, textQuery: "fast food", priceLevels: [] as number[], broad: true as const };
-  assert.equal(fallbackRefine(fastFood, input)?.broad, undefined, "new words Gemini didn't read may name a dish");
-  assert.equal(fallbackRefine(fastFood, { ...input, query: "cheaper" })?.broad, true);
-  assert.equal(fallbackRefine(fastFood, { ...input, query: "closer" })?.broad, true);
-  // Through the handler, with Gemini down: Google gets relevance order for "fast food omakase".
-  const g = fakeGoogle([new Response(JSON.stringify({ places: [] }))], [new Error("offline")]);
-  await handle(request({ query: "omakase", previousIntent: fastFood, ...here }), env, g.fn);
-  assert.equal(g.placesCalls()[0].body.textQuery, "fast food omakase");
-  assert.equal(g.placesCalls()[0].body.rankPreference, undefined);
-});
-
 test("a refine that falls back keeps the previous filters", async () => {
   // Two empty answers: the price-filtered search, then the relaxed retry.
   const empty = () => new Response(JSON.stringify({ places: [] }));
@@ -513,19 +500,10 @@ test("if curation fails (e.g. Gemini 503), the wanted price still steers the ord
   assert.deepEqual(results.map((r: { placeId: string }) => r.placeId), ["cheap1", "cheap2", "unknown", "pricey"]);
 });
 
-test("intent: broad and sort (TASK-007) are validated and left out when they don't apply", () => {
-  assert.equal(validateIntent({ textQuery: "fast food", broad: true })?.broad, true);
-  assert.equal(validateIntent({ textQuery: "fast food", broad: "true" })?.broad, undefined, "only the boolean true");
-  assert.equal(validateIntent({ textQuery: "omakase sushi", broad: true, dishes: ["omakase"] })?.broad, undefined, "a named dish is not broad");
-  assert.equal(validateIntent({ textQuery: "Taiwanese food", broad: true, includedType: "chinese_restaurant" })?.broad, undefined, "a named cuisine is not broad");
-  // A kind of meal is not a cuisine: Gemini's live answer for "late night open fast food" (2026-11-30).
-  for (const includedType of ["fast_food_restaurant", "breakfast_restaurant", "brunch_restaurant"]) {
-    assert.equal(validateIntent({ textQuery: "fast food", broad: true, includedType })?.broad, true, includedType);
-  }
-  assert.equal(validateIntent({ textQuery: "hot chicken", broad: true, reference: "Dave's Hot Chicken" })?.broad, undefined, "a named place is not broad");
+test("intent: sort (TASK-007) is validated and left out when it doesn't apply; there is no way to ask Google for another ranking", () => {
   assert.equal(validateIntent({ textQuery: "sushi", sort: "rating" })?.sort, "rating");
   for (const sort of ["price", "distance", "RATING", 1, true]) assert.equal(validateIntent({ textQuery: "sushi", sort })?.sort, undefined, String(sort));
-  const plain = validateIntent({ textQuery: "tacos", broad: false }) as Record<string, unknown>;
+  const plain = validateIntent({ textQuery: "fast food", broad: true, rankPreference: "DISTANCE" }) as Record<string, unknown>;
   assert.deepEqual(Object.keys(plain).sort(), ["avoids", "distance", "includedType", "priceLevels", "textQuery", "wants"]);
 });
 

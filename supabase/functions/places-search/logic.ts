@@ -278,10 +278,6 @@ export function buildRequestBody(input: SearchInput, intent: Intent = fallbackIn
   return {
     textQuery: intent.textQuery,
     ...(withPrice && intent.priceLevels.length > 0 ? { priceLevels: intent.priceLevels.map((l) => PRICE_NAMES[l]) } : {}),
-    // A broad craving (TASK-007): Google's relevance order can leave the
-    // nearest open places out of its 20, so ask for the nearest instead.
-    // Same call, same field mask, so the same price.
-    ...(intent.broad ? { rankPreference: "DISTANCE" } : {}),
     includedType: "restaurant",
     // Without this, Google may skip the type filter (e.g. for an address query).
     strictTypeFiltering: true,
@@ -752,9 +748,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const altQuery = understood ? intent.altQueries?.[0] : undefined;
   // Not for Cheaper / Closer: their narrower search is thin by design, and it
   // must not cost more calls than the search it narrows.
-  // Not for a broad craving (TASK-007): Google's nearest 20 are its answer,
-  // and ranking by distance must never change how many calls a search makes.
-  const wantsAlt = Boolean(altQuery) && !intent.broad && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
+  const wantsAlt = Boolean(altQuery) && price !== "relaxed" && relativeTo === null && answer.results.length + answer.justClosed < THIN_RESULTS;
   // Needed but no time left: counts as failed below (the search is incomplete).
   if (wantsAlt && left() < MIN_ALT_SEARCH_MS) alt = "no-time";
   if (wantsAlt && altQuery && alt === "none") {
@@ -987,10 +981,8 @@ export function fallbackRefine(previous: Intent, input: SearchInput): Intent | n
   // "Try again" (null) rather than keep or drop the exclusion (TASK-006).
   if ((previous.excludeNames ?? []).length > 0) return null;
   // The previous craving's other search texts no longer describe this
-  // search, so they are dropped; so is "broad" (TASK-007): unread words may
-  // name a dish ("fast food", then "omakase"), which ranking by distance
-  // could push out of Google's 20.
-  const { altQueries: _stale, broad: _broad, ...kept } = previous;
+  // search, so they are dropped.
+  const { altQueries: _stale, ...kept } = previous;
   return { ...kept, textQuery: fallbackText(input) };
 }
 
