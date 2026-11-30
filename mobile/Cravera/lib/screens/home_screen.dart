@@ -2057,6 +2057,7 @@ class _HoursRow extends StatelessWidget {
       closesAt: r.closesAt,
       utcOffsetMinutes: r.utcOffsetMinutes,
       today: r.hoursToday,
+      searchedAt: AppSessionScope.of(context).search.searchedAt,
       use24h: MediaQuery.alwaysUse24HourFormatOf(context),
     );
     if (line == null) return const SizedBox.shrink();

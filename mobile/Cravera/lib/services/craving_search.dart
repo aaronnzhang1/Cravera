@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../core/opening_hours.dart' show closesSoonWithin;
+import '../core/opening_hours.dart' show closesSoonWithin, nextPlaceMidnight;
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
@@ -525,6 +525,9 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
   /// [freshFor]. Call before showing or acting on a result.
   /// Whether the results are still within [freshFor]. Doesn't change state,
   /// so a screen can read it while building.
+  /// When the results on screen were found (null before any).
+  DateTime? get searchedAt => _searchedAt;
+
   bool get isFresh {
     final at = _searchedAt;
     return (at == null || _now().difference(at) <= freshFor) && !_shownHasClosed;
@@ -545,8 +548,14 @@ class CravingSearch extends ChangeNotifier implements PlacePageMedia {
     final at = _searchedAt;
     if (at == null || (_status != SearchStatus.showing && _status != SearchStatus.exhausted)) return null;
     final now = _now();
-    final closes = _status == SearchStatus.showing ? _results[_index].closesAt : null;
-    final moments = [at.add(freshFor), if (closes != null) ...[closes.subtract(closesSoonWithin), closes]];
+    final shown = _status == SearchStatus.showing ? _results[_index] : null;
+    final closes = shown?.closesAt;
+    final moments = [
+      at.add(freshFor),
+      if (closes != null) ...[closes.subtract(closesSoonWithin), closes],
+      // Google's "today" line stops being today at the place's midnight.
+      if (shown?.hoursToday != null) nextPlaceMidnight(at, shown!.utcOffsetMinutes),
+    ];
     DateTime? next;
     for (final m in moments) {
       if (m.isAfter(now) && (next == null || m.isBefore(next))) next = m;

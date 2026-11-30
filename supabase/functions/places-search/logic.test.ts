@@ -336,6 +336,14 @@ test("hours: anything malformed, past, too far ahead or too long is left out", (
   assert.equal(hoursOf(bad[2], now).utcOffsetMinutes, null);
 });
 
+test("a place whose own closing time has passed is left out, though Google said open", () => {
+  const now = Date.now();
+  const closed = place({ id: "closed", currentOpeningHours: { openNow: true, nextCloseTime: new Date(now - 1000).toISOString() } });
+  const open = place({ id: "open", currentOpeningHours: { openNow: true, nextCloseTime: new Date(now + 60_000).toISOString() } });
+  const unknown = place({ id: "unknown", currentOpeningHours: { openNow: true } });
+  assert.deepEqual(mapPlaces({ places: [closed, open, unknown] }, input, now).map((r) => r.placeId), ["open", "unknown"]);
+});
+
 test("hours: the field mask asks for them, and they reach the card data", () => {
   for (const f of ["places.currentOpeningHours.nextCloseTime", "places.currentOpeningHours.weekdayDescriptions", "places.utcOffsetMinutes"]) {
     assert.ok(FIELD_MASK.split(",").includes(f), f);

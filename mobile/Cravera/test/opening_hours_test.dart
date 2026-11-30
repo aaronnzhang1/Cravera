@@ -39,4 +39,27 @@ void main() {
     // Half-hour offsets (India, UTC+5:30) land on the right local time.
     expect(formatClock(DateTime.utc(2026, 6, 1, 16, 30), utcOffsetMinutes: 330), '10 PM');
   });
+
+  test('a closing time on a later day says so', () {
+    // 20:00 UTC = 13:00 at UTC-7 on Monday 1 June.
+    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 2, 9), utcOffsetMinutes: -420)?.label, 'Open until 2 AM tomorrow');
+    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 3, 9), utcOffsetMinutes: -420)?.label, 'Open until Wed 2 AM');
+    expect(hoursLine(now: now, closesAt: DateTime.utc(2026, 6, 2, 6), utcOffsetMinutes: -420)?.label, 'Open until 11 PM', reason: 'same day at the place');
+  });
+
+  test("after the place's midnight, the searched day's hours are no longer 'today'", () {
+    final searched = DateTime.utc(2026, 6, 2, 6, 50); // 23:50 at UTC-7
+    final closes = DateTime.utc(2026, 6, 2, 9); // 02:00 next day
+    final before = hoursLine(now: DateTime.utc(2026, 6, 2, 6, 55), closesAt: closes, utcOffsetMinutes: -420, today: '11:00 AM – 2:00 AM', searchedAt: searched);
+    expect(before?.today, '11:00 AM – 2:00 AM');
+    expect(before?.label, 'Open until 2 AM tomorrow');
+    final after = hoursLine(now: DateTime.utc(2026, 6, 2, 7, 1), closesAt: closes, utcOffsetMinutes: -420, today: '11:00 AM – 2:00 AM', searchedAt: searched);
+    expect(after?.today, isNull);
+    expect(after?.label, 'Open until 2 AM');
+  });
+
+  test("the next midnight at the place", () {
+    expect(nextPlaceMidnight(DateTime.utc(2026, 6, 2, 6, 50), -420), DateTime.utc(2026, 6, 2, 7));
+    expect(nextPlaceMidnight(DateTime.utc(2026, 6, 1, 16, 30), 330), DateTime.utc(2026, 6, 1, 18, 30), reason: 'India, UTC+5:30');
+  });
 }

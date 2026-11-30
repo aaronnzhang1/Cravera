@@ -326,6 +326,9 @@ export function mapPlaces(data: unknown, input: SearchInput, now = Date.now()): 
     const lng = p?.location?.longitude;
     if (!id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
     if (p?.currentOpeningHours?.openNow !== true) continue;
+    // Google said open, but its own closing time has already passed: closed.
+    const closing = typeof p.currentOpeningHours.nextCloseTime === "string" ? Date.parse(p.currentOpeningHours.nextCloseTime) : NaN;
+    if (Number.isFinite(closing) && closing <= now) continue;
     if (!isRestaurant(p?.types)) continue;
     const distance = distanceMeters(input.latitude, input.longitude, lat, lng);
     if (distance > input.radiusMeters) continue;
