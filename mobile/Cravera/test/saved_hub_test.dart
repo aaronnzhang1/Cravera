@@ -322,6 +322,41 @@ void ratingTests() {
     await pumpEventQueue();
     expect(hub.items, isEmpty);
   });
+
+  test('a place removed and saved again elsewhere is a new row: a change made against the old one changes nothing', () async {
+    final (hub, service) = await hubWith(const []);
+    expect(await hub.add('p1'), SavedOutcome.ok);
+    final first = hub.items.single;
+    expect((first.rowId, first.revision), ('fake-row-1', 0), reason: 'the bookmark knows its stored row at once');
+
+    // Another phone removes it and saves it again: a new row, at revision 0 again.
+    service.rows.clear();
+    await service.add('p1');
+    expect((service.rows.single.rowId, service.rows.single.revision), ('fake-row-2', 0));
+
+    expect(await hub.setNote('p1', 'late note'), SavedOutcome.stale);
+    await pumpEventQueue();
+    expect(service.rows.single.note, isNull, reason: 'the new row is untouched');
+    expect(hub.items.single.rowId, 'fake-row-2', reason: 'read again');
+  });
+
+  test('a change confirmed on the row the screen showed never applies to a newer one read meanwhile', () async {
+    final (hub, service) = await hubWith([SavedPlace(placeId: 'p1', rowId: 'r1', status: SavedStatus.been, rating: 3, beenAt: DateTime.utc(2026, 11, 30), revision: 1)]);
+    final shown = hub.items.single;
+
+    // While the "Move back?" dialog is open, another phone rates it 5 and the list is read again.
+    service.rows[0] = service.rows[0].copyWith(rating: 5, revision: 2);
+    await hub.load();
+    expect(hub.items.single.rating, 5);
+
+    // The person confirmed removing a rating of 3, not the 5 they never saw.
+    expect(await hub.setStatus('p1', SavedStatus.wantToGo, expected: shown), SavedOutcome.stale);
+    expect((service.rows.single.status, service.rows.single.rating), (SavedStatus.been, 5));
+
+    // The same for a star tapped on the older row.
+    expect(await hub.setRating('p1', null, expected: shown), SavedOutcome.stale);
+    expect(service.rows.single.rating, 5);
+  });
 }
 
 /// Note updates that settle only when released, recording what was sent.
@@ -336,8 +371,7 @@ class _GatedNotes extends FakeSavedPlaces {
 
   @override
   Future<(SavedOutcome, SavedPlace?)> update(
-    String placeId, {
-    required int revision,
+    SavedPlace expected, {
     SavedStatus? status,
     String? note,
     bool clearNote = false,
@@ -350,7 +384,7 @@ class _GatedNotes extends FakeSavedPlaces {
       _gates.add(g);
       await g.future;
     }
-    return super.update(placeId, revision: revision, status: status, note: note, clearNote: clearNote, rating: rating, clearRating: clearRating);
+    return super.update(expected, status: status, note: note, clearNote: clearNote, rating: rating, clearRating: clearRating);
   }
 }
 

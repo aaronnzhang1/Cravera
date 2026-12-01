@@ -446,7 +446,9 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
       );
       if (sure != true || !mounted) return;
     }
-    await _run(() => widget.hub.setStatus(p.placeId, status));
+    // Sent against the row the person saw (and confirmed about): if it has
+    // changed since, nothing changes and Saved shows what is stored.
+    await _run(() => widget.hub.setStatus(p.placeId, status, expected: p));
   }
 
   @override
@@ -474,7 +476,7 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
           _YourRating(
             rating: p.rating,
             // Tapping the star you gave takes the rating away.
-            onRate: _busy ? null : (stars) => _run(() => widget.hub.setRating(p.placeId, stars == p.rating ? null : stars)),
+            onRate: _busy ? null : (stars) => _run(() => widget.hub.setRating(p.placeId, stars == p.rating ? null : stars, expected: p)),
           ),
           if (p.beenAt != null)
             Padding(

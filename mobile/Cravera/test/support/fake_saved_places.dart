@@ -23,6 +23,9 @@ class FakeSavedPlaces implements SavedPlacesService {
   /// The database's clock, for the been date.
   DateTime now = DateTime.utc(2026, 12, 1, 12);
 
+  /// Each inserted row gets a new ID, as the table's does.
+  int _ids = 0;
+
   @override
   Future<List<SavedPlace>?> list() async {
     listCalls++;
@@ -33,16 +36,17 @@ class FakeSavedPlaces implements SavedPlacesService {
   }
 
   @override
-  Future<SavedOutcome> add(String placeId) async {
-    if (failWith != null) return failWith!;
-    if (!rows.any((r) => r.placeId == placeId)) rows.insert(0, SavedPlace(placeId: placeId));
-    return SavedOutcome.ok;
+  Future<(SavedOutcome, SavedPlace?)> add(String placeId) async {
+    if (failWith != null) return (failWith!, null);
+    if (rows.any((r) => r.placeId == placeId)) return (SavedOutcome.ok, null);
+    final row = SavedPlace(placeId: placeId, rowId: 'fake-row-${++_ids}');
+    rows.insert(0, row);
+    return (SavedOutcome.ok, row);
   }
 
   @override
   Future<(SavedOutcome, SavedPlace?)> update(
-    String placeId, {
-    required int revision,
+    SavedPlace expected, {
     SavedStatus? status,
     String? note,
     bool clearNote = false,
@@ -51,9 +55,11 @@ class FakeSavedPlaces implements SavedPlacesService {
   }) async {
     if (failWith != null) return (failWith!, null);
     if (rating != null && (rating < 1 || rating > SavedPlace.maxRating)) return (SavedOutcome.invalid, null);
+    final placeId = expected.placeId;
     final i = rows.indexWhere((r) => r.placeId == placeId);
-    // Gone, or a newer version is stored: nothing changes.
-    if (i < 0 || rows[i].revision != revision) return (SavedOutcome.stale, null);
+    // Gone, saved again as a new row, or a newer version is stored: nothing
+    // changes. (Rows a test puts in directly have no ID on either side.)
+    if (i < 0 || rows[i].rowId != expected.rowId || rows[i].revision != expected.revision) return (SavedOutcome.stale, null);
     final old = rows[i];
     final next = status ?? old.status;
     final leaving = old.status == SavedStatus.been && next != SavedStatus.been;
@@ -62,6 +68,7 @@ class FakeSavedPlaces implements SavedPlacesService {
     if (stars != null && next != SavedStatus.been) return (SavedOutcome.failed, null);
     rows[i] = SavedPlace(
       placeId: placeId,
+      rowId: old.rowId,
       status: next,
       note: clearNote ? null : note ?? old.note,
       rating: stars,

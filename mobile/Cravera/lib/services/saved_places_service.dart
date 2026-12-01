@@ -27,6 +27,7 @@ enum SavedStatus {
 class SavedPlace {
   const SavedPlace({
     required this.placeId,
+    this.rowId,
     this.status = SavedStatus.wantToGo,
     this.note,
     this.rating,
@@ -35,6 +36,12 @@ class SavedPlace {
   });
 
   final String placeId;
+
+  /// The stored row's own ID. A place removed and saved again is a new row
+  /// whose revision starts again at 0, so a change names the row as well as
+  /// its revision. Null only for a bookmark not yet read back.
+  final String? rowId;
+
   final SavedStatus status;
   final String? note;
 
@@ -59,7 +66,7 @@ class SavedPlace {
   static final placeIdFormat = RegExp(r'^[A-Za-z0-9_-]{1,300}$');
 
   /// The columns [fromRow] reads.
-  static const columns = 'place_id, status, note, rating, been_at, revision';
+  static const columns = 'id, place_id, status, note, rating, been_at, revision';
 
   /// A stored row, or null if it isn't one this app can show. A rating
   /// outside the range, or on a place not marked as been, is left out.
@@ -70,10 +77,12 @@ class SavedPlace {
     final rating = row['rating'];
     final beenAt = row['been_at'];
     final revision = row['revision'];
+    final rowId = row['id'];
     if (id is! String || !placeIdFormat.hasMatch(id) || status == null) return null;
     final been = status == SavedStatus.been;
     return SavedPlace(
       placeId: id,
+      rowId: rowId is String && rowId.isNotEmpty ? rowId : null,
       status: status,
       note: note is String && note.isNotEmpty ? note : null,
       rating: been && rating is int && rating >= 1 && rating <= maxRating ? rating : null,
@@ -94,6 +103,7 @@ class SavedPlace {
   }) =>
       SavedPlace(
         placeId: placeId,
+        rowId: rowId,
         status: status ?? this.status,
         note: clearNote ? null : note ?? this.note,
         rating: clearRating ? null : rating ?? this.rating,
@@ -123,16 +133,17 @@ abstract class SavedPlacesService {
   /// All of the person's saved places, newest first; null if they can't be read.
   Future<List<SavedPlace>?> list();
 
-  /// Saves [placeId] as Want to go. Already saved counts as ok.
-  Future<SavedOutcome> add(String placeId);
+  /// Saves [placeId] as Want to go, answering the stored row. Already saved
+  /// counts as ok, with no row.
+  Future<(SavedOutcome, SavedPlace?)> add(String placeId);
 
   /// Changes the status, note and/or rating of a saved place, if the stored
-  /// row is still at [revision]. Answers the row as stored after the change
-  /// (the database sets the been date and the next revision), or
-  /// [SavedOutcome.stale] when the row has changed since, or is gone.
+  /// row is still [expected]: the same row (its ID) at the same revision.
+  /// Answers the row as stored after the change (the database sets the been
+  /// date and the next revision), or [SavedOutcome.stale] when the row has
+  /// changed since, or is gone (even if the place was saved again).
   Future<(SavedOutcome, SavedPlace?)> update(
-    String placeId, {
-    required int revision,
+    SavedPlace expected, {
     SavedStatus? status,
     String? note,
     bool clearNote = false,
@@ -176,35 +187,35 @@ class SupabaseSavedPlacesService implements SavedPlacesService {
   }
 
   @override
-  Future<SavedOutcome> add(String placeId) async {
-    if (!SavedPlace.placeIdFormat.hasMatch(placeId)) return SavedOutcome.invalid;
+  Future<(SavedOutcome, SavedPlace?)> add(String placeId) async {
+    if (!SavedPlace.placeIdFormat.hasMatch(placeId)) return (SavedOutcome.invalid, null);
     try {
-      await _client.from(_table).insert({'place_id': placeId});
-      return SavedOutcome.ok;
+      final row = await _client.from(_table).insert({'place_id': placeId}).select(SavedPlace.columns).single();
+      return (SavedOutcome.ok, SavedPlace.fromRow(row));
     } on PostgrestException catch (e) {
       // Already saved (unique per person and place): the result is what was asked.
-      return e.code == '23505' ? SavedOutcome.ok : SavedOutcome.failed;
+      return (e.code == '23505' ? SavedOutcome.ok : SavedOutcome.failed, null);
     } on SocketException {
-      return SavedOutcome.network;
+      return (SavedOutcome.network, null);
     } on TimeoutException {
-      return SavedOutcome.network;
+      return (SavedOutcome.network, null);
     } on ClientException {
-      return SavedOutcome.network;
+      return (SavedOutcome.network, null);
     } catch (_) {
-      return SavedOutcome.failed;
+      return (SavedOutcome.failed, null);
     }
   }
 
   @override
   Future<(SavedOutcome, SavedPlace?)> update(
-    String placeId, {
-    required int revision,
+    SavedPlace expected, {
     SavedStatus? status,
     String? note,
     bool clearNote = false,
     int? rating,
     bool clearRating = false,
   }) async {
+    final rowId = expected.rowId;
     final columns = <String, Object?>{
       if (status != null) 'status': status.column,
       if (clearNote) 'note': null,
@@ -219,9 +230,17 @@ class SupabaseSavedPlacesService implements SavedPlacesService {
         (stars is int && (stars < 1 || stars > SavedPlace.maxRating))) {
       return (SavedOutcome.invalid, null);
     }
+    // A row not yet read back can't be named: read the list again first.
+    if (rowId == null) return (SavedOutcome.stale, null);
     try {
-      // Only if the row is still the version this change was made against.
-      final rows = await _client.from(_table).update(columns).eq('place_id', placeId).eq('revision', revision).select(SavedPlace.columns);
+      // Only if it is still the row, and the version, this change was made against.
+      final rows = await _client
+          .from(_table)
+          .update(columns)
+          .eq('id', rowId)
+          .eq('place_id', expected.placeId)
+          .eq('revision', expected.revision)
+          .select(SavedPlace.columns);
       // No row back: changed since (by another phone, or a write of this
       // one that answered late), removed, or not this person's (RLS).
       if (rows.isEmpty) return (SavedOutcome.stale, null);
