@@ -899,7 +899,16 @@ class _PickView extends StatelessWidget {
     final saved = session.isBookmarked(restaurant.placeId);
     final hasAddress = (restaurant.address ?? '').trim().isNotEmpty;
     final checked = session.search.currentDetails?.details?.why ?? const <String>[];
-    final why = checked.isNotEmpty ? checked : restaurant.reasons;
+    // A need Google confirms is already said by its own chip (TASK-012): the
+    // "why this pick" chip for the same fact would only repeat it.
+    final said = {
+      for (final n in restaurant.checkedNeeds)
+        if (n.state == NeedState.yes) _whyChipForNeed[n.text.split(':').first],
+    };
+    final why = [
+      for (final w in checked.isNotEmpty ? checked : restaurant.reasons)
+        if (!said.contains(w)) w,
+    ];
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -3024,6 +3033,19 @@ class _WhyChip extends StatelessWidget {
     );
   }
 }
+
+/// The server's "why this pick" wording (place-details FACT_TEXT) for each
+/// need's label (places-search NEED_LABELS): the same Google field, said twice.
+const _whyChipForNeed = {
+  'Takeout': 'Offers takeout',
+  'Delivery': 'Delivers',
+  'Dine-in': 'Dine-in',
+  'Vegetarian options': 'Vegetarian options',
+  'Outdoor seating': 'Outdoor seating',
+  'Good for groups': 'Good for groups',
+  'Beer': 'Serves beer',
+  'Wine': 'Serves wine',
+};
 
 /// One thing the guest needed and what Google says about it for this place
 /// (TASK-012). The answer shows as an icon and in the words, never by colour

@@ -149,6 +149,8 @@ void main() {
             take: 'A fictional place.',
             takeWhatItIs: 'A fictional place.',
             takePerGoogle: id == 'm' ? const ['Outdoor seating: yes, per Google', 'Delivery: no, per Google'] : const [],
+            // "Why this pick" facts for the same Google fields as the needs, and one that isn't a need.
+            why: id == 'm' ? const ['Outdoor seating', 'Serves wine', 'Rated 4.6 on Google'] : const [],
           );
     await _homeWith(tester, places);
     await _searchFor(tester, 'thai with a patio');
@@ -159,6 +161,11 @@ void main() {
     // (adversarial round 1 on #64: the take must not drop an answer the card doesn't show).
     expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
     expect(find.textContaining('Delivery: no, per Google.'), findsOneWidget);
+    // A fact a "yes" chip already says isn't repeated as a "why this pick" chip; one whose need is a "no", and
+    // one that is no need at all, still show (seen live on #64: takeout said three times on one card).
+    expect(find.text('Outdoor seating'), findsNothing);
+    expect(find.text('Serves wine'), findsOneWidget);
+    expect(find.text('Rated 4.6 on Google'), findsOneWidget);
     // Each answer has its own icon, so it never rests on colour alone.
     expect(find.byIcon(Icons.verified_rounded), findsOneWidget);
     expect(find.byIcon(Icons.help_outline_rounded), findsOneWidget);
