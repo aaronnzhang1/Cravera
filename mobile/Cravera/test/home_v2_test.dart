@@ -49,6 +49,18 @@ void main() {
     }
   });
 
+  testWidgets('in a space narrower than its orbits the living orb shrinks to fit and stays centred (local Codex on #65)', (tester) async {
+    await tester.pumpWidget(_host(const SizedBox(width: 200, child: LivingOrb(size: 108))));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+    final orb = tester.getRect(find.byType(LivingOrb));
+    expect(orb.width, lessThanOrEqualTo(200));
+    // The sphere is in the middle of the space it was given, not pushed to one side.
+    expect(tester.getCenter(find.byType(CraveraLogo)).dx, closeTo(orb.center.dx, 0.5));
+    // Drawn smaller, in proportion: the sphere is 108 of the picture's 270.
+    expect(tester.getRect(find.byType(CraveraLogo)).width, closeTo(200 * 108 / 270, 0.5));
+  });
+
   testWidgets('the living orb moves, and holds still when the system asks for less motion', (tester) async {
     await tester.pumpWidget(_host(const LivingOrb(size: 108)));
     await tester.pump(const Duration(milliseconds: 100));

@@ -2544,9 +2544,18 @@ class _TravellingEdgeState extends State<_TravellingEdge> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _EdgePainter(_turn),
-      child: widget.child,
+    // The light is its own layer behind the field: each tick repaints that
+    // layer only, not the field, the greeting and the rest of Home.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(child: CustomPaint(painter: _EdgePainter(_turn))),
+          ),
+        ),
+        widget.child,
+      ],
     );
   }
 }

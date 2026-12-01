@@ -54,30 +54,33 @@ class _LivingOrbState extends State<LivingOrb> with SingleTickerProviderStateMix
     final scene = _Scene(size: size, box: box);
     return IgnorePointer(
       child: ExcludeSemantics(
-        child: SizedBox.fromSize(
-          size: box,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // Behind the sphere: the halo, the floor, the far half of each orbit.
-              Positioned.fill(
-                child: RepaintBoundary(child: CustomPaint(painter: _OrbitPainter(_clock, scene, front: false))),
-              ),
-              AnimatedBuilder(
-                animation: _clock,
-                // Built once; only its place changes per frame.
-                child: CraveraLogo(size: size),
-                builder: (context, orb) => Positioned(
-                  left: scene.center.dx - size / 2,
-                  top: scene.center.dy - size / 2 - scene.lift(_clock.value) * size * 0.06,
-                  child: orb!,
+        // In a space narrower than the orbits (a small split-screen window),
+        // the whole picture shrinks to fit and stays centred, rather than
+        // being squeezed and drawn off to one side.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox.fromSize(
+            size: box,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Behind the sphere: the halo, the floor, the far half of each orbit.
+                Positioned.fill(
+                  child: RepaintBoundary(child: CustomPaint(painter: _OrbitPainter(_clock, scene, front: false))),
                 ),
-              ),
-              // In front of it: the near half of each orbit, and a light on its way past.
-              Positioned.fill(
-                child: RepaintBoundary(child: CustomPaint(painter: _OrbitPainter(_clock, scene, front: true))),
-              ),
-            ],
+                AnimatedBuilder(
+                  animation: _clock,
+                  // Built once; only its place changes per frame.
+                  child: CraveraLogo(size: size),
+                  builder: (context, orb) =>
+                      Positioned(left: scene.center.dx - size / 2, top: scene.center.dy - size / 2 - scene.lift(_clock.value) * size * 0.06, child: orb!),
+                ),
+                // In front of it: the near half of each orbit, and a light on its way past.
+                Positioned.fill(
+                  child: RepaintBoundary(child: CustomPaint(painter: _OrbitPainter(_clock, scene, front: true))),
+                ),
+              ],
+            ),
           ),
         ),
       ),
