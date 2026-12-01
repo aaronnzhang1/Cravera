@@ -285,10 +285,17 @@ void main() {
     await tester.enterText(find.byType(TextField), 'My draft');
     await changedElsewhere('From the other phone');
     expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
-    expect(find.textContaining('changed somewhere else to: “From the other phone”'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “From the other phone”'), findsOneWidget);
+    // A plain Save note asks first, showing the other note; nothing is sent yet.
     await tester.tap(find.text('Save note'));
     await _settle(tester);
+    expect(find.text('Replace the note saved elsewhere?'), findsOneWidget);
+    expect(find.text('Saved on another device: “From the other phone”'), findsOneWidget);
+    expect(store.rows.single.note, 'From the other phone');
+    await tester.tap(find.text('Replace'));
+    await _settle(tester);
     expect(store.rows.single.note, 'My draft', reason: 'replaced knowingly');
+    expect(find.textContaining('on another device'), findsNothing);
 
     // Changed elsewhere and not yet read here: the save changes nothing.
     await tester.enterText(find.byType(TextField), 'Second draft');
@@ -297,7 +304,16 @@ void main() {
     await _settle(tester);
     expect(store.rows.single.note, 'Third, from elsewhere', reason: 'the stale draft changed nothing');
     expect(find.widgetWithText(TextField, 'Second draft'), findsOneWidget, reason: 'the draft is kept');
-    expect(find.textContaining('changed somewhere else to: “Third, from elsewhere”'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “Third, from elsewhere”'), findsOneWidget);
+
+    // Keeping the other note puts it in the field; nothing is sent.
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    await tester.tap(find.text('Keep that note'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Third, from elsewhere'), findsOneWidget);
+    expect(store.rows.single.note, 'Third, from elsewhere');
+    expect(find.textContaining('on another device'), findsNothing);
   });
 
   testWidgets('a draft typed before the first newer row arrives: the conflict shows before the draft can replace it (TASK-011)', (tester) async {
@@ -318,7 +334,11 @@ void main() {
     await session.saved.load();
     await _settle(tester);
     expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
-    expect(find.textContaining('changed somewhere else to: “From the other phone”'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “From the other phone”'), findsOneWidget);
+    // A plain save can't replace it unseen: it asks first.
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(find.text('Replace the note saved elsewhere?'), findsOneWidget);
     expect(store.rows.single.note, 'From the other phone');
   });
 

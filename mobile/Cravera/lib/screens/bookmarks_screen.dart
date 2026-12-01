@@ -403,9 +403,11 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
   /// so a draft can never overwrite a note changed elsewhere unseen.
   late SavedPlace _noteBase;
 
-  /// Set when the stored note changed under a draft being edited: says what
-  /// is stored now, so the next Save note replaces it knowingly.
-  String? _noteConflict;
+  /// The newer row, when the stored note changed elsewhere under a draft
+  /// being written. Kept apart from [_noteBase]: a plain save is still sent
+  /// against the older row (and changes nothing); only "Replace" in the
+  /// dialog that shows this note is sent against it.
+  SavedPlace? _conflict;
 
   bool _busy = false;
   String? _message;
@@ -428,24 +430,57 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
     final stored = p.note ?? '';
     final draft = _note.text.trim();
     if (p.rowId == _noteBase.rowId && p.note == _noteBase.note) {
-      // Only the status or rating changed: the draft is still based on this note.
+      // Only the status or rating changed (or the note is back to the one
+      // this draft started from): the draft is still based on this note.
       _noteBase = p;
+      _conflict = null;
     } else if (draft == stored) {
       // The field already says what is stored (this phone's own save).
       _noteBase = p;
-      _noteConflict = null;
-    } else if (draft == (_noteBase.note ?? '')) {
+      _conflict = null;
+    } else if (_conflict == null && draft == (_noteBase.note ?? '')) {
       // An untouched field shows the newer note.
       _note.text = stored;
       _noteBase = p;
-      _noteConflict = null;
     } else {
-      // Changed elsewhere while this draft was being written: keep the draft,
-      // show what is stored, and let the next save replace it knowingly.
-      _noteBase = p;
-      _noteConflict = stored.isEmpty
-          ? 'Your note was removed somewhere else. Save note to keep this one.'
-          : 'Your note was changed somewhere else to: “$stored”. Save note to replace it with this one.';
+      // Changed elsewhere while this draft was being written: keep the draft
+      // and its base; Save note asks before replacing the newer note.
+      _conflict = p;
+    }
+  }
+
+  /// Save note. When the note was changed elsewhere, asks first, showing that
+  /// note: "Replace" is sent against exactly the row shown, "Keep that note"
+  /// puts it in the field.
+  Future<void> _saveNote() async {
+    final placeId = widget.place.placeId;
+    final conflict = _conflict;
+    if (conflict == null) {
+      await _run(() => widget.hub.setNote(placeId, _note.text, expected: _noteBase));
+      return;
+    }
+    final stored = conflict.note ?? '';
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Replace the note saved elsewhere?'),
+        content: Text(stored.isEmpty ? 'Your note was removed on another device.' : 'Saved on another device: “$stored”'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep that note')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Replace')),
+        ],
+      ),
+    );
+    if (replace == null || !mounted) return;
+    if (replace) {
+      await _run(() => widget.hub.setNote(placeId, _note.text, expected: conflict));
+    } else {
+      setState(() {
+        _note.text = stored;
+        _noteBase = conflict;
+        _conflict = null;
+        _message = null;
+      });
     }
   }
 
@@ -536,6 +571,19 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
             ),
         ],
         const SizedBox(height: 16),
+        if (_conflict != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                (_conflict!.note ?? '').isEmpty
+                    ? 'Your note was removed on another device.'
+                    : 'Your note was changed on another device to: “${_conflict!.note}”',
+                style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+              ),
+            ),
+          ),
         TextField(
           controller: _note,
           enabled: !_busy,
@@ -547,16 +595,11 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
-            onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text, expected: _noteBase)),
+            onPressed: _busy ? null : _saveNote,
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Save note'),
           ),
         ),
-        if (_noteConflict != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Semantics(liveRegion: true, child: Text(_noteConflict!, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary))),
-          ),
         if (_message != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
