@@ -2513,8 +2513,8 @@ class _IconAction extends StatelessWidget {
 }
 
 /// A slow light, green then clay, travelling around the craving field's edge
-/// (Home v2): the one place to start looks awake. Drawn behind the field, so
-/// it never sits under text. Still when the system asks for less motion.
+/// (Home v2): the one place to start looks awake. Drawn around the field,
+/// never over it. Still when the system asks for less motion.
 class _TravellingEdge extends StatefulWidget {
   final Widget child;
   const _TravellingEdge({required this.child});
@@ -2544,11 +2544,15 @@ class _TravellingEdgeState extends State<_TravellingEdge> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
-    // The light is its own layer behind the field: each tick repaints that
-    // layer only, not the field, the greeting and the rest of Home.
+    // The light is its own layer: each tick repaints that layer only, not
+    // the field, the greeting and the rest of Home. It lies above the field
+    // and draws only outside it, so the field's frosted glass never has the
+    // moving light behind it to blur again each frame, and no tint reaches
+    // the text.
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        widget.child,
         // Larger than the field on every side by [_EdgePainter.room], so the
         // line and its glow are drawn inside this layer's own bounds.
         Positioned(
@@ -2560,7 +2564,6 @@ class _TravellingEdgeState extends State<_TravellingEdge> with SingleTickerProvi
             child: RepaintBoundary(child: CustomPaint(painter: _EdgePainter(_turn))),
           ),
         ),
-        widget.child,
       ],
     );
   }
@@ -2581,6 +2584,14 @@ class _EdgePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     // The field itself, inside this larger layer.
     final rect = (Offset.zero & size).deflate(room);
+    // Nothing is drawn over the field: only the ring of space around it.
+    canvas.clipPath(
+      Path.combine(
+        PathOperation.difference,
+        Path()..addRect(Offset.zero & size),
+        Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(rect.height))),
+      ),
+    );
     final edge = RRect.fromRectAndRadius(rect.inflate(1.5), Radius.circular(rect.height));
     final shader = SweepGradient(
       colors: [
