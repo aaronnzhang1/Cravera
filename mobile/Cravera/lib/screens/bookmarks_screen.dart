@@ -51,21 +51,18 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   /// The account the search words and filters were chosen for.
   int? _filtersGeneration;
 
-  /// Redraws when an open place shown closes or its hours stop being fresh,
-  /// so an idle screen never keeps recommending a closed place.
+  /// Redraws when an open place shown closes, its hours stop being fresh, or
+  /// a failed place's wait ends, so an idle screen never keeps recommending a
+  /// closed place. Replaced on every build; never for a moment already past.
   Timer? _hoursTimer;
-  DateTime? _hoursTimerAt;
 
-  void _redrawAt(DateTime? at, DateTime now) {
-    if (at == _hoursTimerAt) return;
+  void _redrawIn(Duration? wait) {
     _hoursTimer?.cancel();
-    _hoursTimerAt = at;
-    if (at == null) return;
-    final wait = at.difference(now);
-    _hoursTimer = Timer(wait.isNegative ? Duration.zero : wait + const Duration(seconds: 1), () {
-      _hoursTimerAt = null;
-      if (mounted) setState(() {});
-    });
+    _hoursTimer = wait == null
+        ? null
+        : Timer(wait, () {
+            if (mounted) setState(() {});
+          });
   }
 
   @override
@@ -217,28 +214,28 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       final ids = [for (final (p, _) in checked) p.placeId];
       WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadHours(ids));
     }
-    final now = hub.clock();
-    // Each judged by the server's clock (the phone's may be slow or fast).
+    // Each judged by the latest the server's clock can read (the phone's own
+    // may be slow, fast or changed), so a closed place is never shown open.
+    final serverNow = {for (final (p, _) in checked) p.placeId: hub.hoursServerNow(p.placeId) ?? DateTime.now()};
     final openStates = {
-      for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, now.add(hub.hoursSkew(p.placeId))),
+      for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, serverNow[p.placeId]!),
     };
     final openNow = [for (final (p, m) in checked) if (openStates[p.placeId]?.open == true) (p, m)].firstOrNull;
     // The next moment what is shown can change: a shown open place closing,
     // hours going stale, or a failed place's wait ending (then they are asked
     // for again). Only moments still ahead: a past one would redraw at once,
     // again and again.
-    DateTime? redraw;
+    Duration? redraw;
     for (final (p, _) in checked) {
-      for (final t in [
-        // Closing, on the phone's clock.
-        if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt?.subtract(hub.hoursSkew(p.placeId)),
-        hub.hoursExpiry(p.placeId),
-        hub.hoursRetryAt(p.placeId),
+      for (final wait in [
+        if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt?.difference(serverNow[p.placeId]!),
+        hub.hoursExpiresIn(p.placeId),
+        hub.hoursRetryIn(p.placeId),
       ]) {
-        if (t != null && t.isAfter(now) && (redraw == null || t.isBefore(redraw))) redraw = t;
+        if (wait != null && wait > Duration.zero && (redraw == null || wait < redraw)) redraw = wait;
       }
     }
-    _redrawAt(_tab == SavedStatus.wantToGo ? redraw : null, now);
+    _redrawIn(_tab == SavedStatus.wantToGo ? redraw : null);
 
     final list = ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + (showMapButton ? 72 : 0)),

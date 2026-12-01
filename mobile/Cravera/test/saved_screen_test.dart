@@ -647,7 +647,8 @@ void main() {
     expect(api.hoursRequests, hasLength(1));
 
     // After 15 minutes they are asked for again.
-    session.saved.clock = () => DateTime.now().add(const Duration(minutes: 16));
+    final at = session.saved.elapsed();
+    session.saved.elapsed = () => at + const Duration(minutes: 16);
     await tester.tap(find.text('Been (0)'));
     await _settle(tester);
     await tester.tap(find.text('Want to go (4)'));
@@ -667,7 +668,8 @@ void main() {
       final api = _Api()..basicsAnswer = basics; // hoursAnswer unset: every hours request fails
       final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
       var t = DateTime.now();
-      session.saved.clock = () => t;
+      final t0 = t;
+      session.saved.elapsed = () => t.difference(t0);
       session.useFoundPlace(here);
       await _settle(tester);
       expect(api.hoursRequests, hasLength(1));
@@ -695,10 +697,11 @@ void main() {
         ..basicsAnswer = basics
         ..hoursAnswer = ((ids) => fail ? const [] : [for (final id in ids) SavedHours(placeId: id, openNow: false)]);
       final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
-      var builds = 0; // the screen reads the clock on every build
-      session.saved.clock = () {
+      final t0 = t;
+      var builds = 0; // the screen reads the clock on every build (several times)
+      session.saved.elapsed = () {
         builds++;
-        return t;
+        return t.difference(t0);
       };
       session.useFoundPlace(here);
       await _settle(tester);
@@ -715,7 +718,7 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 200));
       }
-      expect(builds - before, lessThan(3), reason: 'no redraw loop');
+      expect(builds - before, lessThan(20), reason: 'no redraw loop');
 
       // The wait ends with the screen still alone: asked again, once.
       fail = false;
@@ -736,7 +739,8 @@ void main() {
                 SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null, serverTime: real.toUtc()),
             ]);
       final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
-      session.saved.clock = () => t;
+      final t0 = t;
+      session.saved.elapsed = () => t.difference(t0);
       session.useFoundPlace(here);
       await _settle(tester);
       expect(find.text('Open now from your list'), findsOneWidget);
@@ -748,6 +752,29 @@ void main() {
       expect(find.text('Open now from your list'), findsNothing);
     });
 
+    testWidgets('an answer that arrives after closing never shows the card (the trip counts)', (tester) async {
+      var t = DateTime.now();
+      final t0 = t;
+      final closes = t.add(const Duration(minutes: 1));
+      final api = _Api()
+        ..basicsAnswer = basics
+        ..hoursAnswer = ((ids) {
+          // Stamped 30 seconds into a two-minute trip: it lands after closing.
+          final stamped = t.add(const Duration(seconds: 30));
+          t = t.add(const Duration(minutes: 2));
+          return [
+            for (final id in ids)
+              SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null, serverTime: stamped.toUtc()),
+          ];
+        });
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
+      session.saved.elapsed = () => t.difference(t0);
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(1));
+      expect(find.text('Open now from your list'), findsNothing);
+    });
+
     testWidgets('the card goes at closing time with the screen left alone', (tester) async {
       var t = DateTime.now();
       final closes = t.add(const Duration(minutes: 1));
@@ -755,10 +782,11 @@ void main() {
         ..basicsAnswer = basics
         ..hoursAnswer = ((ids) => [
               for (final id in ids)
-                SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null),
+                SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null, serverTime: t.toUtc()),
             ]);
       final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
-      session.saved.clock = () => t;
+      final t0 = t;
+      session.saved.elapsed = () => t.difference(t0);
       session.useFoundPlace(here);
       await _settle(tester);
       expect(find.text('Open now from your list'), findsOneWidget);
