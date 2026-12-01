@@ -47,6 +47,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   _WantSort _wantSort = _WantSort.nearest;
   _BeenSort _beenSort = _BeenSort.topRated;
 
+  /// The account the search words and filters were chosen for.
+  int? _filtersGeneration;
+
   @override
   void dispose() {
     _search.dispose();
@@ -98,6 +101,15 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     }
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final bottom = 24 + safeBottom;
+    // Another account: nothing typed or chosen for the previous one stays
+    // (search words can be a note or an address).
+    if (_filtersGeneration != hub.generation) {
+      _filtersGeneration = hub.generation;
+      _search.clear();
+      _searching = false;
+      _city = null;
+      _showMap = false;
+    }
 
     if (!session.isSignedIn) {
       return ListView(
@@ -585,10 +597,15 @@ class _WantRowState extends State<_WantRow> {
 
   Future<void> _markBeen(SavedHub hub, String name) async {
     final messenger = ScaffoldMessenger.of(context);
+    // Saved's page and the account at the tap: the answer is told only there
+    // (the row itself is gone after a move, so `mounted` can't say).
+    final route = ModalRoute.of(context);
+    final generation = hub.generation;
     setState(() => _busy = true);
     // Sent against the row this button was drawn with.
     final outcome = await hub.setStatus(widget.place.placeId, SavedStatus.been, expected: widget.place);
     if (mounted) setState(() => _busy = false);
+    if (hub.generation != generation || (route != null && !route.isCurrent)) return;
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(outcome == SavedOutcome.ok ? '$name moved to Been.' : savedMessage(outcome))));

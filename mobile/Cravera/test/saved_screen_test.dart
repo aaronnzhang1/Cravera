@@ -548,6 +548,50 @@ void main() {
     expect(api.photoRequests, contains('places/b1/photos/a'), reason: 'b1 is now first on screen');
   });
 
+  testWidgets('another account sees nothing typed or chosen for the previous one (TASK-011 PR 2)', (tester) async {
+    final api = _Api()
+      ..basicsAnswer = const [
+        SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville'),
+        SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testburg'),
+      ];
+    final store = FakeSavedPlaces()
+      ..rows.addAll(const [
+        SavedPlace(placeId: 'w1', rowId: 'r1', note: 'Private note from A', revision: 1),
+        SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      ]);
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.byTooltip('Search your saved places'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'private note');
+    await _settle(tester);
+    expect(find.text('Fictional Taqueria'), findsNothing);
+
+    // B has the same two places saved.
+    store.rows
+      ..clear()
+      ..addAll(const [SavedPlace(placeId: 'w1', rowId: 'b1', revision: 1), SavedPlace(placeId: 'w2', rowId: 'b2', revision: 1)]);
+    auth.switchTo('other-tester@example.test');
+    await _settle(tester);
+    expect(find.text('private note'), findsNothing, reason: "A's search words are gone");
+    expect(find.byTooltip('Search your saved places'), findsOneWidget, reason: 'search is closed');
+    final rows = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Mark '));
+    expect(rows, findsNWidgets(2), reason: "B's list is not filtered by A's words");
+  });
+
+  testWidgets('Mark as been finishing after Saved was left says nothing on the next screen (TASK-011 PR 2)', (tester) async {
+    final api = _Api()..basicsAnswer = const [SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville')];
+    final store = _SlowUpdates()..rows.add(const SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1));
+    await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.byTooltip('Mark Test Noodle House as been'));
+    await tester.pump();
+    await tester.tap(find.text('Profile'));
+    await _settle(tester);
+    store.release();
+    await _settle(tester);
+    expect(store.rows.single.status, SavedStatus.been);
+    expect(find.text('Test Noodle House moved to Been.'), findsNothing, reason: 'not on Profile');
+  });
+
   testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
     final api = _Api()
       ..basicsAnswer = const [
@@ -908,4 +952,23 @@ void main() {
       expect(api.photoRequests, ['places/p1/photos/0'], reason: 'one request per photo');
     });
   });
+}
+
+/// Updates that answer only when released (a slow network).
+class _SlowUpdates extends FakeSavedPlaces {
+  final _gate = Completer<void>();
+  void release() => _gate.complete();
+
+  @override
+  Future<(SavedOutcome, SavedPlace?)> update(
+    SavedPlace expected, {
+    SavedStatus? status,
+    String? note,
+    bool clearNote = false,
+    int? rating,
+    bool clearRating = false,
+  }) async {
+    await _gate.future;
+    return super.update(expected, status: status, note: note, clearNote: clearNote, rating: rating, clearRating: clearRating);
+  }
 }
