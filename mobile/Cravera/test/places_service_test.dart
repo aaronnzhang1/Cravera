@@ -614,6 +614,70 @@ void detailsTests() {
       expect(d.attributes, {'takeout': true, 'delivery': false});
     });
 
+    test("the take's two notes are read; an older server's single note still is (TASK-008)", () {
+      PlaceDetails read(Object? take) => PlaceDetails.fromJson({'placeId': 'fake-1', 'take': take}, 'fake-1')!;
+
+      final both = read({
+        'text': 'A fictional noodle bar. It has the broth you asked for.',
+        'source': 'ai',
+        'whatItIs': 'A fictional noodle bar.',
+        'whyItSuitsYou': 'It has the broth you asked for.',
+      });
+      expect(both.take, 'A fictional noodle bar. It has the broth you asked for.');
+      expect(both.takeWhatItIs, 'A fictional noodle bar.');
+      expect(both.takeWhy, 'It has the broth you asked for.');
+      expect(both.takeIsAi, isTrue);
+      expect(both.takeNotMentioned, isEmpty);
+      expect(both.takeMentioned, isEmpty);
+      expect(both.takeMore, isFalse);
+
+      // What the server's code says it can't confirm: single words only.
+      final unsure = read({
+        'text': 'A fictional noodle bar.',
+        'whatItIs': 'A fictional noodle bar.',
+        'notMentioned': ['vegan', 'quiet', 'two words', 7, '', 'has1digit', "kids'", 'crème', 'x' * 25],
+        'mentioned': ['peanuts', '<b>', 'dog'],
+      });
+      expect(unsure.takeNotMentioned, ['vegan', 'quiet', "kids'", 'crème']);
+      expect(unsure.takeMentioned, ['peanuts', 'dog']);
+      expect(unsure.takeMore, isFalse);
+
+      // The server says a list was cut, or this app cuts one itself: never silently.
+      Map<String, dynamic> listed(Object? notMentioned, {Object? more}) =>
+          {'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': notMentioned, 'more': more};
+      expect(read(listed(['vegan'], more: true)).takeMore, isTrue);
+      expect(read(listed(['vegan'], more: 'yes')).takeMore, isFalse);
+      final nine = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+      expect(read(listed(nine)).takeNotMentioned, nine.take(8));
+      expect(read(listed(nine)).takeMore, isTrue);
+      expect(read({'text': 'A fictional noodle bar.', 'mentioned': ['vegan'], 'more': true}).takeMentioned, isEmpty);
+      expect(read({'text': 'A fictional noodle bar.', 'mentioned': ['vegan'], 'more': true}).takeMore, isFalse);
+      // Without the notes it belongs to, the list is not shown.
+      expect(read({'text': 'A fictional noodle bar.', 'notMentioned': ['vegan']}).takeNotMentioned, isEmpty);
+      expect(read({'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': 'vegan'}).takeNotMentioned, isEmpty);
+
+      // From Saved, or when the server had no checked note: only "What it is".
+      final one = read({'text': 'A fictional noodle bar.', 'source': 'template', 'whatItIs': 'A fictional noodle bar.', 'whyItSuitsYou': null});
+      expect(one.takeWhatItIs, 'A fictional noodle bar.');
+      expect(one.takeWhy, isNull);
+      expect(one.takeIsAi, isFalse);
+
+      // A server built before TASK-008 sends one note.
+      final old = read({'text': 'A fictional noodle bar.', 'source': 'ai'});
+      expect(old.take, 'A fictional noodle bar.');
+      expect(old.takeWhatItIs, isNull);
+      expect(old.takeWhy, isNull);
+
+      // Malformed notes are left out; "Why it suits you" never stands alone.
+      final odd = read({'text': 'A fictional noodle bar.', 'whatItIs': 7, 'whyItSuitsYou': 'It has the broth you asked for.'});
+      expect(odd.takeWhatItIs, isNull);
+      expect(odd.takeWhy, isNull);
+      expect(read({'whatItIs': ' ', 'whyItSuitsYou': ['x']}).take, isNull);
+      // The notes without the joined text still show.
+      expect(read({'whatItIs': 'A fictional noodle bar.'}).take, 'A fictional noodle bar.');
+      expect(read('A fictional noodle bar.').take, isNull);
+    });
+
     test('any failure, or an answer for another place, is null; bad IDs are never sent', () async {
       var calls = 0;
       Future<PlaceDetails?> with_(http.Response r) =>

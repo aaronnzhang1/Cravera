@@ -23,7 +23,27 @@ class PlaceDetails {
   /// template in the same voice. Null from an older server.
   final String? take;
 
-  /// True when [take] is Gemini's note rather than the template.
+  /// The take's two notes (TASK-008). [takeWhatItIs] is Gemini's checked note
+  /// or the server's template; [takeWhy] ("Why it suits you") is only ever
+  /// Gemini's checked note, and only for a craving. Both null from a server
+  /// built before TASK-008: then [take] is shown as one note.
+  final String? takeWhatItIs;
+  final String? takeWhy;
+
+  /// Words of the guest's craving that Google's data for this place doesn't
+  /// have (for example "vegan"), picked by the server's code, never by
+  /// Gemini. The card says it can't confirm them.
+  final List<String> takeNotMentioned;
+
+  /// Sensitive words of the craving (diet, allergy, access…) that the place's
+  /// data does have. Neither Gemini nor the app says what that means: the
+  /// card points to the reviews.
+  final List<String> takeMentioned;
+
+  /// True when the craving had more such words than the lists carry.
+  final bool takeMore;
+
+  /// True when any note of the take is Gemini's rather than the template.
   final bool takeIsAi;
 
   /// "Why this pick": facts the server checked and worded, best first.
@@ -40,11 +60,33 @@ class PlaceDetails {
     this.mapsUri,
     this.attributes = const {},
     this.take,
+    this.takeWhatItIs,
+    this.takeWhy,
+    this.takeNotMentioned = const [],
+    this.takeMentioned = const [],
+    this.takeMore = false,
     this.takeIsAi = false,
     this.why = const [],
   });
 
   static String? _text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+
+  static final _word = RegExp(r"^[\p{L}']{1,24}$", unicode: true);
+
+  /// A word is at most 24 letters (MAX_LISTED_WORD in take.ts: the server
+  /// keeps no note that borrowed a longer one, so none goes unlisted here).
+  /// As many words as the server lists at most (MAX_LISTED in take.ts).
+  static const _maxListed = 8;
+
+  /// Single words only (letters and an apostrophe): nothing else is ever a
+  /// craving word.
+  static List<String> _wordList(Object? v) => [
+        if (v is List)
+          for (final w in v)
+            if (w is String && _word.hasMatch(w)) w,
+      ].take(_maxListed).toList();
+
+  static bool _longer(Object? v) => v is List && v.whereType<String>().where(_word.hasMatch).length > _maxListed;
 
   static List<T> _list<T>(Object? v, T? Function(Map<String, dynamic>) read) => [
     if (v is List)
@@ -63,6 +105,7 @@ class PlaceDetails {
     final summary = json['reviewSummary'];
     final attributes = json['attributes'];
     final take = json['take'];
+    final whatItIs = take is Map<String, dynamic> ? _text(take['whatItIs']) : null;
     return PlaceDetails(
       placeId: placeId,
       photos: _list(json['photos'], (p) {
@@ -95,7 +138,17 @@ class PlaceDetails {
           for (final e in attributes.entries)
             if (e.value is bool) e.key: e.value as bool,
       },
-      take: take is Map<String, dynamic> ? _text(take['text']) : null,
+      // An answer with "What it is" but no joined text still shows its notes.
+      take: take is Map<String, dynamic> ? _text(take['text']) ?? whatItIs : null,
+      takeWhatItIs: whatItIs,
+      // "Why it suits you" never stands alone: it follows "What it is".
+      takeWhy: take is Map<String, dynamic> && whatItIs != null ? _text(take['whyItSuitsYou']) : null,
+      takeNotMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['notMentioned']) : const [],
+      takeMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['mentioned']) : const [],
+      // Also true when this app had to cut a list itself, so a cut is never silent.
+      takeMore: take is Map<String, dynamic> &&
+          whatItIs != null &&
+          (take['more'] == true || _longer(take['notMentioned']) || _longer(take['mentioned'])),
       takeIsAi: take is Map<String, dynamic> && take['source'] == 'ai',
       why: [
         for (final f in json['why'] is List ? json['why'] as List : const [])

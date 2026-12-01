@@ -98,9 +98,74 @@ class DetailsFailed extends StatelessWidget {
 /// Cravera's take: the assistant's note, labelled as AI and as built on
 /// Google data and reviews (ADR 0005).
 class TakePanel extends StatelessWidget {
+  /// The whole take as one note: shown when the server sent no separate notes.
   final String take;
+
+  /// "What it is" and "Why it suits you" (TASK-008). With [whatItIs] the
+  /// panel shows labelled notes; [why] is absent from Saved (no craving) and
+  /// whenever the server had no checked note for it.
+  final String? whatItIs;
+  final String? why;
+
+  /// Words the guest asked for that Google's data for this place doesn't
+  /// have. The server's code picks them; the sentence is ours, not Gemini's.
+  final List<String> notMentioned;
+
+  /// Sensitive words the guest asked about that the place's data does have.
+  /// The card points to the reviews; it never says what they mean.
+  final List<String> mentioned;
+
+  /// The guest asked about more such words than the lists carry.
+  final bool more;
   final bool isAi;
-  const TakePanel({super.key, required this.take, required this.isAi});
+  const TakePanel({
+    super.key,
+    required this.take,
+    this.whatItIs,
+    this.why,
+    this.notMentioned = const [],
+    this.mentioned = const [],
+    this.more = false,
+    required this.isAi,
+  });
+
+  /// The server's findings in our own sentences (the same words the server
+  /// puts in `take.text` for an older app).
+  String get _unconfirmed {
+    final and = more ? ', and more' : '';
+    return [
+      if (notMentioned.isNotEmpty) "Google's data for this place doesn't mention: ${notMentioned.join(', ')}$and.",
+      if (mentioned.isNotEmpty)
+        "Google's data or reviews mention: ${mentioned.join(', ')}${notMentioned.isEmpty ? and : ''}. Read them before you decide.",
+      'Check with the restaurant if it matters.',
+    ].join(' ');
+  }
+
+  TakePanel.of(PlaceDetails details, {super.key})
+      : take = details.take!,
+        whatItIs = details.takeWhatItIs,
+        why = details.takeWhy,
+        notMentioned = details.takeNotMentioned,
+        mentioned = details.takeMentioned,
+        more = details.takeMore,
+        isAi = details.takeIsAi;
+
+  /// One labelled note. The label is a heading for screen readers, read in
+  /// sentence case.
+  List<Widget> _note(TextTheme text, String label, String body) => [
+        Semantics(
+          header: true,
+          child: Text(
+            label.toUpperCase(),
+            semanticsLabel: label,
+            // Secondary, not accent or muted: small text on the tinted panel
+            // needs 4.5:1.
+            style: text.labelSmall?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w700, letterSpacing: 0.8),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(body, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35)),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +192,34 @@ class TakePanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text(take, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35)),
+            if (whatItIs == null)
+              Text(take, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35))
+            else ...[
+              ..._note(text, 'What it is', whatItIs!),
+              if (why != null) ...[
+                const SizedBox(height: 10),
+                ..._note(text, 'Why it suits you', why!),
+              ],
+              if (notMentioned.isNotEmpty || mentioned.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(Icons.info_outline_rounded, size: 16, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _unconfirmed,
+                        style: text.bodyMedium?.copyWith(color: AppColors.textPrimary, height: 1.3),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
             const SizedBox(height: 6),
             Text(
               isAi ? 'AI take, based on Google data and reviews' : 'Based on Google data',
@@ -160,7 +252,7 @@ class _Loaded extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (details.take != null) TakePanel(take: details.take!, isAi: details.takeIsAi),
+          if (details.take != null) TakePanel.of(details),
           if (details.editorialSummary != null) ...[
             const SizedBox(height: 20),
             Text('About', style: text.titleMedium),
@@ -383,7 +475,7 @@ class _PlacePageState extends State<PlacePage> {
         ],
         if (details.take != null) ...[
           const SizedBox(height: 16),
-          TakePanel(take: details.take!, isAi: details.takeIsAi),
+          TakePanel.of(details),
         ],
         if (details.editorialSummary != null) ...[
           const SizedBox(height: 16),
