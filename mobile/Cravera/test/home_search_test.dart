@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
+import 'package:cravera/models/place_details.dart';
 import 'package:cravera/models/restaurant.dart';
 import 'package:cravera/screens/home_screen.dart';
 import 'package:cravera/services/craving_search.dart';
@@ -141,11 +142,23 @@ void main() {
         CheckedNeed(text: 'Wine: no, per Google', state: NeedState.no),
       ],
     );
-    await _homeWith(tester, FakePlaces((_) => [checked, _place('b', 'Sample Ramen Bar')]));
+    // The details answer repeats the patio answer (already a chip) and adds one the search didn't check.
+    final places = FakePlaces((_) => [checked, _place('b', 'Sample Ramen Bar')])
+      ..detailsAnswer = (id) => PlaceDetails(
+            placeId: id,
+            take: 'A fictional place.',
+            takeWhatItIs: 'A fictional place.',
+            takePerGoogle: id == 'm' ? const ['Outdoor seating: yes, per Google', 'Delivery: no, per Google'] : const [],
+          );
+    await _homeWith(tester, places);
     await _searchFor(tester, 'thai with a patio');
     expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
     expect(find.text("Takeout: Google doesn't say"), findsOneWidget);
     expect(find.text('Wine: no, per Google'), findsOneWidget);
+    // An answer already on the card as a chip is not said again in the take; one that isn't, is
+    // (adversarial round 1 on #64: the take must not drop an answer the card doesn't show).
+    expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
+    expect(find.textContaining('Delivery: no, per Google.'), findsOneWidget);
     // Each answer has its own icon, so it never rests on colour alone.
     expect(find.byIcon(Icons.verified_rounded), findsOneWidget);
     expect(find.byIcon(Icons.help_outline_rounded), findsOneWidget);

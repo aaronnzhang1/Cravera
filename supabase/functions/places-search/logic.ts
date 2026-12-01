@@ -20,6 +20,7 @@ import {
   MAX_REVIEWS,
   MAX_SUMMARY,
   NEED_FIELDS,
+  needAnswer,
   type NeedField,
   nameKey,
   understand,
@@ -209,17 +210,6 @@ export type RestaurantResult = {
 /** One need, checked against Google's field: its answer, and our wording of it. */
 export type CheckedNeed = { need: NeedField; state: "yes" | "no" | "unknown"; text: string };
 
-const NEED_LABELS: Record<NeedField, string> = {
-  takeout: "Takeout",
-  delivery: "Delivery",
-  dineIn: "Dine-in",
-  servesVegetarianFood: "Vegetarian options",
-  outdoorSeating: "Outdoor seating",
-  goodForGroups: "Good for groups",
-  servesBeer: "Beer",
-  servesWine: "Wine",
-};
-
 /**
  * Each need of the intent against this place's own Google fields (TASK-012):
  * true is "yes", false is "no", a field Google didn't send is "unknown".
@@ -227,12 +217,7 @@ const NEED_LABELS: Record<NeedField, string> = {
  * names from a fixed list.
  */
 export function checkNeeds(r: RestaurantResult, needs: NeedField[]): CheckedNeed[] {
-  return needs.map((need) => {
-    const value = r.attributes?.[need];
-    const state = value === true ? "yes" : value === false ? "no" : "unknown";
-    const said = state === "yes" ? "yes, per Google" : state === "no" ? "no, per Google" : "Google doesn't say";
-    return { need, state, text: `${NEED_LABELS[need]}: ${said}` };
-  });
+  return needs.map((need) => ({ need, ...needAnswer(need, r.attributes?.[need]) }));
 }
 
 /** How many of the needs Google confirms for this place. */
@@ -879,6 +864,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     // claim is "no new places".
     matched = false;
     judging = "needs-denied";
+    // The extra search that might have found a place Google says yes for
+    // failed or had no time: "Try again", not "these are the closest" or
+    // "no new places" (as when nothing fits after a failed extra search).
+    if (incomplete) return json(502, { error: "Search failed. Try again." });
     if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
     if (seenSome()) results = [];
   }

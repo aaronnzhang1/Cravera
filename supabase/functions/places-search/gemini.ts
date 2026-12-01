@@ -136,6 +136,28 @@ export const NEED_FIELDS = [
 ] as const;
 export type NeedField = (typeof NEED_FIELDS)[number];
 
+const NEED_LABELS: Record<NeedField, string> = {
+  takeout: "Takeout",
+  delivery: "Delivery",
+  dineIn: "Dine-in",
+  servesVegetarianFood: "Vegetarian options",
+  outdoorSeating: "Outdoor seating",
+  goodForGroups: "Good for groups",
+  servesBeer: "Beer",
+  servesWine: "Wine",
+};
+
+/**
+ * Google's own answer for one need, and the server's wording of it: the only
+ * sentences the card ever shows as Google's yes or no. true is "yes", false
+ * is "no", anything else (a field Google didn't send) is "unknown".
+ */
+export function needAnswer(need: NeedField, value: unknown): { state: "yes" | "no" | "unknown"; text: string } {
+  const state = value === true ? "yes" : value === false ? "no" : "unknown";
+  const said = state === "yes" ? "yes, per Google" : state === "no" ? "no, per Google" : "Google doesn't say";
+  return { state, text: `${NEED_LABELS[need]}: ${said}` };
+}
+
 /** Needs from the fixed list only, each once, in the list's own order. */
 function needsOf(v: unknown): NeedField[] {
   if (!Array.isArray(v)) return [];
@@ -471,8 +493,11 @@ export async function judge(
   timeoutMs: number,
 ): Promise<Judgement | null> {
   if (candidates.length === 0) return null;
-  // Search plumbing (other search texts, how to rank), not something to judge against.
-  const { altQueries: _alt, sort: _sort, ...asked } = intent;
+  // Search plumbing (other search texts, how to rank), not something to judge
+  // against. Needs too (TASK-012): code checks them against Google's own
+  // fields, which the judge doesn't see, so it must not guess at them and
+  // hide a place Google never said no for.
+  const { altQueries: _alt, sort: _sort, needs: _needs, ...asked } = intent;
   const input = JSON.stringify({ intent: asked, candidates });
   const raw = await callGemini(config, JUDGE_SYSTEM, input, JUDGEMENT_SCHEMA, 1200, timeoutMs, JUDGE_TIMEOUT_MS);
   return validateJudgement(raw, candidates.map((c) => c.ref));

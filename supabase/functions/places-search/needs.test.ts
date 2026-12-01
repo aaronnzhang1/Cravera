@@ -119,6 +119,10 @@ test("a place Google says no for is not shown, whatever Gemini judges; more conf
   assert.deepEqual(body.results[1].checked?.map((c) => c.text), ["Takeout: Google doesn't say", "Outdoor seating: yes, per Google"]);
   assert.deepEqual(body.results[2].checked?.map((c) => c.state), ["unknown", "unknown"]);
   assert.deepEqual(body.results[3].checked?.map((c) => c.state), ["unknown", "unknown"]);
+  // The judge is not told the needs: Google's fields answer them, and it doesn't see those (adversarial round 1 on #64).
+  const judgedIntent = JSON.parse(String(g.geminiCalls()[0].body.input)).intent;
+  assert.equal(judgedIntent.needs, undefined);
+  assert.equal(judgedIntent.textQuery, "thai restaurant");
   // The judge never saw the place Google said no for.
   const judged = JSON.stringify(g.geminiCalls()[0].body);
   assert.ok(!judged.includes("Test Place no-patio"));
@@ -153,6 +157,31 @@ test("every open place is a no: the closest places, said as such, without asking
   const seen = await (await handle(search(patio, { excludePlaceIds: ["near-no"] }), env, fakeGoogle([no()], []).fn)).json() as Answer;
   assert.deepEqual(ids(seen), []);
   assert.equal(seen.noNewPlaces, true);
+});
+
+test("every place is a no, but the extra search failed or had no time: Try again, never 'the closest' or 'no new places' (adversarial round 1 on #64)", async () => {
+  const thin = { ...patio, altQueries: ["thai patio dining"] };
+  const no = () => places(place("no-patio", 0.001, { outdoorSeating: false }));
+  // The extra search fails.
+  const failed = fakeGoogle([no(), new Response("{}", { status: 500 })], []);
+  assert.equal((await handle(search(thin), env, failed.fn)).status, 502);
+  assert.equal(failed.placesCalls().length, 2, "the extra search was tried");
+  assert.equal((await handle(search(thin, { excludePlaceIds: ["seen"] }), env, fakeGoogle([no(), new Response("{}", { status: 500 })], []).fn)).status, 502);
+  // No time left for the extra search: the clock jumps past the budget while the first search answers.
+  const clock = { t: 0 };
+  const g = fakeGoogle([no()], []);
+  const slow = async (url: string, init: RequestInit) => {
+    const res = await g.fn(url, init);
+    if (url === PLACES_URL) clock.t += 9000;
+    return res;
+  };
+  assert.equal((await handle(search(thin), { ...env, now: () => clock.t }, slow)).status, 502);
+  assert.equal(g.placesCalls().length, 1, "no time for the extra search");
+  // The extra search worked and found a place Google says yes for: that place is the match.
+  const found = fakeGoogle([no(), places(place("patio", 0.002, { outdoorSeating: true, takeout: true }))], [allStrong(1)]);
+  const body = await (await handle(search(thin), env, found.fn)).json() as Answer;
+  assert.deepEqual(ids(body), ["patio"]);
+  assert.equal(body.matched, undefined);
 });
 
 test("without needs nothing changes: no check on the card, the same request to Google", async () => {

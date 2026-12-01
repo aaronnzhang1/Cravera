@@ -683,6 +683,16 @@ void detailsTests() {
       expect(unsure.takeMentioned, ['peanuts', 'dog']);
       expect(unsure.takeMore, isFalse);
 
+      // Google's own answers (TASK-012): only the server's sentence for a yes or a no.
+      final answered = read({
+        'text': 'A fictional noodle bar.',
+        'whatItIs': 'A fictional noodle bar.',
+        'perGoogle': ['Delivery: no, per Google', 'Vegetarian options: yes, per Google', "Wine: Google doesn't say", 'Delivery: free today', '<b>Takeout</b>: yes, per Google', 7],
+      });
+      expect(answered.takePerGoogle, ['Delivery: no, per Google', 'Vegetarian options: yes, per Google']);
+      expect(read({'text': 'A fictional noodle bar.', 'perGoogle': ['Delivery: no, per Google']}).takePerGoogle, isEmpty);
+      expect(both.takePerGoogle, isEmpty);
+
       // The server says a list was cut, or this app cuts one itself: never silently.
       Map<String, dynamic> listed(Object? notMentioned, {Object? more}) =>
           {'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': notMentioned, 'more': more};

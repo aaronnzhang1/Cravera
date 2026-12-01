@@ -43,6 +43,10 @@ class PlaceDetails {
   /// True when the craving had more such words than the lists carry.
   final bool takeMore;
 
+  /// Google's own yes or no for craving words one of its fields answers
+  /// (TASK-012), in the server's sentences: "Delivery: no, per Google".
+  final List<String> takePerGoogle;
+
   /// True when any note of the take is Gemini's rather than the template.
   final bool takeIsAi;
 
@@ -65,6 +69,7 @@ class PlaceDetails {
     this.takeNotMentioned = const [],
     this.takeMentioned = const [],
     this.takeMore = false,
+    this.takePerGoogle = const [],
     this.takeIsAi = false,
     this.why = const [],
   });
@@ -84,6 +89,16 @@ class PlaceDetails {
         if (v is List)
           for (final w in v)
             if (w is String && _word.hasMatch(w)) w,
+      ].take(_maxListed).toList();
+
+  /// The server's sentence for a yes or a no from one of Google's fields,
+  /// and nothing else (the same shape the needs check on a pick has).
+  static final _perGoogle = RegExp(r"^\p{L}[\p{L} \-]{0,29}: (yes|no), per Google$", unicode: true);
+
+  static List<String> _perGoogleList(Object? v) => [
+        if (v is List)
+          for (final line in v)
+            if (line is String && _perGoogle.hasMatch(line)) line,
       ].take(_maxListed).toList();
 
   static bool _longer(Object? v) => v is List && v.whereType<String>().where(_word.hasMatch).length > _maxListed;
@@ -145,6 +160,7 @@ class PlaceDetails {
       takeWhy: take is Map<String, dynamic> && whatItIs != null ? _text(take['whyItSuitsYou']) : null,
       takeNotMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['notMentioned']) : const [],
       takeMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['mentioned']) : const [],
+      takePerGoogle: take is Map<String, dynamic> && whatItIs != null ? _perGoogleList(take['perGoogle']) : const [],
       // Also true when this app had to cut a list itself, so a cut is never silent.
       takeMore: take is Map<String, dynamic> &&
           whatItIs != null &&
