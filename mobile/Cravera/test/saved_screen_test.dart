@@ -775,6 +775,20 @@ void main() {
       expect(find.text('Open now from your list'), findsNothing);
     });
 
+    testWidgets('the card fits a 320 dp phone at 2x text', (tester) async {
+      final api = _Api()
+        ..basicsAnswer = basics
+        ..hoursAnswer = ((ids) => [
+              for (final id in ids)
+                SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? DateTime.now().add(const Duration(hours: 2)).toUtc() : null),
+            ]);
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api, size: const Size(320, 568), textScale: 2);
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(find.text('Open now from your list'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+    });
+
     testWidgets('the card goes at closing time with the screen left alone', (tester) async {
       var t = DateTime.now();
       final closes = t.add(const Duration(minutes: 1));

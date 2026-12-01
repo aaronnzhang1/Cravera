@@ -603,7 +603,8 @@ class _ListHeading extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
-          ?sort,
+          // Both wrap at large text sizes on narrow phones.
+          if (sort != null) Flexible(child: sort!),
         ],
       ),
     );
@@ -627,7 +628,7 @@ class _SortMenu extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.accent)),
+            Flexible(child: Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.accent))),
             const Icon(Icons.expand_more_rounded, color: AppColors.accent),
           ],
         ),
@@ -809,7 +810,8 @@ class _OpenNowCard extends StatelessWidget {
                     children: [
                       Container(width: 8, height: 8, decoration: const BoxDecoration(color: AppColors.sage, shape: BoxShape.circle)),
                       const SizedBox(width: 6),
-                      Text('Open now from your list', style: text.labelLarge?.copyWith(color: AppColors.sage)),
+                      // Wraps at large text sizes on narrow phones.
+                      Flexible(child: Text('Open now from your list', style: text.labelLarge?.copyWith(color: AppColors.sage))),
                     ],
                   ),
                   const SizedBox(height: 8),
