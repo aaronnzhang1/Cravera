@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
-import { cityOf, FIELD_MASK, handle, HOURS_FIELD_MASK, hoursRequest, mapBasics, mapHours, MAX_HOURS_PLACES } from "./logic.ts";
+import { cityOf, FIELD_MASK, handle, HOURS_FIELD_MASK, hoursRequest, mapBasics, mapHours, MAX_BODY_BYTES, MAX_HOURS_PLACES } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
 const TOKEN = "fake.user.token-0123456789abcdef";
@@ -323,4 +323,29 @@ test("the list request is unchanged: an empty body still lists, without the hour
   assert.equal(res.status, 200);
   assert.equal((await res.json()).places[0].placeId, "a");
   assert.equal((b.calls[1].init.headers as Record<string, string>)["X-Goog-FieldMask"], FIELD_MASK);
+});
+
+test("a large or slow body is cut off by size or time, before the database or Google is called", async () => {
+  const headers = { apikey: KEY, authorization: `Bearer ${TOKEN}` };
+  // Larger than the cap, streamed without a length.
+  let cancelled = false;
+  const big = new ReadableStream<Uint8Array>({
+    pull(c) {
+      c.enqueue(new Uint8Array(1000).fill(32));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const tooLarge = await handle(new Request("http://localhost/saved-places", { method: "POST", headers, body: big, duplex: "half" } as RequestInit), env, neverCalled);
+  assert.equal(tooLarge.status, 413);
+  assert.ok(cancelled, "the upload is stopped");
+  assert.ok(MAX_BODY_BYTES <= 2000);
+
+  // A body that never finishes: stopped at the deadline.
+  const slow = new ReadableStream<Uint8Array>({ pull: () => new Promise(() => {}) });
+  const started = Date.now();
+  const timedOut = await handle(new Request("http://localhost/saved-places", { method: "POST", headers, body: slow, duplex: "half" } as RequestInit), env, neverCalled, 50);
+  assert.equal(timedOut.status, 408);
+  assert.ok(Date.now() - started < 2000);
 });

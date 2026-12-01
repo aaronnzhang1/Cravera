@@ -655,6 +655,63 @@ void main() {
     expect(api.hoursRequests, hasLength(2));
   });
 
+  group('Open now: failures and closing (TASK-011 PR 3, review round 1)', () {
+    const basics = [
+      SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville', latitude: 10, longitude: 20.01),
+      SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testville', latitude: 10, longitude: 20.02),
+    ];
+    const rows = [SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1), SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1)];
+    const here = SearchLocation(latitude: 10, longitude: 20, label: 'Test spot');
+
+    testWidgets('a failed hours request is not repeated by redraws; only after the wait', (tester) async {
+      final api = _Api()..basicsAnswer = basics; // hoursAnswer unset: every hours request fails
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
+      var t = DateTime.now();
+      session.saved.clock = () => t;
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(1));
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.text('Been (0)'));
+        await _settle(tester);
+        await tester.tap(find.text('Want to go (2)'));
+        await _settle(tester);
+      }
+      expect(api.hoursRequests, hasLength(1), reason: 'redraws do not ask again');
+      expect(find.text('Open now from your list'), findsNothing);
+
+      t = t.add(SavedHub.hoursRetryAfter + const Duration(seconds: 1));
+      await tester.tap(find.text('Been (0)'));
+      await _settle(tester);
+      await tester.tap(find.text('Want to go (2)'));
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(2), reason: 'asked again after the wait');
+    });
+
+    testWidgets('the card goes at closing time with the screen left alone', (tester) async {
+      var t = DateTime.now();
+      final closes = t.add(const Duration(minutes: 1));
+      final api = _Api()
+        ..basicsAnswer = basics
+        ..hoursAnswer = ((ids) => [
+              for (final id in ids)
+                SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null),
+            ]);
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
+      session.saved.clock = () => t;
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(find.text('Open now from your list'), findsOneWidget);
+
+      // Nothing is touched; the closing time passes.
+      t = t.add(const Duration(minutes: 2));
+      await tester.pump(const Duration(minutes: 2));
+      await _settle(tester);
+      expect(find.text('Open now from your list'), findsNothing);
+      expect(find.text('Closed now'), findsNWidgets(2));
+    });
+  });
+
   testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
     final api = _Api()
       ..basicsAnswer = const [

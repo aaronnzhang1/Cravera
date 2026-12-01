@@ -152,6 +152,50 @@ async function lookup(
   }
 }
 
+/** The largest body read; the hours request is far smaller. */
+export const MAX_BODY_BYTES = 2000;
+
+/**
+ * The body as text, read with a byte cap and a time limit: it stops (and
+ * cancels the upload) as soon as either is reached, so a large or slow body
+ * holds no memory or time. An empty body is "".
+ */
+export async function readCapped(req: Request, maxBytes: number, timeoutMs: number): Promise<string | "too_large" | "timeout"> {
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), Math.max(0, timeoutMs));
+  });
+  try {
+    while (true) {
+      const next = await Promise.race([reader.read(), late]);
+      if (next === "timeout") {
+        reader.cancel().catch(() => {});
+        return "timeout";
+      }
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > maxBytes) {
+        reader.cancel().catch(() => {});
+        return "too_large";
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 /**
  * The hours request's place IDs: 1 to MAX_HOURS_PLACES distinct valid IDs, or
  * null. Whether they are the caller's own is checked against their rows.
@@ -200,10 +244,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn, deadlineM
     return json(500, { error: "Saved places are not configured." });
   }
   // An empty body (older apps) is the list; {"hours": [...]} asks for hours.
+  // Read with a byte cap and the request's own deadline, before the
+  // caller's token is checked against the database.
   let body: unknown = {};
+  const text = await readCapped(req, MAX_BODY_BYTES, left());
+  if (text === "too_large") return json(413, { error: "Request too large." });
+  if (text === "timeout") return json(408, { error: "The request took too long." });
   try {
-    const text = await req.text();
-    if (text.length > 2000) return json(413, { error: "Request too large." });
     if (text.trim()) body = JSON.parse(text);
   } catch {
     return json(400, { error: "Body must be valid JSON." });

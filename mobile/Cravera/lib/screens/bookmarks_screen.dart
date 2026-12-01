@@ -51,8 +51,26 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   /// The account the search words and filters were chosen for.
   int? _filtersGeneration;
 
+  /// Redraws when an open place shown closes or its hours stop being fresh,
+  /// so an idle screen never keeps recommending a closed place.
+  Timer? _hoursTimer;
+  DateTime? _hoursTimerAt;
+
+  void _redrawAt(DateTime? at, DateTime now) {
+    if (at == _hoursTimerAt) return;
+    _hoursTimer?.cancel();
+    _hoursTimerAt = at;
+    if (at == null) return;
+    final wait = at.difference(now);
+    _hoursTimer = Timer(wait.isNegative ? Duration.zero : wait + const Duration(seconds: 1), () {
+      _hoursTimerAt = null;
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
+    _hoursTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -84,11 +102,11 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
 
   /// What a place's hours say now: "Open until 10 PM" (open) or "Closed
   /// now"; null when its hours weren't asked for or Google said nothing.
-  ({String label, bool open})? _openState(SavedHours? h, bool use24h) {
+  ({String label, bool open})? _openState(SavedHours? h, bool use24h, DateTime now) {
     if (h == null || h.openNow == null) return null;
     if (h.openNow == true) {
       final line = hoursLine(
-        now: DateTime.now(),
+        now: now,
         closesAt: h.closesAt,
         closesLocal: h.closesLocal,
         hoursDate: h.hoursDate,
@@ -199,8 +217,18 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       final ids = [for (final (p, _) in checked) p.placeId];
       WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadHours(ids));
     }
-    final openStates = {for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h)};
+    final now = hub.clock();
+    final openStates = {for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, now)};
     final openNow = [for (final (p, m) in checked) if (openStates[p.placeId]?.open == true) (p, m)].firstOrNull;
+    // The next moment what is shown can change: a shown open place closing,
+    // or hours going stale (then they are asked for again).
+    DateTime? redraw;
+    for (final (p, _) in checked) {
+      for (final t in [if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt, hub.hoursExpiry(p.placeId)]) {
+        if (t != null && (redraw == null || t.isBefore(redraw))) redraw = t;
+      }
+    }
+    _redrawAt(_tab == SavedStatus.wantToGo ? redraw : null, now);
 
     final list = ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + (showMapButton ? 72 : 0)),

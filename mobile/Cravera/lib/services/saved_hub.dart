@@ -150,6 +150,15 @@ class SavedHub extends ChangeNotifier {
   final Set<String> _hoursLoading = {};
   static const hoursFresh = Duration(minutes: 15);
 
+  /// Places whose hours couldn't be had (no answer, a refusal, or left out),
+  /// with when: not asked for again until [hoursRetryAfter] has passed, so a
+  /// lasting failure never turns redraws into a stream of requests.
+  final Map<String, DateTime> _hoursFailed = {};
+  static const hoursRetryAfter = Duration(minutes: 5);
+
+  /// When [placeId]'s hours stop being fresh, if they are here.
+  DateTime? hoursExpiry(String placeId) => _hours[placeId]?.$2.add(hoursFresh);
+
   /// The clock, for tests.
   DateTime Function() clock = DateTime.now;
 
@@ -165,9 +174,15 @@ class SavedHub extends ChangeNotifier {
     final account = _account;
     final token = accessToken?.call();
     if (p == null || account == null || token == null) return;
+    final now = clock();
+    bool coolingDown(String id) {
+      final failed = _hoursFailed[id];
+      return failed != null && now.difference(failed) < hoursRetryAfter;
+    }
+
     final ask = [
       for (final id in placeIds.take(3))
-        if (hours(id) == null && !_hoursLoading.contains(id) && contains(id)) id,
+        if (hours(id) == null && !_hoursLoading.contains(id) && contains(id) && !coolingDown(id)) id,
     ];
     if (ask.isEmpty) return;
     final generation = _generation;
@@ -178,6 +193,11 @@ class SavedHub extends ChangeNotifier {
     final at = clock();
     for (final h in answer ?? const <SavedHours>[]) {
       _hours[h.placeId] = (h, at);
+      _hoursFailed.remove(h.placeId);
+    }
+    // No answer, or a place left out of it: wait before asking again.
+    for (final id in ask) {
+      if (!_hours.containsKey(id) || _hours[id]!.$2 != at) _hoursFailed[id] = at;
     }
     notifyListeners();
   }
@@ -238,6 +258,7 @@ class SavedHub extends ChangeNotifier {
     _photoLoading.clear();
     _hours.clear();
     _hoursLoading.clear();
+    _hoursFailed.clear();
     _photoFailed.clear();
     _status = SavedLoadStatus.idle;
     _basicsStatus = SavedLoadStatus.idle;
