@@ -46,6 +46,36 @@ Future<PlacesSearchError?> errorFor(MockClient client) async {
 }
 
 void main() {
+  test('saved basics: the type name and the first photo with its authors; an older server sends neither', () async {
+    final service = serviceWith(MockClient((request) async => http.Response(
+          jsonEncode({
+            'places': [
+              {
+                'placeId': 'p1',
+                'name': 'Test Noodle House',
+                'city': 'Testville',
+                'cuisine': ' Ramen Restaurant ',
+                'photo': {
+                  'name': 'places/p1/photos/a',
+                  'authors': [
+                    {'name': 'Test Author', 'uri': 'https://maps.google.com/contrib/1'},
+                  ],
+                },
+              },
+              {'placeId': 'p2', 'name': 'Fictional Taqueria', 'photo': {'name': 'places/p2/photos/b', 'authors': []}},
+              {'placeId': 'p3', 'name': 'Older Server Place'},
+            ],
+          }),
+          200,
+        )));
+    final basics = (await service.savedBasics(accessToken: 'fake-token'))!;
+    expect(basics[0].cuisine, 'Ramen Restaurant');
+    expect(basics[0].photo?.name, 'places/p1/photos/a');
+    expect(basics[0].photo?.authors.single.name, 'Test Author');
+    expect(basics[1].photo, isNull, reason: 'a photo without its authors is not shown');
+    expect((basics[2].cuisine, basics[2].photo), (null, null));
+  });
+
   group('understand (TASK-UI-4 two-step search)', () {
     const at = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
     const intent = {'textQuery': 'ramen', 'includedType': null, 'priceLevels': <int>[], 'distance': 'any', 'wants': <String>[], 'avoids': <String>[]};

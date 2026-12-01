@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/place_details.dart';
 import 'places_service.dart';
 import 'saved_places_service.dart';
 
@@ -10,7 +11,17 @@ enum SavedLoadStatus { idle, loading, loaded, failed }
 /// Fresh basics for one saved place, from the `saved-places` function. Never
 /// stored: fetched each time Saved opens (Google's terms).
 class SavedBasics {
-  const SavedBasics({required this.placeId, this.name, this.address, this.city, this.latitude, this.longitude, this.missing = false});
+  const SavedBasics({
+    required this.placeId,
+    this.name,
+    this.address,
+    this.city,
+    this.latitude,
+    this.longitude,
+    this.cuisine,
+    this.photo,
+    this.missing = false,
+  });
 
   final String placeId;
   final String? name;
@@ -18,6 +29,14 @@ class SavedBasics {
   final String? city;
   final double? latitude;
   final double? longitude;
+
+  /// Google's name for the place's main type ("Thai Restaurant"); null from
+  /// an older server.
+  final String? cuisine;
+
+  /// The place's first photo with its authors; the image comes from
+  /// `place-photo` and is fetched only where it is shown.
+  final DetailPhoto? photo;
 
   /// Google no longer knows this place (closed for good or removed).
   final bool missing;

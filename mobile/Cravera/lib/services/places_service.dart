@@ -332,6 +332,8 @@ class PlacesService {
           city: p['city'] is String ? p['city'] as String : null,
           latitude: lat is num && lng is num ? lat.toDouble() : null,
           longitude: lat is num && lng is num ? lng.toDouble() : null,
+          cuisine: p['cuisine'] is String && (p['cuisine'] as String).trim().isNotEmpty ? (p['cuisine'] as String).trim() : null,
+          photo: DetailPhoto.fromJson(p['photo']),
           missing: p['error'] == 'not_found',
         ));
       }
