@@ -2549,7 +2549,13 @@ class _TravellingEdgeState extends State<_TravellingEdge> with SingleTickerProvi
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Positioned.fill(
+        // Larger than the field on every side by [_EdgePainter.room], so the
+        // line and its glow are drawn inside this layer's own bounds.
+        Positioned(
+          left: -_EdgePainter.room,
+          top: -_EdgePainter.room,
+          right: -_EdgePainter.room,
+          bottom: -_EdgePainter.room,
           child: IgnorePointer(
             child: RepaintBoundary(child: CustomPaint(painter: _EdgePainter(_turn))),
           ),
@@ -2566,10 +2572,16 @@ class _EdgePainter extends CustomPainter {
 
   static const _clay = Color(0xFFC98B6B);
 
+  /// The space around the field this painter's layer has: the line sits 1.5
+  /// outside the field, and its glow (a 6 wide stroke blurred by 7) reaches
+  /// about 20 further.
+  static const room = 24.0;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final edge = RRect.fromRectAndRadius(rect.inflate(1.5), Radius.circular(size.height));
+    // The field itself, inside this larger layer.
+    final rect = (Offset.zero & size).deflate(room);
+    final edge = RRect.fromRectAndRadius(rect.inflate(1.5), Radius.circular(rect.height));
     final shader = SweepGradient(
       colors: [
         AppColors.accentLight.withValues(alpha: 0.20),
