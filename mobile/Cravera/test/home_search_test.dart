@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
+import 'package:cravera/models/place_details.dart';
 import 'package:cravera/models/restaurant.dart';
 import 'package:cravera/screens/home_screen.dart';
 import 'package:cravera/services/craving_search.dart';
@@ -127,6 +128,55 @@ void main() {
     await _settle(tester);
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(find.text('nearby'), findsNothing);
+  });
+
+  testWidgets("the card shows what the guest needed and Google's answer for each, only when there are some (TASK-012)", (tester) async {
+    final checked = Restaurant(
+      placeId: 'm',
+      name: 'Test Patio Thai',
+      latitude: 10.001,
+      longitude: 20.001,
+      checkedNeeds: const [
+        CheckedNeed(text: 'Outdoor seating: yes, per Google', state: NeedState.yes),
+        CheckedNeed(text: "Takeout: Google doesn't say", state: NeedState.unknown),
+        CheckedNeed(text: 'Wine: no, per Google', state: NeedState.no),
+      ],
+    );
+    // The details answer repeats the patio answer (already a chip) and adds one the search didn't check.
+    final places = FakePlaces((_) => [checked, _place('b', 'Sample Ramen Bar')])
+      ..detailsAnswer = (id) => PlaceDetails(
+            placeId: id,
+            take: 'A fictional place.',
+            takeWhatItIs: 'A fictional place.',
+            takePerGoogle: id == 'm' ? const ['Outdoor seating: yes, per Google', 'Delivery: no, per Google'] : const [],
+            // "Why this pick" facts for the same Google fields as the needs, and one that isn't a need.
+            why: id == 'm' ? const ['Outdoor seating', 'Serves wine', 'Rated 4.6 on Google'] : const [],
+          );
+    await _homeWith(tester, places);
+    await _searchFor(tester, 'thai with a patio');
+    expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
+    expect(find.text("Takeout: Google doesn't say"), findsOneWidget);
+    expect(find.text('Wine: no, per Google'), findsOneWidget);
+    // An answer already on the card as a chip is not said again in the take; one that isn't, is
+    // (adversarial round 1 on #64: the take must not drop an answer the card doesn't show).
+    expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
+    expect(find.textContaining('Delivery: no, per Google.'), findsOneWidget);
+    // A fact a "yes" chip already says isn't repeated as a "why this pick" chip; one whose need is a "no", and
+    // one that is no need at all, still show (seen live on #64: takeout said three times on one card).
+    expect(find.text('Outdoor seating'), findsNothing);
+    expect(find.text('Serves wine'), findsOneWidget);
+    expect(find.text('Rated 4.6 on Google'), findsOneWidget);
+    // Each answer has its own icon, so it never rests on colour alone.
+    expect(find.byIcon(Icons.verified_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.help_outline_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.cancel_outlined), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await _tapVisible(tester, find.text('Not this'));
+    await _settle(tester);
+    expect(find.text('Sample Ramen Bar'), findsOneWidget);
+    expect(find.textContaining('per Google'), findsNothing, reason: 'a place with no checked need shows none');
+    expect(find.textContaining("Google doesn't say"), findsNothing);
   });
 
   testWidgets('the card shows the server reasons for the pick, only when there are some', (tester) async {

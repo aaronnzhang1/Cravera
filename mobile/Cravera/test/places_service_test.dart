@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:cravera/core/constants.dart';
 import 'package:cravera/models/place_details.dart';
+import 'package:cravera/models/restaurant.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/screens/home_screen.dart' show searchErrorText;
 import 'package:cravera/services/places_service.dart';
@@ -233,6 +234,46 @@ void main() {
       // An older server sends one author; a non-Google Maps link is dropped.
       expect(b.photoCredits.map((p) => p.name), ['Old Server Tester']);
       expect(b.photoMapsUri, isNull);
+    });
+
+    test("the needs check is kept only in the server's exact shape (TASK-012)", () {
+      final [a, b] = PlacesService.parseResults(jsonEncode({
+        'results': [
+          result(placeId: 'a', overrides: {
+            'checked': [
+              {'need': 'outdoorSeating', 'state': 'yes', 'text': 'Outdoor seating: yes, per Google'},
+              {'need': 'takeout', 'state': 'no', 'text': 'Takeout: no, per Google'},
+              {'need': 'servesWine', 'state': 'unknown', 'text': "Wine: Google doesn't say"},
+              // a sentence that says something other than its state
+              {'need': 'delivery', 'state': 'no', 'text': 'Delivery: yes, per Google'},
+              // a state this app doesn't know, free text, markup, a missing part, not an object
+              {'need': 'delivery', 'state': 'maybe', 'text': 'Delivery: yes, per Google'},
+              {'need': 'delivery', 'state': 'yes', 'text': 'Free delivery today only!'},
+              {'need': 'delivery', 'state': 'yes', 'text': '<b>Delivery</b>: yes, per Google'},
+              {'need': 'delivery', 'state': 'yes', 'text': 'Delivery 24/7: yes, per Google'},
+              {'need': 'delivery', 'state': 'yes'},
+              {'state': 'yes', 'text': 42},
+              'Delivery: yes, per Google',
+            ],
+          }),
+          result(placeId: 'b'),
+        ],
+      }));
+      expect(a.checkedNeeds.map((n) => (n.text, n.state)), [
+        ('Outdoor seating: yes, per Google', NeedState.yes),
+        ('Takeout: no, per Google', NeedState.no),
+        ("Wine: Google doesn't say", NeedState.unknown),
+      ]);
+      expect(b.checkedNeeds, isEmpty, reason: 'a server built before TASK-012 sends none');
+      final many = PlacesService.parseResults(jsonEncode({
+        'results': [
+          result(placeId: 'c', overrides: {
+            'checked': [for (var i = 0; i < 12; i++) {'state': 'yes', 'text': 'Takeout: yes, per Google'}],
+          }),
+        ],
+      }));
+      expect(many.single.checkedNeeds, hasLength(8));
+      expect(PlacesService.parseResults(jsonEncode({'results': [result(placeId: 'd', overrides: {'checked': 'yes'})]})).single.checkedNeeds, isEmpty);
     });
 
     test('keeps only short plain reasons; none by default', () {
@@ -641,6 +682,16 @@ void detailsTests() {
       expect(unsure.takeNotMentioned, ['vegan', 'quiet', "kids'", 'crème']);
       expect(unsure.takeMentioned, ['peanuts', 'dog']);
       expect(unsure.takeMore, isFalse);
+
+      // Google's own answers (TASK-012): only the server's sentence for a yes or a no.
+      final answered = read({
+        'text': 'A fictional noodle bar.',
+        'whatItIs': 'A fictional noodle bar.',
+        'perGoogle': ['Delivery: no, per Google', 'Vegetarian options: yes, per Google', "Wine: Google doesn't say", 'Delivery: free today', '<b>Takeout</b>: yes, per Google', 7],
+      });
+      expect(answered.takePerGoogle, ['Delivery: no, per Google', 'Vegetarian options: yes, per Google']);
+      expect(read({'text': 'A fictional noodle bar.', 'perGoogle': ['Delivery: no, per Google']}).takePerGoogle, isEmpty);
+      expect(both.takePerGoogle, isEmpty);
 
       // The server says a list was cut, or this app cuts one itself: never silently.
       Map<String, dynamic> listed(Object? notMentioned, {Object? more}) =>

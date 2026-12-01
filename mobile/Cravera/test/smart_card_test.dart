@@ -216,6 +216,27 @@ void main() {
     expect(tester.getSemantics(find.text('WHAT IT IS')), isSemantics(label: 'What it is', isHeader: true));
     handle.dispose();
 
+    // Google's own answer for what the guest asked (TASK-012): said in the take, on its own or with the rest.
+    await _card(
+      tester,
+      (id) => PlaceDetails(
+        placeId: id,
+        take: 'A ramen restaurant.',
+        takeWhatItIs: 'A ramen restaurant.',
+        takePerGoogle: const ['Delivery: no, per Google', 'Takeout: yes, per Google'],
+        takeNotMentioned: const ['vegan'],
+      ),
+    );
+    expect(
+      find.text("Delivery: no, per Google. Takeout: yes, per Google. Google's data for this place doesn't mention: vegan. Check with the restaurant if it matters."),
+      findsOneWidget,
+    );
+    await _card(
+      tester,
+      (id) => PlaceDetails(placeId: id, take: 'A ramen restaurant.', takeWhatItIs: 'A ramen restaurant.', takePerGoogle: const ['Delivery: no, per Google']),
+    );
+    expect(find.text('Delivery: no, per Google. Check with the restaurant if it matters.'), findsOneWidget);
+
     // Only words the data has, and a cut list: the line says so.
     await _card(
       tester,

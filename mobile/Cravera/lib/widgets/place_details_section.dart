@@ -117,6 +117,10 @@ class TakePanel extends StatelessWidget {
 
   /// The guest asked about more such words than the lists carry.
   final bool more;
+
+  /// Google's own yes or no for what the guest asked (TASK-012), in the
+  /// server's sentences, without those in [shown].
+  final List<String> perGoogle;
   final bool isAi;
   const TakePanel({
     super.key,
@@ -126,6 +130,7 @@ class TakePanel extends StatelessWidget {
     this.notMentioned = const [],
     this.mentioned = const [],
     this.more = false,
+    this.perGoogle = const [],
     required this.isAi,
   });
 
@@ -134,6 +139,7 @@ class TakePanel extends StatelessWidget {
   String get _unconfirmed {
     final and = more ? ', and more' : '';
     return [
+      for (final line in perGoogle) '$line.',
       if (notMentioned.isNotEmpty) "Google's data for this place doesn't mention: ${notMentioned.join(', ')}$and.",
       if (mentioned.isNotEmpty)
         "Google's data or reviews mention: ${mentioned.join(', ')}${notMentioned.isEmpty ? and : ''}. Read them before you decide.",
@@ -141,8 +147,14 @@ class TakePanel extends StatelessWidget {
     ].join(' ');
   }
 
-  TakePanel.of(PlaceDetails details, {super.key})
-      : take = details.take!,
+  /// [shown]: the same sentences already on the card (the pick's needs
+  /// check), so each of Google's answers is said once.
+  TakePanel.of(PlaceDetails details, {super.key, Set<String> shown = const {}})
+      : perGoogle = [
+          for (final line in details.takePerGoogle)
+            if (!shown.contains(line)) line,
+        ],
+        take = details.take!,
         whatItIs = details.takeWhatItIs,
         why = details.takeWhy,
         notMentioned = details.takeNotMentioned,
@@ -200,7 +212,7 @@ class TakePanel extends StatelessWidget {
                 const SizedBox(height: 10),
                 ..._note(text, 'Why it suits you', why!),
               ],
-              if (notMentioned.isNotEmpty || mentioned.isNotEmpty) ...[
+              if (perGoogle.isNotEmpty || notMentioned.isNotEmpty || mentioned.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -252,7 +264,7 @@ class _Loaded extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (details.take != null) TakePanel.of(details),
+          if (details.take != null) TakePanel.of(details, shown: {for (final n in restaurant.checkedNeeds) n.text}),
           if (details.editorialSummary != null) ...[
             const SizedBox(height: 20),
             Text('About', style: text.titleMedium),

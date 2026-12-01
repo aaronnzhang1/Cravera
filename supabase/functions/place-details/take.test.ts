@@ -170,11 +170,12 @@ test("explain: a checked Gemini answer is used; a bad take falls back to the tem
     notMentioned: [],
     mentioned: [],
     more: false,
+    perGoogle: [],
   });
   assert.deepEqual(r.why.map((f) => f.field), ["dineIn"]);
 
   const bad = gemini(notes({ whatItIs: "Open till midnight, mains 15.", whyItSuitsYou: "It costs 20 and closes late." }));
-  assert.deepEqual((await explain(bad, rich(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false });
+  assert.deepEqual((await explain(bad, rich(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false, perGoogle: [] });
 
   const down = { ...good, fetchFn: async () => new Response("", { status: 503 }) };
   const f = await explain(down, rich(), noRange, 5000);
@@ -294,6 +295,7 @@ test("explain: each note stands or falls on its own checks", async () => {
       notMentioned: [],
       mentioned: [],
       more: false,
+      perGoogle: [],
     });
 
     // "Why it suits you" that breaks a word rule, or names what the data doesn't, is left out; "What it is" stays.
@@ -305,7 +307,7 @@ test("explain: each note stands or falls on its own checks", async () => {
       5,
     ]) {
       const r = await explain(gemini(notes({ whyItSuitsYou })), rich(), noRange, 5000);
-      assert.deepEqual(r.take, { text: "A cozy ramen spot known for its rich broth.", source: "ai", whatItIs: "A cozy ramen spot known for its rich broth.", whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false }, String(whyItSuitsYou));
+      assert.deepEqual(r.take, { text: "A cozy ramen spot known for its rich broth.", source: "ai", whatItIs: "A cozy ramen spot known for its rich broth.", whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false, perGoogle: [] }, String(whyItSuitsYou));
     }
 
     // One invented sentence is removed; the rest of the note is kept.
@@ -322,7 +324,7 @@ test("explain: each note stands or falls on its own checks", async () => {
     // A place Google says nothing about gets no AI note in words it has no data for.
     const bare = details({ editorialSummary: null, reviews: [] });
     const r = await explain(gemini(notes()), bare, noRange, 5000);
-    assert.deepEqual(r.take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false });
+    assert.deepEqual(r.take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false, perGoogle: [] });
     // Dropped notes are logged as labels only, never the words.
     assert.equal(logged.length, 2);
     assert.ok(logged.every((v) => /^place-details: (what-it-is|why-it-suits-you) dropped by checks$/.test(String(v))));
@@ -462,16 +464,44 @@ test("what the card says it can't confirm is picked by code, and nothing borrowe
   const diet = "vegan gluten-free ramen with parking for my kids and dog";
 
   // sensitive words the data lacks: always, in the guest's order
-  assert.deepEqual(unconfirmed(diet, place, []), { notMentioned: ["vegan", "gluten", "parking", "kids", "dog"], mentioned: [], more: false });
+  assert.deepEqual(unconfirmed(diet, place, []), { notMentioned: ["vegan", "gluten", "parking", "kids", "dog"], mentioned: [], more: false, perGoogle: [] });
   // sensitive words the data has (a review, or an attribute Places reports true): pointed to, never judged
   const some = placeWords(rich({ attributes: { servesVegetarianFood: true, delivery: true }, reviews: [review("Great vegan broth and easy parking.")] }));
-  assert.deepEqual(unconfirmed(diet, some, []), { notMentioned: ["gluten", "kids", "dog"], mentioned: ["vegan", "parking"], more: false });
-  assert.deepEqual(unconfirmed("vegetarian delivery", some, []), { notMentioned: [], mentioned: ["vegetarian", "delivery"], more: false });
+  assert.deepEqual(unconfirmed(diet, some, []), { notMentioned: ["gluten", "kids", "dog"], mentioned: ["vegan", "parking"], more: false, perGoogle: [] });
+  assert.deepEqual(unconfirmed("vegetarian delivery", some, []), { notMentioned: [], mentioned: ["vegetarian", "delivery"], more: false, perGoogle: [] });
+  // a word one of Google's own fields answers, yes or no, is in neither list: Google's answer is said instead,
+  // in the same sentence the pick's needs check uses, once per field (TASK-012; adversarial round 1 on #64)
+  const { googleAnswers } = await import("./take.ts");
+  const fields = rich({ attributes: { servesVegetarianFood: true, delivery: false, takeout: true } });
+  assert.deepEqual(
+    unconfirmed("vegetarian vegan delivery, they deliver, takeout with outdoor seating", placeWords(fields), [], googleAnswers(fields)),
+    {
+      notMentioned: ["vegan", "outdoor"],
+      mentioned: [],
+      more: false,
+      perGoogle: ["Vegetarian options: yes, per Google", "Delivery: no, per Google", "Takeout: yes, per Google"],
+    },
+  );
+  assert.equal(
+    unconfirmedText(unconfirmed("delivery", placeWords(fields), [], googleAnswers(fields))),
+    "Delivery: no, per Google. Check with the restaurant if it matters.",
+  );
+  // a patio is outdoor seating: Google's field answers it, yes or no; absent, it is a word the data lacks
+  // (adversarial round 2 on #64)
+  const patioYes = rich({ attributes: { outdoorSeating: true } });
+  const patioNo = rich({ attributes: { outdoorSeating: false } });
+  const patioAbsent = rich({ attributes: {} });
+  const patio = (d: Details) => unconfirmed("ramen on a patio", placeWords(d), [], googleAnswers(d));
+  assert.deepEqual(patio(patioYes), { notMentioned: [], mentioned: [], more: false, perGoogle: ["Outdoor seating: yes, per Google"] });
+  assert.deepEqual(patio(patioNo), { notMentioned: [], mentioned: [], more: false, perGoogle: ["Outdoor seating: no, per Google"] });
+  assert.deepEqual(patio(patioAbsent), { notMentioned: ["patio"], mentioned: [], more: false, perGoogle: [] });
+  // a field Google didn't send answers nothing
+  assert.equal(googleAnswers(rich({ attributes: {} })).size, 0);
   // what "Why it suits you" borrowed comes after them
-  assert.deepEqual(unconfirmed("a quiet romantic vegan spot", place, ["romantic"]), { notMentioned: ["vegan", "romantic"], mentioned: [], more: false });
+  assert.deepEqual(unconfirmed("a quiet romantic vegan spot", place, ["romantic"]), { notMentioned: ["vegan", "romantic"], mentioned: [], more: false, perGoogle: [] });
   // nothing to say
-  assert.deepEqual(unconfirmed("cozy ramen", place, []), { notMentioned: [], mentioned: [], more: false });
-  assert.deepEqual(unconfirmed(null, place, []), { notMentioned: [], mentioned: [], more: false });
+  assert.deepEqual(unconfirmed("cozy ramen", place, []), { notMentioned: [], mentioned: [], more: false, perGoogle: [] });
+  assert.deepEqual(unconfirmed(null, place, []), { notMentioned: [], mentioned: [], more: false, perGoogle: [] });
   assert.deepEqual(unconfirmed("vegan vegan ramen", place, ["vegan"]).notMentioned, ["vegan"], "listed once");
 
   // more sensitive words than the card lists: the list is cut and says so
@@ -484,7 +514,7 @@ test("what the card says it can't confirm is picked by code, and nothing borrowe
   assert.match(unconfirmedText(cut), /wheat, and more\. Check with the restaurant if it matters\.$/);
 
   // the server's sentences, as an older app reads them
-  assert.equal(unconfirmedText({ notMentioned: [], mentioned: [], more: false }), "");
+  assert.equal(unconfirmedText({ notMentioned: [], mentioned: [], more: false, perGoogle: [] }), "");
   assert.equal(
     unconfirmedText(unconfirmed(diet, some, [])),
     "Google's data for this place doesn't mention: gluten, kids, dog. Google's data or reviews mention: vegan, parking. Read them before you decide. Check with the restaurant if it matters.",
@@ -502,6 +532,7 @@ test("explain: the answer carries what Google's data doesn't mention, with or wi
     notMentioned: ["vegan", "romantic"],
     mentioned: [],
     more: false,
+    perGoogle: [],
   });
 
   // Gemini uses the sensitive word anyway: that note is left out, and the card still says it can't confirm it
@@ -530,8 +561,14 @@ test("explain: the answer carries what Google's data doesn't mention, with or wi
     notMentioned: ["vegan"],
     mentioned: [],
     more: false,
+    perGoogle: [],
   });
   assert.deepEqual((await explain(null, rich(), asked, 5000)).take.notMentioned, ["vegan"]);
+
+  // Google's own field answers "takeout" (false for this place): the take says Google's answer, on every app (TASK-012)
+  const fielded = await explain(down, details(), { craving: "vegan ramen takeout", priceLevels: [] }, 5000);
+  assert.deepEqual([fielded.take.notMentioned, fielded.take.mentioned, fielded.take.perGoogle], [["vegan"], [], ["Takeout: no, per Google"]]);
+  assert.equal(fielded.take.text, `${TEMPLATE} Takeout: no, per Google. Google's data for this place doesn't mention: vegan. Check with the restaurant if it matters.`);
 
   // no craving, nothing to confirm
   const none = (await explain(down, rich(), { craving: null, priceLevels: [] }, 5000)).take;
@@ -593,6 +630,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
     notMentioned: [],
     mentioned: [],
     more: false,
+    perGoogle: [],
   });
   assert.ok(sent[0].includes("gave no craving"), "the no-craving prompt is sent");
   assert.ok(!sent[0].includes("suits the guest's craving"), "the craving prompt is not");
@@ -627,7 +665,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   // A review's own craving words don't lend themselves to a saved place's note; the rest of the note stays (adversarial round 4 on #63).
   const moody = rich({ reviews: [review("The cozy ramen spot can suit a quiet mood.")] });
   const fromSaved = await explain(answering("This cozy ramen spot will suit the mood you are in. The broth is rich."), moody, saved, 5000);
-  assert.deepEqual(fromSaved.take, { text: "The broth is rich.", source: "ai", whatItIs: "The broth is rich.", whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false });
+  assert.deepEqual(fromSaved.take, { text: "The broth is rich.", source: "ai", whatItIs: "The broth is rich.", whyItSuitsYou: null, notMentioned: [], mentioned: [], more: false, perGoogle: [] });
 
   // With a craving, mentioning it is fine and the usual prompt is sent.
   const withCraving = await explain(answering("This ramen spot with rich broth is the answer to your craving."), rich(), noRange, 5000);

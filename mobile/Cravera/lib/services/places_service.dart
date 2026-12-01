@@ -604,6 +604,7 @@ class PlacesService {
         latitude: latitude,
         longitude: longitude,
         reasons: _reasons(item['reasons']),
+        checkedNeeds: _checkedNeeds(item['checked']),
         closesAt: _time(item['closesAt']),
         hoursToday: _shortText(item['hoursToday']),
         hoursDate: _pattern(item['hoursDate'], _dateOnly),
@@ -696,6 +697,29 @@ class PlacesService {
   static List<String> _reasons(Object? v) => v is List
       ? List.unmodifiable(v.whereType<String>().map((s) => s.trim()).where((s) => s.isNotEmpty && s.length <= 30).take(4))
       : const [];
+
+  static final _needText = RegExp(r"^\p{L}[\p{L} \-]{0,29}: (yes, per Google|no, per Google|Google doesn't say)$", unicode: true);
+  static const _needEnding = {'yes': 'yes, per Google', 'no': 'no, per Google', 'unknown': "Google doesn't say"};
+
+  /// The server's check of what the guest needed against Google's own fields
+  /// (TASK-012). Kept only in the server's exact shape: a state this app
+  /// knows, and a sentence ("Outdoor seating: yes, per Google") that says
+  /// that same state. Anything else is dropped, so nothing else can be shown
+  /// as Google's answer.
+  static List<CheckedNeed> _checkedNeeds(Object? v) {
+    if (v is! List) return const [];
+    final out = <CheckedNeed>[];
+    for (final item in v) {
+      if (item is! Map<String, dynamic>) continue;
+      final state = item['state'];
+      final text = item['text'];
+      final ending = _needEnding[state];
+      if (ending == null || text is! String || !_needText.hasMatch(text) || !text.endsWith(': $ending')) continue;
+      out.add(CheckedNeed(text: text, state: NeedState.values.byName(state as String)));
+      if (out.length == 8) break;
+    }
+    return List.unmodifiable(out);
+  }
 
   /// The photo's authors (older servers send only `photoAuthor`; see
   /// [Restaurant.photoCredits]). Avatars load only from Google's image host.

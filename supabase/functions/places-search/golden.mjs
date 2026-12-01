@@ -7,10 +7,12 @@
 // Reads SUPABASE_PUBLISHABLE_KEY from mobile/Cravera/.env, and SUPABASE_URL from
 // there too or else from the app's constants (lib/core/constants.dart).
 // Prints, per craving: PASS/FAIL (or INCONCLUSIVE when the nearest-first check
-// had nothing to compare), the reason, and the top results.
+// had nothing to compare, or Google confirms a need for no place shown), the
+// reason, and the top results with their needs check.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { check } from "./golden-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const envText = readFileSync(join(here, "../../../mobile/Cravera/.env"), "utf8");
@@ -46,34 +48,6 @@ async function checkEvidence(c, body) {
   return null;
 }
 
-function check(c, body) {
-  const results = body.results ?? [];
-  if (results.length === 0) return "no results";
-  const top = results.slice(0, c.top);
-  const re = (s) => new RegExp(s, "i");
-  if (c.matched && body.matched === false) return "answer says nothing fit";
-  for (const r of top) {
-    if (c.fit && r.fit !== c.fit) return `fit "${r.fit ?? "not judged"}" of ${r.name}`;
-    const cuisine = r.cuisine ?? "";
-    if (c.cuisine && !re(c.cuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
-    if (c.notCuisine && re(c.notCuisine).test(cuisine)) return `cuisine "${cuisine}" of ${r.name}`;
-    if (c.notName && re(c.notName).test(r.name)) return `name ${r.name}`;
-    if (c.maxPrice && r.priceLevel !== null && r.priceLevel > c.maxPrice) return `price ${r.priceLevel} of ${r.name}`;
-  }
-  // TASK-007: no place with the first one's fit (and, with maxPrice, in range) is nearer than it.
-  if (c.nearest) {
-    const first = results[0];
-    if (!first.fit) return "not judged";
-    if (first.fit === "partial" && results.some((r) => r.fit === "strong")) return `partial fit ${first.name} comes before a strong one`;
-    const inRange = (r) => !c.maxPrice || r.priceLevel === null || r.priceLevel <= c.maxPrice;
-    const nearer = results.find((r) => r.fit === first.fit && inRange(r) && r.distanceMeters < first.distanceMeters);
-    if (nearer) return `${nearer.name} (${nearer.distanceMeters} m) is nearer than ${first.name} (${first.distanceMeters} m)`;
-    const compared = results.some((r) => r !== first && r.fit === first.fit && inRange(r) && r.distanceMeters !== first.distanceMeters);
-    if (!compared) return "INCONCLUSIVE: no other place with the same fit at another distance";
-  }
-  return null;
-}
-
 let passed = 0;
 for (const c of cravings) {
   const res = await fetch(`${env.SUPABASE_URL}/functions/v1/places-search`, {
@@ -87,7 +61,7 @@ for (const c of cravings) {
   const status = !why ? "PASS" : why.startsWith("INCONCLUSIVE") ? "INCONCLUSIVE" : "FAIL";
   console.log(`${status} ${c.id}${why ? ` (${why})` : ""}${body.matched === false ? " [closest only]" : ""}`);
   for (const r of (body.results ?? []).slice(0, 3)) {
-    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km${r.fit ? ` | ${r.fit}` : ""}`);
+    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km${r.fit ? ` | ${r.fit}` : ""}${r.checked ? ` | ${r.checked.map((k) => k.text).join("; ")}` : ""}`);
   }
 }
 console.log(`${passed}/${cravings.length} passed, ${new Date().toLocaleString()}`);
