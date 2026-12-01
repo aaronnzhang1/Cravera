@@ -188,7 +188,7 @@ export function googleTexts(d: Details): string[] {
  */
 const NEUTRAL = new Set(
   ("a an the and or but nor so yet if then than as at by for from in into of off on onto out over to up with without about around across after before between through during " +
-    "i i'd i'm me my we our you your yours you'll you're you'd it it's its they they're their them this that that's these those there there's here here's what what's which who whose where when why how " +
+    "you your yours you'll you're you'd it it's its they they're their them this that that's these those there there's here here's what what's which who whose where when why how " +
     "is are was were be been being am do does did don't doesn't didn't isn't aren't wasn't has have had having can can't could will won't would should may might must " +
     "not no very really quite pretty too also just other such own " +
     "place places spot spots restaurant restaurants choice pick match fit fits " +
@@ -206,6 +206,12 @@ const NEUTRAL = new Set(
  * From Saved there is none, so a note that speaks of one loses that sentence,
  * even when a review of the place uses the same words. */
 const CRAVING_WORDS = new Set("want wants wanted wish crave craves craving cravings mood ask asks asked looking suit suits suited answer answers".split(" "));
+
+/** The first person. Cravera has not eaten anywhere: a sentence that says "I",
+ * "we" or "our" is a reviewer's own sentence copied as if it were Cravera's
+ * (seen live on #63: "The Har Gow were our favorite dumplings"). Removed even
+ * when the place's reviews use these words, as they nearly always do. */
+const FIRST_PERSON = new Set("i i'd i'm i've i'll me my mine myself we we'd we're we've we'll us our ours ourselves".split(" "));
 
 /** A note's words: lower case, straight apostrophes, letters only (a hyphen splits a word). */
 function words(text: string): string[] {
@@ -260,6 +266,7 @@ export function ground(note: string, place: Set<string>, hasCraving: boolean): s
       // must not lend those words to a note for a guest who sent no craving.
       // The word as written, without a possessive, and without a plural:
       // "craving's" and "moods" are still craving words.
+      if (FIRST_PERSON.has(w)) return false;
       const forms = lemmas(w);
       if (CRAVING_WORDS.has(w) || forms.some((f) => CRAVING_WORDS.has(f))) return hasCraving;
       if (NEUTRAL.has(w) || NEUTRAL.has(forms[0])) return true;
@@ -287,7 +294,7 @@ const TAKE_SCHEMA = {
 };
 
 const NOTE_RULES =
-  `Never write numbers (no digits or number words), prices or price words, opening hours or whether it is open, or links. Describe the place only with words copied exactly from the place data (its type, description, review summary, reviews and true attributes): a sentence that names a dish, a feature, a quality or a feeling in any other word, or in another form of the word, is removed. Say only what the data says: don't say who likes it, how many or how much unless the data's own words do. No days, schedules or charges.`;
+  `Never write numbers (no digits or number words), prices or price words, opening hours or whether it is open, or links. Describe the place only with words copied exactly from the place data (its type, description, review summary, reviews and true attributes): a sentence that names a dish, a feature, a quality or a feeling in any other word, or in another form of the word, is removed. Say only what the data says: don't say who likes it, how many or how much unless the data's own words do. No days, schedules or charges. Never write in the first person ("I", "we", "our"): you have not eaten there, so don't copy a reviewer's sentence as your own; say what reviewers mention instead.`;
 const WHAT_IT_IS =
   `- "whatItIs": at most 3 short sentences, in your own voice, on what this place is: the kind of place, what it is known for and how it feels, based only on the description, review summary and reviews. ${NOTE_RULES}`;
 

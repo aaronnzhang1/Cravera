@@ -243,6 +243,13 @@ test("grounding: a note may name only what this place's own data names (adversar
   assert.equal(ground("The bistro serves duck à l'ail.", bistro, false), null);
   assert.equal(ground("The bistro's duck is good.", bistro, false), "The bistro's duck is good.", "a possessive is still undone");
 
+  // never the first person, even when a review supplies the words (seen live on #63)
+  const eaten = placeWords(rich({ reviews: [review("The har gow were our favorite dumplings. I think we had the best table, and my broth was rich.")] }));
+  assert.equal(ground("The har gow were our favorite dumplings. Reviewers mention the rich broth.", eaten, true), "Reviewers mention the rich broth.");
+  for (const copied of ["I think you will like the rich broth.", "We had the rich broth and the dumplings.", "My broth was rich.", "The dumplings were a favorite of ours."]) {
+    assert.equal(ground(copied, eaten, true), null, copied);
+  }
+
   // nothing of the place in it: an opinion about nothing isn't a note
   assert.equal(ground("A great spot you will really like.", place, true), null);
   assert.equal(ground("A great ramen spot.", place, true), null, "a single word of the place's is too little");
