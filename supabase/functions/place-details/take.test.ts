@@ -84,6 +84,13 @@ test("take: anything we can't check is dropped", () => {
     "You pay at the counter.",
     "Service runs from dusk to dawn.", // hours without an hours word
     "Fresh bread daily.",
+    "The spicy ramen is charge-free.", // adversarial round 2 on #63: "free" after any other word
+    "There is no charge for extra noodles.",
+    "They serve spicy ramen on Monday.", // a day
+    "The ramen comes in a trio.", // a quantity noun
+    "Locals order lots of sides.",
+    "Reviewers like many dishes.",
+    "Everything here suits all tastes.",
     "A. B. C. D.", // too many sentences
     "x".repeat(281), // too long
     "",
@@ -93,7 +100,7 @@ test("take: anything we can't check is dropped", () => {
     assert.equal(checkTake(bad), null, String(bad));
   }
   // "free" after a hyphen is a diet, not a price.
-  assert.equal(checkTake("Lots of gluten-free options."), "Lots of gluten-free options.");
+  assert.equal(checkTake("Some gluten-free dishes."), "Some gluten-free dishes.");
 });
 
 test("template take: checked fields only, no numbers, prices or hours, and no claim of a fit", () => {
@@ -178,18 +185,23 @@ test("explain: a checked Gemini answer is used; a bad take falls back to the tem
 });
 
 test("grounding: a note may name only what this place's own data names (adversarial round 1 on #63)", async () => {
-  const { ground, placeWords, stem } = await import("./take.ts");
-  // endings don't matter
-  for (const [a, b] of [["noodles", "noodle"], ["grilled", "grill"], ["chopped", "chop"], ["spicy", "spice"], ["friendly", "friend"], ["chef's", "chef"], ["Dishes".toLowerCase(), "dish"]]) {
-    assert.equal(stem(a), stem(b), `${a} / ${b}`);
+  const { ground, lemmas, placeWords } = await import("./take.ts");
+  const same = (a: string, b: string) => lemmas(a).some((l) => lemmas(b).includes(l));
+  // a word meets its own plural and possessive
+  for (const [a, b] of [["noodles", "noodle"], ["dishes", "dish"], ["boxes", "box"], ["chef's", "chef"], ["broths", "broth"]]) {
+    assert.ok(same(a, b), `${a} / ${b}`);
+  }
+  // and no other word, however alike (adversarial round 2 on #63: "fried chicken" is not "fries")
+  for (const [a, b] of [["fried", "fries"], ["fried", "fry"], ["spicy", "spice"], ["grilled", "grill"], ["wine", "win"], ["wines", "win"], ["bare", "bar"], ["bars", "bare"], ["glass", "gla"], ["is", "i"]]) {
+    assert.ok(!same(a, b), `${a} / ${b}`);
   }
   const place = placeWords(rich());
 
   // every describing word is Google's: kept whole
   for (const ok of [
     "A cozy ramen spot known for its rich broth.",
-    "Reviewers love the spicy miso and the friendly staff.",
-    "It's a lively room, and people praise the crispy tofu with tangy slaw!",
+    "Reviewers like the spicy miso and the friendly staff.",
+    "It's a lively room, and reviewers praise the crispy tofu with tangy slaw!",
     "You can eat in, and the broth is rich.", // "eat in" is our wording of dineIn, which Places reports true
     "They deliver ramen.", // delivery is true
   ]) {
@@ -198,8 +210,8 @@ test("grounding: a note may name only what this place's own data names (adversar
 
   // a word Google's text doesn't have: that sentence goes, the others stay
   assert.equal(
-    ground("A cozy spot with a rich broth. The staff keep a dedicated gluten-free fryer. Reviewers love the spicy miso.", place),
-    "A cozy spot with a rich broth. Reviewers love the spicy miso.",
+    ground("A cozy spot with a rich broth. The staff keep a dedicated gluten-free fryer. Reviewers like the spicy miso.", place),
+    "A cozy spot with a rich broth. Reviewers like the spicy miso.",
   );
   for (const invented of [
     "The staff keep a dedicated gluten-free fryer.", // the reviewer's example
@@ -208,6 +220,11 @@ test("grounding: a note may name only what this place's own data names (adversar
     "A cozy ramen spot with takeout.", // Places reports takeout false, and no review mentions it
     "A cozy ramen spot with outdoor seating.", // not reported at all
     "A romantic ramen spot with rich broth.", // a feeling nobody described
+    // adversarial round 2 on #63: plain words must not add a claim of their own
+    "Locals rave about the spicy miso.", // who says so
+    "This cozy ramen spot has lots of options.", // how much
+    "The spicy miso and fries are great.", // the data says "crispy tofu", never fries
+    "Spice fans like the rich broth.", // "spicy" in the data is not "spice"
   ]) {
     assert.equal(ground(invented, place), null, invented);
   }
@@ -215,7 +232,7 @@ test("grounding: a note may name only what this place's own data names (adversar
   assert.equal(ground("A cozy ramen spot with takeout.", placeWords(rich({ attributes: { takeout: true } }))), "A cozy ramen spot with takeout.");
 
   // nothing of the place in it: an opinion about nothing isn't a note
-  assert.equal(ground("A great spot you will really love.", place), null);
+  assert.equal(ground("A great spot you will really like.", place), null);
   assert.equal(ground("A great ramen spot.", place), null, "a single word of the place's is too little");
 
   // a place Google says nothing about has only its type and attributes
@@ -242,7 +259,7 @@ test("explain: each note stands or falls on its own checks", async () => {
     for (const whyItSuitsYou of [
       "It is cheap and open late.",
       "You wanted vegan ramen, and this spot has vegan broth.", // "vegan" is only in the craving
-      "You will love the huge patio.",
+      "You will like the huge patio.",
       "A great pick for you.", // says nothing about the place
       5,
     ]) {
@@ -343,7 +360,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   // Ordinary descriptions still pass.
   for (const ok of [
     "Known for a rich broth and a lively room.",
-    "Locals like it for quick lunches and friendly staff.",
+    "Reviewers like it for a quick lunch and friendly staff.",
     "A cozy spot if you are looking for a quiet lunch.",
     "The crispy tofu is a perfect match for the tangy slaw.",
     "Try the rich broth if you crave something comforting.",

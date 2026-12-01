@@ -104,12 +104,12 @@ export function checkFacts(refs: unknown, d: Details, input: TakeInput): Fact[] 
   return out;
 }
 
-const NUMBER_WORDS = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozens?|half|once|twice|thrice|first|second|third|pair|double|triple|single)\b|\bcouple of\b/i;
+const NUMBER_WORDS = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozens?|half|once|twice|thrice|first|second|third|pair|double|triple|single|duo|trio|quartet|handful|several|few|fewer|multiple|numerous|countless|both|many|plenty|lots?|every|all)\b|\bcouple of\b/i;
 // Price claims, including qualitative ones: price is a checked fact only (ADR 0005).
-const PRICE_WORDS = /\b(dollars?|bucks?|cents?|price[sd]?|pricing|pricey|cost|costs|costly|usd|cheap|cheaper|cheapest|inexpensive|expensive|affordable|affordably|budget|bargains?|deals?|value|splurge|wallet|reasonably|steal|overpriced|upscale|fancy|luxury|complimentary|gratis|comped|freebies?|pay|pays|paying|paid|money|bill|tab)\b|(?<!-)\bfree\b|\bon the house\b/i;
+const PRICE_WORDS = /\b(dollars?|bucks?|cents?|price[sd]?|pricing|pricey|cost|costs|costly|usd|cheap|cheaper|cheapest|inexpensive|expensive|affordable|affordably|budget|bargains?|deals?|value|splurge|wallet|reasonably|steal|overpriced|upscale|fancy|luxury|complimentary|gratis|comped|freebies?|pay|pays|paying|paid|money|bill|tab)\b|(?<!\b(?:gluten|dairy|nut|peanut|sugar|meat|egg|soy|wheat|lactose|grain|alcohol|caffeine|shellfish|allergen)-)\bfree\b|\bon the house\b|\b(?:no|extra|small|without) (?:charge|fee)\b|\b(?:charge|charges|charged|fee|fees|surcharge)\b/i;
 // Hours and availability, including indirect ones ("late night", "any time"):
 // open-now comes only from the search, in code.
-const HOURS_WORDS = /\b(open|opens|opened|opening|closed?|closes|closing|hours?|am|pm|o'clock|midnight|noon|tonight|today|tomorrow|until|till|late|later|overnight|night|nights|early|morning|evening|weekends?|weekdays?|now|anytime|still|currently|available|availability|kitchen|dusk|dawn|sunrise|sunset|sundown|daily|nightly|hourly|weeknights?)\b|24\/7|around the clock|round the clock|all day|all week|every day|any time|after dark|at the moment|right away/i;
+const HOURS_WORDS = /\b(open|opens|opened|opening|closed?|closes|closing|hours?|am|pm|o'clock|midnight|noon|tonight|today|tomorrow|until|till|late|later|overnight|night|nights|early|morning|evening|weekends?|weekdays?|now|anytime|still|currently|available|availability|kitchen|dusk|dawn|sunrise|sunset|sundown|daily|nightly|hourly|weekly|monthly|weeknights?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|holidays?|seasonal|schedule|scheduled)\b|24\/7|around the clock|round the clock|all day|all week|every day|any time|after dark|at the moment|right away/i;
 // A scheme, "www.", an "@", or any word.word with no space (a bare domain such as example.dev).
 const LINK = /(https?:|www\.|@|[a-z0-9-]\.[a-z]{2,}\b)/i;
 
@@ -190,16 +190,16 @@ const NEUTRAL = new Set(
   ("a an the and or but nor so yet if then than as at by for from in into of off on onto out over to up with without about around across after before between through during " +
     "i i'd i'm me my we our you your yours you'll you're you'd it it's its they they're their them this that that's these those there there's here here's what what's which who whose where when why how " +
     "is are was were be been being am do does did don't doesn't didn't isn't aren't wasn't has have had having can can't could will won't would should may might must " +
-    "not no very really quite pretty too also just even more most much many some any all both each every other another same such own only lots lot plenty bit little " +
-    "place places spot spots restaurant restaurants eatery choice choices pick picks option options match matches fit fits suit suits suited answer answers " +
-    "people folks reviewers reviewer reviews review diners diner guests guest customers customer visitors regulars locals google " +
-    "say says said saying mention mentions mentioned praise praises praised highlight highlights highlighted note notes noted rave raves raved recommend recommends recommended describe describes described call calls called point points " +
-    "love loves loved like likes liked enjoy enjoys enjoyed appreciate appreciates " +
-    "known offer offers offering serve serves serving served bring brings make makes made come comes get gets give gives find finds keep keeps " +
-    "want wants wanted wish crave craves craving cravings mood ask asks asked looking look looks seem seems sound sounds feel feels think expect try trying go going head visit stop " +
-    "food meal meals dish dishes menu eat eating dine dining bite order ordering " +
+    "not no very really quite pretty too also just even more much some any other another same such own only bit " +
+    "place places spot spots restaurant restaurants choice pick match fit fits suit suits suited answer answers " +
+    "reviewers reviewer reviews review google " +
+    "say says said mention mentions mentioned praise praises praised highlight highlights highlighted note notes noted describe describes described call calls called " +
+    "like likes liked enjoy enjoys enjoyed " +
+    "known serve serves serving served make makes made come comes get gets give gives find finds " +
+    "want wants wanted wish crave craves craving cravings mood ask asks asked looking look looks seem seems sound sounds feel feels think expect try trying go going visit " +
+    "food meal meals dish dishes eat eating dine dining bite order ordering " +
     "great good nice solid lovely wonderful fantastic excellent perfect ideal right strong real worth sure likely especially particularly well while because since though although whether " +
-    "thing things something anything everything way ways kind kinds sort type side part").split(" "),
+    "thing things something way ways kind kinds sort type side part").split(" "),
 );
 
 /** A note's words: lower case, straight apostrophes, letters only (a hyphen splits a word). */
@@ -207,19 +207,18 @@ function words(text: string): string[] {
   return text.toLowerCase().replace(/[‘’ʼ]/g, "'").match(/\p{L}+(?:'\p{L}+)?/gu) ?? [];
 }
 
-/** A word without its ending, so "noodles", "grilled" and "spicy" meet "noodle", "grill" and "spice". */
-export function stem(word: string): string {
-  let s = word.replace(/'\p{L}*$/u, "");
-  for (const ending of ["iest", "ier", "ies", "ing", "ed", "es", "ly", "s", "y"]) {
-    if (s.endsWith(ending) && s.length - ending.length >= 3) {
-      s = s.slice(0, -ending.length);
-      break;
-    }
-  }
-  if (s.length > 3 && s.endsWith("e")) s = s.slice(0, -1);
-  // "grilled" and "grill", "chopped" and "chop".
-  if (s.length > 3 && s[s.length - 1] === s[s.length - 2]) s = s.slice(0, -1);
-  return s;
+/**
+ * A word and, when it is a plural or a possessive, the word it comes from:
+ * "noodles" gives "noodle", "dishes" gives "dish", "chef's" gives "chef".
+ * Nothing else is undone: "fried" and "fries", "spicy" and "spice", "wine"
+ * and "win" are different words, so a note must use the data's own form.
+ */
+export function lemmas(word: string): string[] {
+  const w = word.replace(/'\p{L}*$/u, "");
+  const out = new Set([w]);
+  if (/(s|x|z|ch|sh)es$/.test(w) && w.length >= 5) out.add(w.slice(0, -2));
+  else if (w.endsWith("s") && !w.endsWith("ss") && w.length >= 4) out.add(w.slice(0, -1));
+  return [...out];
 }
 
 /** The words this place's data carries: Google's texts, its type, and our wording of each attribute Places reports true. */
@@ -228,7 +227,7 @@ export function placeWords(d: Details): Set<string> {
   for (const a of ATTRIBUTES) {
     if (d.attributes[a] === true) texts.push(FACT_TEXT[a], HOW_TEXT[a] ?? "");
   }
-  return new Set(texts.flatMap(words).map(stem));
+  return new Set(texts.flatMap(words).flatMap(lemmas));
 }
 
 /** A note says nothing about the place with fewer of the place's own words than this. */
@@ -236,8 +235,8 @@ export const MIN_PLACE_WORDS = 2;
 
 /**
  * The note with only its grounded sentences, or null when too little is left.
- * A sentence stays when every word is neutral or comes from the place's data
- * ([place], stems). The guest's craving is not a source: a note may name only
+ * A sentence stays when every word is neutral or is a word of the place's
+ * data ([place], from [placeWords]), give or take a plural. The guest's craving is not a source: a note may name only
  * what the place's data names. What stays must still use [MIN_PLACE_WORDS] different
  * words of the place's own. This stops a note naming something Google's text
  * doesn't; it can't stop true words being put together wrongly (ADR 0005).
@@ -249,9 +248,9 @@ export function ground(note: string, place: Set<string>): string | null {
     const own = new Set<string>();
     const ok = words(sentence).every((w) => {
       if (NEUTRAL.has(w)) return true;
-      const s = stem(w);
-      if (!place.has(s)) return false;
-      own.add(s);
+      const found = lemmas(w).find((l) => place.has(l));
+      if (found === undefined) return false;
+      own.add(found);
       return true;
     });
     if (!ok) continue;
@@ -273,7 +272,7 @@ const TAKE_SCHEMA = {
 };
 
 const NOTE_RULES =
-  `Never write numbers (no digits or number words), prices or price words, opening hours or whether it is open, or links. Describe the place only with words that appear in the place data (its type, description, review summary, reviews and true attributes): a sentence that names a dish, a feature, a quality or a feeling in any other word is removed.`;
+  `Never write numbers (no digits or number words), prices or price words, opening hours or whether it is open, or links. Describe the place only with words copied exactly from the place data (its type, description, review summary, reviews and true attributes): a sentence that names a dish, a feature, a quality or a feeling in any other word, or in another form of the word, is removed. Say only what the data says: don't say who likes it, how many or how much unless the data's own words do. No days, schedules or charges.`;
 const WHAT_IT_IS =
   `- "whatItIs": at most 3 short sentences, in your own voice, on what this place is: the kind of place, what it is known for and how it feels, based only on the description, review summary and reviews. ${NOTE_RULES}`;
 
