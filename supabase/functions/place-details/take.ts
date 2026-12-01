@@ -216,11 +216,14 @@ function words(text: string): string[] {
  * A word and, when it is a plural or a possessive, the word it comes from:
  * "noodles" gives "noodle", "dishes" gives "dish", "chef's" gives "chef".
  * Nothing else is undone: "fried" and "fries", "spicy" and "spice", "wine"
- * and "win" are different words, so a note must use the data's own form.
+ * and "win", "l'orange" and "l'ail" are different words, so a note must use
+ * the data's own form.
  */
 export function lemmas(word: string): string[] {
-  const w = word.replace(/'\p{L}*$/u, "");
+  // Only the possessive: "l'orange" and "l'ail" stay whole, and stay different.
+  const w = word.replace(/'s$/, "");
   const out = new Set([w]);
+  if (w.includes("'")) return [...out];
   if (/(s|x|z|ch|sh)es$/.test(w) && w.length >= 5) out.add(w.slice(0, -2));
   else if (w.endsWith("s") && !w.endsWith("ss") && w.length >= 4) out.add(w.slice(0, -1));
   return [...out];

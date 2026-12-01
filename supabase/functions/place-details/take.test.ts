@@ -192,7 +192,7 @@ test("grounding: a note may name only what this place's own data names (adversar
     assert.ok(same(a, b), `${a} / ${b}`);
   }
   // and no other word, however alike (adversarial round 2 on #63: "fried chicken" is not "fries")
-  for (const [a, b] of [["fried", "fries"], ["fried", "fry"], ["spicy", "spice"], ["grilled", "grill"], ["wine", "win"], ["wines", "win"], ["bare", "bar"], ["bars", "bare"], ["glass", "gla"], ["is", "i"]]) {
+  for (const [a, b] of [["fried", "fries"], ["fried", "fry"], ["spicy", "spice"], ["grilled", "grill"], ["wine", "win"], ["wines", "win"], ["bare", "bar"], ["bars", "bare"], ["glass", "gla"], ["is", "i"], ["l'orange", "l'ail"], ["l'orange", "l"], ["d'anjou", "d'or"]]) {
     assert.ok(!same(a, b), `${a} / ${b}`);
   }
   const place = placeWords(rich());
@@ -236,6 +236,12 @@ test("grounding: a note may name only what this place's own data names (adversar
   }
   // an attribute's words count only when Places reports it true
   assert.equal(ground("A cozy ramen spot with takeout.", placeWords(rich({ attributes: { takeout: true } })), true), "A cozy ramen spot with takeout.");
+
+  // a word with an apostrophe inside is one word (adversarial round 6 on #63: "à l'orange" must not allow "à l'ail")
+  const bistro = placeWords(details({ editorialSummary: "A fictional bistro that serves duck à l'orange.", reviews: [], typeName: "French Restaurant" }));
+  assert.equal(ground("The bistro serves duck à l'orange.", bistro, false), "The bistro serves duck à l'orange.");
+  assert.equal(ground("The bistro serves duck à l'ail.", bistro, false), null);
+  assert.equal(ground("The bistro's duck is good.", bistro, false), "The bistro's duck is good.", "a possessive is still undone");
 
   // nothing of the place in it: an opinion about nothing isn't a note
   assert.equal(ground("A great spot you will really like.", place, true), null);
