@@ -260,6 +260,46 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a note draft never overwrites a note changed elsewhere unseen; an untouched field shows the newer note (TASK-011)', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [SavedPlace(placeId: 'p1', rowId: 'r1', status: SavedStatus.been, note: 'Old note', beenAt: DateTime.utc(2026, 12, 1, 12), revision: 1)],
+      api: api,
+    );
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    Future<void> changedElsewhere(String note, {bool reread = true}) async {
+      store.rows[0] = store.rows[0].copyWith(note: note, revision: store.rows[0].revision + 1);
+      if (reread) await session.saved.load();
+      await _settle(tester);
+    }
+
+    // Untouched: the field follows the stored note.
+    await changedElsewhere('Newer note');
+    expect(find.widgetWithText(TextField, 'Newer note'), findsOneWidget);
+
+    // A draft in progress is kept, and the stored note is shown before any save.
+    await tester.enterText(find.byType(TextField), 'My draft');
+    await changedElsewhere('From the other phone');
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed somewhere else to: “From the other phone”'), findsOneWidget);
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(store.rows.single.note, 'My draft', reason: 'replaced knowingly');
+
+    // Changed elsewhere and not yet read here: the save changes nothing.
+    await tester.enterText(find.byType(TextField), 'Second draft');
+    await changedElsewhere('Third, from elsewhere', reread: false);
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(store.rows.single.note, 'Third, from elsewhere', reason: 'the stale draft changed nothing');
+    expect(find.widgetWithText(TextField, 'Second draft'), findsOneWidget, reason: 'the draft is kept');
+    expect(find.textContaining('changed somewhere else to: “Third, from elsewhere”'), findsOneWidget);
+  });
+
   testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (_, _, _, store) = await _openSaved(

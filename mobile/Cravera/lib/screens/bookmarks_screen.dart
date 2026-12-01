@@ -398,8 +398,46 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
   bool get wantKeepAlive => true;
 
   late final TextEditingController _note = TextEditingController(text: widget.place.note ?? '');
+
+  /// The row the note draft was started from. Save note is sent against it,
+  /// so a draft can never overwrite a note changed elsewhere unseen.
+  late SavedPlace _noteBase = widget.place;
+
+  /// Set when the stored note changed under a draft being edited: says what
+  /// is stored now, so the next Save note replaces it knowingly.
+  String? _noteConflict;
+
   bool _busy = false;
   String? _message;
+
+  @override
+  void didUpdateWidget(_SavedControls old) {
+    super.didUpdateWidget(old);
+    final p = widget.place;
+    if (p.rowId == _noteBase.rowId && p.revision == _noteBase.revision) return;
+    final stored = p.note ?? '';
+    final draft = _note.text.trim();
+    if (p.rowId == _noteBase.rowId && p.note == _noteBase.note) {
+      // Only the status or rating changed: the draft is still based on this note.
+      _noteBase = p;
+    } else if (draft == stored) {
+      // The field already says what is stored (this phone's own save).
+      _noteBase = p;
+      _noteConflict = null;
+    } else if (draft == (_noteBase.note ?? '')) {
+      // An untouched field shows the newer note.
+      _note.text = stored;
+      _noteBase = p;
+      _noteConflict = null;
+    } else {
+      // Changed elsewhere while this draft was being written: keep the draft,
+      // show what is stored, and let the next save replace it knowingly.
+      _noteBase = p;
+      _noteConflict = stored.isEmpty
+          ? 'Your note was removed somewhere else. Save note to keep this one.'
+          : 'Your note was changed somewhere else to: “$stored”. Save note to replace it with this one.';
+    }
+  }
 
   @override
   void dispose() {
@@ -499,11 +537,16 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
-            onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text)),
+            onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text, expected: _noteBase)),
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Save note'),
           ),
         ),
+        if (_noteConflict != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Semantics(liveRegion: true, child: Text(_noteConflict!, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary))),
+          ),
         if (_message != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
