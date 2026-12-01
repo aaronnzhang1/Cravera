@@ -900,6 +900,9 @@ class _PickView extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final saved = session.isBookmarked(restaurant.placeId);
+    // The row the bookmark is drawn with: a tap acts on this, not on what a
+    // list read may have brought since.
+    final savedRow = session.savedRow(restaurant.placeId);
     final hasAddress = (restaurant.address ?? '').trim().isNotEmpty;
     final checked = session.search.currentDetails?.details?.why ?? const <String>[];
     final why = checked.isNotEmpty ? checked : restaurant.reasons;
@@ -929,7 +932,7 @@ class _PickView extends StatelessWidget {
             icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
             color: saved ? AppColors.accent : AppColors.textPrimary,
             tooltip: saved ? 'Remove bookmark' : 'Bookmark',
-            onPressed: () => _toggleSaved(context, session, restaurant),
+            onPressed: () => _toggleSaved(context, session, restaurant, shownSaved: saved, shownRow: savedRow),
           ),
         );
         return Column(
@@ -3144,10 +3147,16 @@ class _RoundIcon extends StatelessWidget {
 
 /// The bookmark on the pick (TASK-004): saves the place for a signed-in
 /// person; guests are asked to create an account, and nothing is stored.
-Future<void> _toggleSaved(BuildContext context, AppSession session, Restaurant restaurant) async {
+Future<void> _toggleSaved(
+  BuildContext context,
+  AppSession session,
+  Restaurant restaurant, {
+  required bool shownSaved,
+  SavedPlace? shownRow,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
-  final wasSaved = session.isBookmarked(restaurant.placeId);
-  final outcome = await session.toggleBookmark(restaurant);
+  final wasSaved = shownSaved;
+  final outcome = await session.toggleBookmark(restaurant, shownSaved: shownSaved, shownRow: shownRow);
   messenger.hideCurrentSnackBar();
   final message = switch (outcome) {
     null => 'Create an account to save places.',
