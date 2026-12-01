@@ -275,8 +275,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
           else if (_showMap && mapsAvailable)
             SavedMap(
               // A new set of places (a city chip, a search) is a new map, which
-              // fits its pins as it opens; other rebuilds keep the camera.
-              key: ValueKey(places.map((p) => p.placeId).join(',')),
+              // fits its pins as it opens; a new order or other rebuilds keep
+              // the camera.
+              key: ValueKey((places.map((p) => p.placeId).toList()..sort()).join(',')),
               places: places,
               hub: hub,
               onOpen: (p) => _openPlace(context, p),
@@ -854,10 +855,12 @@ class _CardPhotoState extends State<_CardPhoto> {
     _scheduleCheck();
   }
 
+  /// Every rebuild of the card, too: a new sort can move it on screen
+  /// without any scroll (cheap; at most once a frame).
   @override
   void didUpdateWidget(_CardPhoto old) {
     super.didUpdateWidget(old);
-    if (old.photo.name != widget.photo.name) _scheduleCheck();
+    _scheduleCheck();
   }
 
   @override

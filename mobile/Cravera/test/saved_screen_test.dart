@@ -507,6 +507,47 @@ void main() {
     expect(api.photoRequests.toSet(), hasLength(api.photoRequests.length), reason: 'each once');
   });
 
+  testWidgets('a new sort that brings a card on screen loads its photo, without a scroll (TASK-011 PR 2)', (tester) async {
+    final ids = [for (var i = 1; i <= 4; i++) 'b$i'];
+    final api = _Api()
+      ..photo = ((_) => _png)
+      ..basicsAnswer = [
+        for (final id in ids)
+          SavedBasics(
+            placeId: id,
+            name: 'Test Place $id',
+            city: 'Testville',
+            photo: DetailPhoto(name: 'places/$id/photos/a', authors: const [PhotoAuthor(name: 'Test Author')]),
+          ),
+      ];
+    // b1: not rated (last by your top rated) but marked as been most recently (first by most recent).
+    await _openSaved(tester, rows: [
+      for (final (i, id) in ids.indexed)
+        SavedPlace(
+          placeId: id,
+          rowId: 'r$id',
+          status: SavedStatus.been,
+          rating: id == 'b1' ? null : 5,
+          beenAt: id == 'b1' ? DateTime.utc(2026, 12, 1) : DateTime.utc(2026, 11, 1 + i),
+          revision: 1,
+        ),
+    ], api: api);
+    await tester.tap(find.text('Been (4)'));
+    await _settle(tester);
+    expect(api.photoRequests, isNot(contains('places/b1/photos/a')));
+    // The case that matters: b1's card is already built, just below the screen.
+    final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+    final b1 = find.text('Test Place b1', skipOffstage: false);
+    expect(b1, findsOneWidget, reason: 'built in the area just below the screen');
+    expect(tester.getRect(b1).overlaps(screen), isFalse);
+
+    await tester.tap(find.byTooltip('Sort: Your top rated'));
+    await _settle(tester);
+    await tester.tap(find.text('Most recent').last);
+    await _settle(tester);
+    expect(api.photoRequests, contains('places/b1/photos/a'), reason: 'b1 is now first on screen');
+  });
+
   testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
     final api = _Api()
       ..basicsAnswer = const [
