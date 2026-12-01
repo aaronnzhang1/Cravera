@@ -1,4 +1,5 @@
 import 'dart:async' show Timer, unawaited;
+import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ import '../services/saved_places_service.dart';
 import '../widgets/cravera_logo.dart';
 import '../widgets/floating_cards.dart';
 import '../widgets/glass.dart';
+import '../widgets/living_orb.dart';
 import '../widgets/place_details_section.dart';
 import '../widgets/swipe_decision.dart';
 
@@ -224,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         const Spacer(),
                         if (!typing) ...[
-                          _OrbWithRings(size: compact ? 64 : 108),
+                          LivingOrb(size: compact ? 64 : 108),
                           SizedBox(height: compact ? 18 : 30),
                           _Greeting(session: session, style: text.displaySmall),
                           const SizedBox(height: 10),
@@ -240,6 +242,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         // changing example instead, so there is nothing to pick from.
                         _CyclingHint(
                           builder: (hint) => _PromptInput(
+                            alive: true,
                             fieldKey: HomeScreen.cravingFieldKey,
                             controller: _promptController,
                             isBusy: false,
@@ -1311,68 +1314,6 @@ class _Greeting extends StatelessWidget {
   }
 }
 
-/// The orb with two soft rings that keep spreading out from it, so Home
-/// feels alive. Still when the system asks for less motion.
-class _OrbWithRings extends StatefulWidget {
-  final double size;
-  const _OrbWithRings({required this.size});
-
-  @override
-  State<_OrbWithRings> createState() => _OrbWithRingsState();
-}
-
-class _OrbWithRingsState extends State<_OrbWithRings> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(seconds: 3));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final size = widget.size;
-    Widget ring(double phase) => AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final t = (_controller.value + phase) % 1;
-            return Transform.scale(
-              scale: 0.9 + 0.7 * t,
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.45 * (1 - t)), width: 1.5),
-                ),
-              ),
-            );
-          },
-        );
-    return ExcludeSemantics(
-      child: SizedBox.square(
-        // Room for the rings to spread without being cut.
-        dimension: size * 1.7,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [ring(0), ring(0.5), CraveraLogo(size: size)],
-        ),
-      ),
-    );
-  }
-}
-
 /// Shows a different example craving in the empty input every few seconds,
 /// in place of the old preset chips. Stays on the first when the system asks
 /// for less motion.
@@ -2435,9 +2376,13 @@ class _PromptInput extends StatelessWidget {
   final String hint;
   final String sendTooltip;
   final Key? fieldKey;
+
+  /// Home's field: a slow light travels around its edge (Home v2).
+  final bool alive;
   const _PromptInput({
     super.key,
     this.fieldKey,
+    this.alive = false,
     required this.controller,
     required this.isBusy,
     required this.onSend,
@@ -2447,6 +2392,11 @@ class _PromptInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final field = _field(context);
+    return alive ? _TravellingEdge(child: field) : field;
+  }
+
+  Widget _field(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
@@ -2523,21 +2473,157 @@ class _IconAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final button = IconButton(
+      tooltip: tooltip,
+      onPressed: disabled ? null : onPressed,
+      style: IconButton.styleFrom(
+        // The filled button's colour comes from the shaded ball behind it.
+        backgroundColor: Colors.transparent,
+        foregroundColor: filled ? AppColors.onAccent : AppColors.textSecondary,
+        disabledBackgroundColor: AppColors.surface3,
+      ),
+      icon: Icon(icon),
+    );
     return SizedBox(
       width: 48,
       height: 48,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: disabled ? null : onPressed,
-        style: IconButton.styleFrom(
-          backgroundColor: filled ? AppColors.accent : Colors.transparent,
-          foregroundColor: filled ? AppColors.onAccent : AppColors.textSecondary,
-          disabledBackgroundColor: AppColors.surface3,
-        ),
-        icon: Icon(icon),
-      ),
+      child: !filled || disabled
+          ? button
+          // Lit from the top left like the orb, with its own shadow: a
+          // thing to press, not a flat disc (Home v2). The darkest part
+          // behind the icon is still the accent green or deeper, so the
+          // white icon keeps its contrast.
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(
+                  center: Alignment(-0.35, -0.45),
+                  radius: 1.0,
+                  colors: [Color(0xFF6C8A45), AppColors.accent, Color(0xFF3A5222)],
+                  stops: [0.0, 0.55, 1.0],
+                ),
+                boxShadow: [
+                  BoxShadow(color: AppColors.accent.withValues(alpha: 0.42), blurRadius: 14, offset: const Offset(0, 6)),
+                ],
+              ),
+              child: button,
+            ),
     );
   }
+}
+
+/// A slow light, green then clay, travelling around the craving field's edge
+/// (Home v2): the one place to start looks awake. Drawn around the field,
+/// never over it. Still when the system asks for less motion.
+class _TravellingEdge extends StatefulWidget {
+  final Widget child;
+  const _TravellingEdge({required this.child});
+
+  @override
+  State<_TravellingEdge> createState() => _TravellingEdgeState();
+}
+
+class _TravellingEdgeState extends State<_TravellingEdge> with SingleTickerProviderStateMixin {
+  late final AnimationController _turn = AnimationController(vsync: this, duration: const Duration(seconds: 8));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _turn.stop();
+    } else if (!_turn.isAnimating) {
+      _turn.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The light is its own layer: each tick repaints that layer only, not
+    // the field, the greeting and the rest of Home. It lies above the field
+    // and draws only outside it, so the field's frosted glass never has the
+    // moving light behind it to blur again each frame, and no tint reaches
+    // the text.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        widget.child,
+        // Larger than the field on every side by [_EdgePainter.room], so the
+        // line and its glow are drawn inside this layer's own bounds.
+        Positioned(
+          left: -_EdgePainter.room,
+          top: -_EdgePainter.room,
+          right: -_EdgePainter.room,
+          bottom: -_EdgePainter.room,
+          child: IgnorePointer(
+            child: RepaintBoundary(child: CustomPaint(painter: _EdgePainter(_turn))),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EdgePainter extends CustomPainter {
+  final Animation<double> turn;
+  _EdgePainter(this.turn) : super(repaint: turn);
+
+  static const _clay = Color(0xFFC98B6B);
+
+  /// The space around the field this painter's layer has: the line sits 1.5
+  /// outside the field, and its glow (a 6 wide stroke blurred by 7) reaches
+  /// about 20 further.
+  static const room = 24.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The field itself, inside this larger layer.
+    final rect = (Offset.zero & size).deflate(room);
+    // Nothing is drawn over the field: only the ring of space around it.
+    canvas.clipPath(
+      Path.combine(
+        PathOperation.difference,
+        Path()..addRect(Offset.zero & size),
+        Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(rect.height))),
+      ),
+    );
+    final edge = RRect.fromRectAndRadius(rect.inflate(1.5), Radius.circular(rect.height));
+    final shader = SweepGradient(
+      colors: [
+        AppColors.accentLight.withValues(alpha: 0.20),
+        AppColors.accent.withValues(alpha: 0.95),
+        AppColors.accentLight.withValues(alpha: 0.20),
+        _clay.withValues(alpha: 0.85),
+        AppColors.accentLight.withValues(alpha: 0.20),
+      ],
+      stops: const [0.0, 0.20, 0.45, 0.70, 1.0],
+      transform: GradientRotation(turn.value * 2 * math.pi),
+    ).createShader(rect);
+    // A soft glow of the same light, then the line itself.
+    canvas.drawRRect(
+      edge,
+      Paint()
+        ..shader = shader
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+    );
+    canvas.drawRRect(
+      edge,
+      Paint()
+        ..shader = shader
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_EdgePainter old) => false;
 }
 
 class _PhotoHeader extends StatelessWidget {

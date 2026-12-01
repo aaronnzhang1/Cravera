@@ -103,10 +103,21 @@ class _FloatingCardsState extends State<FloatingCards> with SingleTickerProvider
     // matches the first and nothing jumps when the animation repeats.
     final y = ((startY - t * _loop) % _loop) - 0.25; // wraps from top back to bottom
     final sway = math.sin(t * 2 * math.pi * 3 + i);
+    // Turned toward the middle of the screen, in perspective (Home v2): the
+    // left lane's cards face right and the right lane's face left, so they
+    // read as standing in the room around the orb, not as flat stickers.
+    final facing = (i.isEven ? 1 : -1) * (0.30 + 0.16 * spec.depth);
     return Positioned(
       left: centerX - width / 2 + 8 * sway,
       top: area.height * y,
-      child: Transform.rotate(angle: 0.05 * sway, child: card),
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.0016)
+          ..rotateY(facing + 0.05 * sway)
+          ..rotateZ(0.05 * sway),
+        child: card,
+      ),
     );
   }
 }
@@ -130,9 +141,21 @@ class _MiniCard extends StatelessWidget {
         padding: EdgeInsets.all(12 * scale),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(22 * scale),
-          color: AppColors.surface,
+          // Lit from the top left, like the orb; a near card casts a
+          // deeper shadow than a far one (Home v2).
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AppColors.surface, Color(0xFFF5EFE4)],
+          ),
           border: Border.all(color: AppColors.border),
-          boxShadow: [BoxShadow(color: AppColors.textPrimary.withValues(alpha: 0.06), blurRadius: 18, offset: const Offset(0, 6))],
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.textPrimary.withValues(alpha: 0.05 + 0.09 * spec.depth),
+              blurRadius: 14 + 18 * spec.depth,
+              offset: Offset(0, 5 + 9 * spec.depth),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
