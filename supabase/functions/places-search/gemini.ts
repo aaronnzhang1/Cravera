@@ -511,7 +511,8 @@ For every candidate, decide its fit:
 - "partial": a related place that could satisfy the craving, but nothing shows the specific ask (e.g. a sushi bar with no sign of omakase).
 - "none": it clearly doesn't fit (wrong kind of food, or it conflicts with "avoids").
 Return JSON only: "order" lists every candidate ref once, best fit first, as {"ref": "c1", "fit": "strong"} objects.
-Only the fit matters: the order within the same fit is set afterwards.`;
+Only the fit matters: the order within the same fit is set afterwards.
+If "checkedElsewhere" is given, it names things the guest asked for (such as outdoor seating or takeout) that are checked after you against Google's own fields, which you can't see. Disregard them completely, in any wording and wherever they appear in the intent: never lower a fit, and never answer "none", because a candidate seems to have or to lack one of them.`;
 
 /** Judge step (TASK-006). Longer than the other calls: it reads more text. */
 export const JUDGE_TIMEOUT_MS = 5000;
@@ -536,18 +537,28 @@ export async function judge(
   // The judge's copy of the intent says nothing of a checked need, wherever
   // the wording sits: a want that repeats it ("outdoor seating" beside
   // outdoorSeating) goes, and so does its wording inside the search text and
-  // the dishes. Otherwise the judge would weigh it from review text, against
-  // Google's field. The search itself still uses the intent as it is.
-  const mentions = (w: string) => needs.some((n) => NEED_WORDS[n].test(w));
-  const dishes = rest.dishes?.map((d) => withoutNeedWords(d, needs)).filter((d) => d !== "");
+  // the dishes; the rest of a mixed phrase stays. Otherwise the judge would
+  // weigh it from review text, against Google's field. The search itself
+  // still uses the intent as it is.
+  const without = (list: string[]) => list.map((w) => withoutNeedWords(w, needs)).filter((w) => w !== "");
+  const dishes = rest.dishes ? without(rest.dishes) : undefined;
   const asked = {
     ...rest,
     // The kind of place, if taking the need's words out leaves nothing else.
     textQuery: withoutNeedWords(rest.textQuery, needs) || "restaurant",
-    wants: rest.wants.filter((w) => !mentions(w)),
+    // What else a mixed want asks for stays: "quiet patio" is still "quiet".
+    wants: without(rest.wants),
     ...(dishes && dishes.length > 0 ? { dishes } : { dishes: undefined }),
   };
-  const input = JSON.stringify({ intent: asked, candidates });
+  // Taking words out can't know every way to say a need ("open-air seating"),
+  // so the judge is also told which needs are checked elsewhere and to
+  // disregard them in any wording (JUDGE_SYSTEM). That part is an instruction
+  // to a model, not a check in code.
+  const input = JSON.stringify({
+    intent: asked,
+    ...(needs.length > 0 ? { checkedElsewhere: needs.map((n) => NEED_LABELS[n]) } : {}),
+    candidates,
+  });
   const raw = await callGemini(config, JUDGE_SYSTEM, input, JUDGEMENT_SCHEMA, 1200, timeoutMs, JUDGE_TIMEOUT_MS);
   return validateJudgement(raw, candidates.map((c) => c.ref));
 }

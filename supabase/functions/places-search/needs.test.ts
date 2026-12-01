@@ -303,10 +303,19 @@ test("the judge's copy of the intent carries no wording of a checked need; the s
   const bare = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
   await handle(search({ ...patio, textQuery: "outdoor seating" }), env, bare.fn);
   assert.equal(judgedIntent(bare).textQuery, "restaurant");
+  // A wording no list knows stays in the text, so the judge is also told what is checked elsewhere and to
+  // disregard it in any wording (adversarial round 6 on #64). An instruction to a model, not a check in code.
+  const synonym = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...patio, textQuery: "Thai restaurant with open-air seating" }), env, synonym.fn);
+  const sent = synonym.geminiCalls().at(-1)!.body;
+  assert.equal(JSON.parse(String(sent.input)).intent.textQuery, "Thai restaurant with open-air seating");
+  assert.deepEqual(JSON.parse(String(sent.input)).checkedElsewhere, ["Takeout", "Outdoor seating"]);
+  assert.match(String(sent.system_instruction), /checkedElsewhere[\s\S]*Disregard them completely, in any wording/);
   // Without needs the judge's intent is the intent, as before.
   const plain = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
   await handle(search({ ...thai, textQuery: "Thai restaurant with outdoor seating" }), env, plain.fn);
   assert.equal(judgedIntent(plain).textQuery, "Thai restaurant with outdoor seating");
+  assert.ok(!("checkedElsewhere" in JSON.parse(String(plain.geminiCalls().at(-1)!.body.input))), "nothing is checked elsewhere");
 });
 
 test("a want that repeats a checked need stays out of the judge, for a fresh craving and a reused intent (adversarial round 3 on #64)", async () => {
@@ -322,6 +331,10 @@ test("a want that repeats a checked need stays out of the judge, for a fresh cra
   const body = await (await handle(request({ query: "quiet thai with a patio to go", ...here, closestOk: true }), env, fresh.fn)).json() as Answer;
   assert.deepEqual(judgedIntent(fresh).wants, ["quiet"]);
   assert.deepEqual(body.intent.wants, ["outdoor seating", "quiet", "to go", "take-out"], "the intent itself keeps the guest's words (the first four)");
+  // A mixed want keeps what else it asks for (adversarial round 6 on #64).
+  const mixed = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...patio, wants: ["quiet patio", "romantic outdoor seating", "big portions to go"] }), env, mixed.fn);
+  assert.deepEqual(judgedIntent(mixed).wants, ["quiet", "romantic", "big portions"]);
   // Without the need, the same want is the judge's to weigh, as before.
   const plain = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
   await handle(search({ ...thai, wants: ["outdoor seating", "quiet"] }), env, plain.fn);
@@ -329,7 +342,7 @@ test("a want that repeats a checked need stays out of the judge, for a fresh cra
   // A need takes only its own words with it.
   const beer = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
   await handle(search({ ...thai, needs: ["servesBeer"], wants: ["craft beer", "wine list", "big group"] }), env, beer.fn);
-  assert.deepEqual(judgedIntent(beer).wants, ["wine list", "big group"]);
+  assert.deepEqual(judgedIntent(beer).wants, ["craft", "wine list", "big group"]);
 });
 
 test("an older app is not told 'you've seen every open match' when Google says no for every place behind that claim (adversarial round 2 on #64)", async () => {
