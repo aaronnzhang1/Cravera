@@ -104,7 +104,7 @@ export function checkFacts(refs: unknown, d: Details, input: TakeInput): Fact[] 
   return out;
 }
 
-const NUMBER_WORDS = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozens?|half|once|twice|thrice|first|second|third|pair|double|triple|single|duo|trio|quartet|handful|several|few|fewer|multiple|numerous|countless|both|many|plenty|lots?|every|all)\b|\bcouple of\b/i;
+const NUMBER_WORDS = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozens?|half|once|twice|thrice|first|second|third|pair|double|triple|single|duo|trio|quartet|handful|several|few|fewer|multiple|numerous|countless|both|many|plenty|lots?|every|all|extra|refills?|unlimited|endless|bottomless)\b|\bcouple of\b/i;
 // Price claims, including qualitative ones: price is a checked fact only (ADR 0005).
 const PRICE_WORDS = /\b(dollars?|bucks?|cents?|price[sd]?|pricing|pricey|cost|costs|costly|usd|cheap|cheaper|cheapest|inexpensive|expensive|affordable|affordably|budget|bargains?|deals?|value|splurge|wallet|reasonably|steal|overpriced|upscale|fancy|luxury|complimentary|gratis|comped|freebies?|pay|pays|paying|paid|money|bill|tab)\b|(?<!\b(?:gluten|dairy|nut|peanut|sugar|meat|egg|soy|wheat|lactose|grain|alcohol|caffeine|shellfish|allergen)-)\bfree\b|\bon the house\b|\b(?:no|extra|small|without) (?:charge|fee)\b|\b(?:charge|charges|charged|fee|fees|surcharge)\b/i;
 // Hours and availability, including indirect ones ("late night", "any time"):
@@ -190,17 +190,21 @@ const NEUTRAL = new Set(
   ("a an the and or but nor so yet if then than as at by for from in into of off on onto out over to up with without about around across after before between through during " +
     "i i'd i'm me my we our you your yours you'll you're you'd it it's its they they're their them this that that's these those there there's here here's what what's which who whose where when why how " +
     "is are was were be been being am do does did don't doesn't didn't isn't aren't wasn't has have had having can can't could will won't would should may might must " +
-    "not no very really quite pretty too also just even more much some any other another same such own only bit " +
-    "place places spot spots restaurant restaurants choice pick match fit fits suit suits suited answer answers " +
+    "not no very really quite pretty too also just other such own " +
+    "place places spot spots restaurant restaurants choice pick match fit fits " +
     "reviewers reviewer reviews review google " +
     "say says said mention mentions mentioned praise praises praised highlight highlights highlighted note notes noted describe describes described call calls called " +
     "like likes liked enjoy enjoys enjoyed " +
     "known serve serves serving served make makes made come comes get gets give gives find finds " +
-    "want wants wanted wish crave craves craving cravings mood ask asks asked looking look looks seem seems sound sounds feel feels think expect try trying go going visit " +
+    "look looks seem seems sound sounds feel feels think expect try trying go going visit " +
     "food meal meals dish dishes eat eating dine dining bite order ordering " +
     "great good nice solid lovely wonderful fantastic excellent perfect ideal right strong real worth sure likely especially particularly well while because since though although whether " +
     "thing things something way ways kind kinds sort type side part").split(" "),
 );
+
+/** Words about what the guest wants: plain only when the guest sent a craving.
+ * From Saved there is none, so a note that speaks of one loses that sentence. */
+const CRAVING_WORDS = new Set("want wants wanted wish crave craves craving cravings mood ask asks asked looking suit suits suited answer answers".split(" "));
 
 /** A note's words: lower case, straight apostrophes, letters only (a hyphen splits a word). */
 function words(text: string): string[] {
@@ -236,18 +240,19 @@ export const MIN_PLACE_WORDS = 2;
 /**
  * The note with only its grounded sentences, or null when too little is left.
  * A sentence stays when every word is neutral or is a word of the place's
- * data ([place], from [placeWords]), give or take a plural. The guest's craving is not a source: a note may name only
+ * data ([place], from [placeWords]), give or take a plural. Words about what
+ * the guest wants are plain only with [hasCraving]. The guest's craving is not a source: a note may name only
  * what the place's data names. What stays must still use [MIN_PLACE_WORDS] different
  * words of the place's own. This stops a note naming something Google's text
  * doesn't; it can't stop true words being put together wrongly (ADR 0005).
  */
-export function ground(note: string, place: Set<string>): string | null {
+export function ground(note: string, place: Set<string>, hasCraving: boolean): string | null {
   const kept: string[] = [];
   const used = new Set<string>();
   for (const sentence of note.split(/(?<=[.!?])\s+/)) {
     const own = new Set<string>();
     const ok = words(sentence).every((w) => {
-      if (NEUTRAL.has(w)) return true;
+      if (NEUTRAL.has(w) || (hasCraving && CRAVING_WORDS.has(w))) return true;
       const found = lemmas(w).find((l) => place.has(l));
       if (found === undefined) return false;
       own.add(found);
@@ -349,7 +354,7 @@ export async function explain(
   // With no craving sent, a note that still claims to fit one is wrong.
   let what = checkTake(raw.whatItIs);
   if (what && !input.craving && MENTIONS_CRAVING.test(what)) what = null;
-  if (what) what = ground(what, place);
+  if (what) what = ground(what, place, input.craving !== null);
   // Labels only, never a note: it may echo the guest's craving.
   if (!what) console.error("place-details: what-it-is dropped by checks");
 
@@ -360,7 +365,7 @@ export async function explain(
     why = checkTake(raw.whyItSuitsYou);
     // The craving's own words are not a source: the note may name only what
     // the place's data names.
-    if (why) why = ground(why, place);
+    if (why) why = ground(why, place, true);
     if (!why) console.error("place-details: why-it-suits-you dropped by checks");
   }
 

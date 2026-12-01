@@ -205,12 +205,12 @@ test("grounding: a note may name only what this place's own data names (adversar
     "You can eat in, and the broth is rich.", // "eat in" is our wording of dineIn, which Places reports true
     "They deliver ramen.", // delivery is true
   ]) {
-    assert.equal(ground(ok, place), ok, ok);
+    assert.equal(ground(ok, place, true), ok, ok);
   }
 
   // a word Google's text doesn't have: that sentence goes, the others stay
   assert.equal(
-    ground("A cozy spot with a rich broth. The staff keep a dedicated gluten-free fryer. Reviewers like the spicy miso.", place),
+    ground("A cozy spot with a rich broth. The staff keep a dedicated gluten-free fryer. Reviewers like the spicy miso.", place, true),
     "A cozy spot with a rich broth. Reviewers like the spicy miso.",
   );
   for (const invented of [
@@ -225,20 +225,32 @@ test("grounding: a note may name only what this place's own data names (adversar
     "This cozy ramen spot has lots of options.", // how much
     "The spicy miso and fries are great.", // the data says "crispy tofu", never fries
     "Spice fans like the rich broth.", // "spicy" in the data is not "spice"
+    // adversarial round 3 on #63: no quantity or comparison from the plain words
+    "Get more rich broth here.",
+    "There is much rich broth.",
+    "Try another rich broth.",
+    "The only cozy ramen spot.",
+    "Some reviewers like the rich broth.",
   ]) {
-    assert.equal(ground(invented, place), null, invented);
+    assert.equal(ground(invented, place, true), null, invented);
   }
   // an attribute's words count only when Places reports it true
-  assert.equal(ground("A cozy ramen spot with takeout.", placeWords(rich({ attributes: { takeout: true } }))), "A cozy ramen spot with takeout.");
+  assert.equal(ground("A cozy ramen spot with takeout.", placeWords(rich({ attributes: { takeout: true } })), true), "A cozy ramen spot with takeout.");
 
   // nothing of the place in it: an opinion about nothing isn't a note
-  assert.equal(ground("A great spot you will really like.", place), null);
-  assert.equal(ground("A great ramen spot.", place), null, "a single word of the place's is too little");
+  assert.equal(ground("A great spot you will really like.", place, true), null);
+  assert.equal(ground("A great ramen spot.", place, true), null, "a single word of the place's is too little");
+
+  // words about what the guest wants are plain only when a craving was sent (adversarial round 3 on #63)
+  const wish = "This cozy ramen spot is the answer to what you crave.";
+  assert.equal(ground(wish, place, true), wish);
+  assert.equal(ground(wish, place, false), null);
+  assert.equal(ground("A cozy ramen spot. It suits your mood.", place, false), "A cozy ramen spot.");
 
   // a place Google says nothing about has only its type and attributes
   const bare = placeWords(details({ editorialSummary: null, reviewSummary: null, reviews: [] }));
-  assert.equal(ground("A cozy ramen spot known for its rich broth.", bare), null);
-  assert.equal(ground("A ramen restaurant where they deliver.", bare), "A ramen restaurant where they deliver.");
+  assert.equal(ground("A cozy ramen spot known for its rich broth.", bare, true), null);
+  assert.equal(ground("A ramen restaurant where they deliver.", bare, true), "A ramen restaurant where they deliver.");
 });
 
 test("explain: each note stands or falls on its own checks", async () => {
@@ -353,6 +365,11 @@ test("explain without a craving: the prompt asks for no craving, and a take that
     "It matches your mood with its cozy room and rich broth.",
     "Rich broth and a cozy room, just what you wanted.",
     "A perfect fit for you with its rich broth and cozy room.",
+    // adversarial round 3 on #63: wordings the craving patterns don't know still say what the guest wants
+    "This cozy ramen spot is the answer to what you crave.",
+    "A cozy ramen spot if you are looking for a quiet lunch.",
+    "Try the rich broth if you crave something comforting.",
+    "Rich broth to suit a cozy mood.",
   ]) {
     const claims = await explain(answering(claim), rich(), saved, 5000);
     assert.equal(claims.take.source, "template", `a claim about a request nobody made is dropped: ${claim}`);
@@ -361,9 +378,9 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   for (const ok of [
     "Known for a rich broth and a lively room.",
     "Reviewers like it for a quick lunch and friendly staff.",
-    "A cozy spot if you are looking for a quiet lunch.",
+    "A cozy spot for a quiet lunch.",
     "The crispy tofu is a perfect match for the tangy slaw.",
-    "Try the rich broth if you crave something comforting.",
+    "Try the rich broth, a comforting pick.",
   ]) {
     assert.equal((await explain(answering(ok), rich(), saved, 5000)).take.source, "ai", ok);
   }
