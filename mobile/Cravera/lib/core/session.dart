@@ -429,12 +429,18 @@ class AppSession extends ChangeNotifier {
   /// Whether the signed-in person has saved [placeId].
   bool isBookmarked(String placeId) => isSignedIn && saved.contains(placeId);
 
+  /// The signed-in person's stored row for [placeId], if saved.
+  SavedPlace? savedRow(String placeId) => isSignedIn ? saved.items.where((p) => p.placeId == placeId).firstOrNull : null;
+
   /// Saves or unsaves [restaurant] for the signed-in person. Null for guests:
   /// nothing is saved on the device as if it were (the screen asks them to
-  /// create an account).
-  Future<SavedOutcome?> toggleBookmark(Restaurant restaurant) async {
+  /// create an account). [shownRow] is the row the bookmark was drawn with
+  /// (null: drawn as not saved): the tap does what the button showed, never
+  /// the opposite after a list read, and removes only that row.
+  Future<SavedOutcome?> toggleBookmark(Restaurant restaurant, {SavedPlace? shownRow, bool? shownSaved}) async {
     if (!isSignedIn) return null;
-    return saved.contains(restaurant.placeId) ? saved.remove(restaurant.placeId) : saved.add(restaurant.placeId);
+    final remove = shownSaved ?? saved.contains(restaurant.placeId);
+    return remove ? saved.remove(restaurant.placeId, expected: shownRow) : saved.add(restaurant.placeId);
   }
 }
 

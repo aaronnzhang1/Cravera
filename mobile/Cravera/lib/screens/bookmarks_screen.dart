@@ -397,9 +397,100 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
   @override
   bool get wantKeepAlive => true;
 
-  late final TextEditingController _note = TextEditingController(text: widget.place.note ?? '');
+  late final TextEditingController _note;
+
+  /// The row the note draft was started from. Save note is sent against it,
+  /// so a draft can never overwrite a note changed elsewhere unseen.
+  late SavedPlace _noteBase;
+
+  /// The newer row, when the stored note changed elsewhere under a draft
+  /// being written. Kept apart from [_noteBase]: a plain save is still sent
+  /// against the older row (and changes nothing); only "Replace" in the
+  /// dialog that shows this note is sent against it.
+  SavedPlace? _conflict;
+
   bool _busy = false;
   String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    // The draft and the row it starts from, set together now: a `late`
+    // initializer would run on first read, which may be after a newer row
+    // has arrived (then a stale draft would look current).
+    _note = TextEditingController(text: widget.place.note ?? '');
+    _noteBase = widget.place;
+  }
+
+  @override
+  void didUpdateWidget(_SavedControls old) {
+    super.didUpdateWidget(old);
+    final p = widget.place;
+    if (p.rowId == _noteBase.rowId && p.revision == _noteBase.revision) return;
+    final stored = p.note ?? '';
+    final draft = _note.text.trim();
+    if (p.rowId == _noteBase.rowId && p.note == _noteBase.note) {
+      // Only the status or rating changed (or the note is back to the one
+      // this draft started from): the draft is still based on this note.
+      _noteBase = p;
+      _conflict = null;
+    } else if (draft == stored) {
+      // The field already says what is stored (this phone's own save).
+      _noteBase = p;
+      _conflict = null;
+    } else if (_conflict == null && draft == (_noteBase.note ?? '')) {
+      // An untouched field shows the newer note.
+      _note.text = stored;
+      _noteBase = p;
+    } else {
+      // Changed elsewhere while this draft was being written: keep the draft
+      // and its base; Save note asks before replacing the newer note.
+      _conflict = p;
+    }
+  }
+
+  /// Save note. When the note was changed elsewhere, asks first, showing that
+  /// note: "Replace" is sent against exactly the row shown, "Keep that note"
+  /// puts it in the field.
+  Future<void> _saveNote() async {
+    final placeId = widget.place.placeId;
+    final conflict = _conflict;
+    if (conflict == null) {
+      await _run(() => widget.hub.setNote(placeId, _note.text, expected: _noteBase));
+      return;
+    }
+    final stored = conflict.note ?? '';
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Replace the note saved elsewhere?'),
+        content: Text(stored.isEmpty ? 'Your note was removed on another device.' : 'Saved on another device: “$stored”'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep that note')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Replace')),
+        ],
+      ),
+    );
+    if (replace == null || !mounted) return;
+    if (replace) {
+      await _run(() => widget.hub.setNote(placeId, _note.text, expected: conflict));
+    } else {
+      // A newer row arrived while the dialog was open (checked against the
+      // hub itself: this sheet may not have rebuilt yet): keep the draft;
+      // the line above the field shows the newest note, to choose again.
+      final latest = widget.hub.items.where((x) => x.placeId == placeId).firstOrNull;
+      if (latest == null || latest.rowId != conflict.rowId || latest.revision != conflict.revision) {
+        setState(() => _message = 'That note changed again. Check it above, then save.');
+        return;
+      }
+      setState(() {
+        _note.text = stored;
+        _noteBase = conflict;
+        _conflict = null;
+        _message = null;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -427,6 +518,30 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
     });
   }
 
+  /// Moving a place back to Want to go removes its rating (the database
+  /// clears it with the been date), so a rated place asks first.
+  Future<void> _setStatus(SavedStatus status) async {
+    final p = widget.place;
+    if (status == p.status) return;
+    if (status == SavedStatus.wantToGo && p.rating != null) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Move back to Want to go?'),
+          content: const Text('Your rating for this place will be removed.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep as Been')),
+            TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Move back')),
+          ],
+        ),
+      );
+      if (sure != true || !mounted) return;
+    }
+    // Sent against the row the person saw (and confirmed about): if it has
+    // changed since, nothing changes and Saved shows what is stored.
+    await _run(() => widget.hub.setStatus(p.placeId, status, expected: p));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -444,9 +559,39 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
             ButtonSegment(value: SavedStatus.been, label: Text('Been')),
           ],
           selected: {p.status},
-          onSelectionChanged: _busy ? null : (s) => _run(() => widget.hub.setStatus(p.placeId, s.first)),
+          onSelectionChanged: _busy ? null : (s) => _setStatus(s.first),
         ),
+        // Your own rating and the date, only for a place you have been to (TASK-011).
+        if (p.status == SavedStatus.been) ...[
+          const SizedBox(height: 16),
+          _YourRating(
+            rating: p.rating,
+            // Tapping the star you gave takes the rating away.
+            onRate: _busy ? null : (stars) => _run(() => widget.hub.setRating(p.placeId, stars == p.rating ? null : stars, expected: p)),
+          ),
+          if (p.beenAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Marked as been on ${MaterialLocalizations.of(context).formatShortDate(p.beenAt!.toLocal())}',
+                style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              ),
+            ),
+        ],
         const SizedBox(height: 16),
+        if (_conflict != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                (_conflict!.note ?? '').isEmpty
+                    ? 'Your note was removed on another device.'
+                    : 'Your note was changed on another device to: “${_conflict!.note}”',
+                style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+              ),
+            ),
+          ),
         TextField(
           controller: _note,
           enabled: !_busy,
@@ -458,7 +603,7 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
-            onPressed: _busy ? null : () => _run(() => widget.hub.setNote(p.placeId, _note.text)),
+            onPressed: _busy ? null : _saveNote,
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Save note'),
           ),
@@ -478,10 +623,58 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
           const SizedBox(height: 8),
         ],
         TextButton.icon(
-          onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId), closeOnOk: true),
+          onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId, expected: p), closeOnOk: true),
           icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
           label: const Text('Remove from Saved', style: TextStyle(color: AppColors.danger)),
           style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        ),
+      ],
+    );
+  }
+}
+
+/// The person's own rating of a place they have been to: five stars, each a
+/// button. Labelled as theirs, so it is never taken for Google's rating
+/// (TASK-011). [onRate] is null while a change is being saved.
+class _YourRating extends StatelessWidget {
+  final int? rating;
+  final ValueChanged<int>? onRate;
+  const _YourRating({required this.rating, required this.onRate});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final stars = rating ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // One sentence for screen readers; the stars below are the buttons.
+        Semantics(
+          container: true,
+          label: rating == null ? 'Your rating: not rated yet' : 'Your rating: $rating out of ${SavedPlace.maxRating}',
+          excludeSemantics: true,
+          child: Text(
+            rating == null ? 'Your rating · tap a star' : 'Your rating',
+            style: text.labelLarge?.copyWith(color: AppColors.textSecondary),
+          ),
+        ),
+        Wrap(
+          children: [
+            for (var i = 1; i <= SavedPlace.maxRating; i++)
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: IconButton(
+                  tooltip: i == rating ? 'Remove your rating' : 'Rate $i ${i == 1 ? 'star' : 'stars'}',
+                  onPressed: onRate == null ? null : () => onRate!(i),
+                  // Filled or outlined, so the count shows by shape as well as colour.
+                  icon: Icon(i <= stars ? Icons.star_rounded : Icons.star_outline_rounded, size: 30),
+                  color: AppColors.gold,
+                  disabledColor: AppColors.gold.withValues(alpha: 0.45),
+                ),
+              ),
+          ],
         ),
       ],
     );

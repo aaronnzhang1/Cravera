@@ -9,6 +9,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - **Gemini paid tier** (ADR 0005): the free tier lets Google use what's sent (craving, candidate names, review text). Switch, then verify the deployed functions use it.
 - **Email:** Supabase's built-in mailer only sends to team addresses. Set up custom SMTP (or a Send Email hook), then test sign-up → confirm → sign-in with a non-team address. The confirmation link ends at `http://localhost:3000`: use an app deep link or a static "You're confirmed" page.
 - **Privacy:** Google sees the search box centre (the guest's location). Snap it to a coarse grid and pad it; keep exact coordinates for the radius filter.
+- **Saved writes from older builds** (TASK-011 part 1, local Codex round 1, deferred 2026-12-01): the direct `update` grant on `saved_places` lets a build from before the revision column write without one, overwriting a newer note or moving a rated place back without asking (the rating is then cleared). Harmless while only the maintainer's builds exist. Fix before release: writes through an RPC that requires the row id and revision, and revoke the direct `update` grant; a test that a write without them is refused.
 - **Android build:** `share_plus` 13.3.1 wants Android Gradle Plugin ≥ 8.12.1; the app pins 8.11.1. Bump it (and check the Gradle wrapper) in its own change before a release build.
 
 ## iPhone (needs the Mac)
@@ -33,7 +34,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## Data integrity
 
-- `profiles` (#35, round 3) and `saved_places` notes (TASK-004 part 1, round 4): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates.
+- `profiles` (#35, round 3): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
 - Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` only the link did this, since phone Back closed the app; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 

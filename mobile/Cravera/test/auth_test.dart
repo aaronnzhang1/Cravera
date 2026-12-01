@@ -10,6 +10,7 @@ import 'package:cravera/services/auth_service.dart';
 import 'package:flutter/material.dart';
 import 'package:cravera/models/restaurant.dart';
 import 'package:cravera/services/saved_hub.dart';
+import 'package:cravera/services/saved_places_service.dart';
 
 import 'support/fake_saved_places.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -311,6 +312,31 @@ void main() {
     await _settle(tester);
     expect(find.text('What are you craving?'), findsOneWidget);
     expect(session.isGuest, isTrue);
+  });
+
+  test('the pick’s bookmark does what it showed: never removes a place a list read found since, nor a newer row', () async {
+    final store = FakeSavedPlaces();
+    final session = AppSession(auth: FakeAuth(), saved: SavedHub(service: store));
+    expect(await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword), AuthOutcome.ok);
+    await pumpEventQueue();
+    const place = Restaurant(placeId: 'fake-a', name: 'Test Place');
+
+    // Drawn as not saved; meanwhile another phone saved and rated it, and a list read found it.
+    store.rows.add(SavedPlace(placeId: 'fake-a', rowId: 'r1', status: SavedStatus.been, rating: 5, beenAt: DateTime.utc(2026, 12, 1), revision: 2));
+    await session.saved.load();
+    expect(await session.toggleBookmark(place, shownSaved: false), SavedOutcome.ok, reason: 'a Bookmark tap only saves');
+    expect(store.rows.single.rating, 5);
+
+    // Drawn as saved with revision 2; the row has moved on since.
+    final shown = session.savedRow('fake-a');
+    store.rows[0] = store.rows[0].copyWith(note: 'From the other phone', revision: 3);
+    await session.saved.load();
+    expect(await session.toggleBookmark(place, shownSaved: true, shownRow: shown), SavedOutcome.stale);
+    expect(store.rows, hasLength(1), reason: 'the newer row is not deleted');
+
+    // Drawn with the current row: removed.
+    expect(await session.toggleBookmark(place, shownSaved: true, shownRow: session.savedRow('fake-a')), SavedOutcome.ok);
+    expect(store.rows, isEmpty);
   });
 
   test('a session that ends while its name is still loading still clears local data', () async {

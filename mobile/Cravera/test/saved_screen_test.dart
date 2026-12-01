@@ -215,6 +215,172 @@ void main() {
     expect(session.saved.byStatus(SavedStatus.been).map((p) => p.placeId), contains('p1'));
   });
 
+  testWidgets('your rating: stars on a place you have been to, labelled as yours, with the date; none on a want-to-go place (TASK-011)', (tester) async {
+    final handle = tester.ensureSemantics();
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [const SavedPlace(placeId: 'p2'), SavedPlace(placeId: 'p1', status: SavedStatus.been, beenAt: DateTime.utc(2026, 12, 1, 12), revision: 2)],
+      api: api,
+    );
+    // A want-to-go place has no rating to give.
+    await tester.tap(find.text('Fictional Taqueria'));
+    await _settle(tester);
+    expect(find.textContaining('Your rating'), findsNothing);
+    expect(find.byTooltip('Rate 4 stars'), findsNothing);
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.text('Your rating · tap a star'), findsOneWidget);
+    expect(find.bySemanticsLabel('Your rating: not rated yet'), findsOneWidget);
+    expect(find.text('Marked as been on Dec 1, 2026'), findsOneWidget);
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(5));
+    // Each star is a button of the minimum size.
+    expect(tester.getSize(find.byTooltip('Rate 1 star')), const Size(48, 48));
+
+    await tester.tap(find.byTooltip('Rate 4 stars'));
+    await _settle(tester);
+    expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, 4);
+    expect(session.saved.items.firstWhere((p) => p.placeId == 'p1').rating, 4);
+    expect(find.text('Your rating'), findsOneWidget);
+    expect(find.bySemanticsLabel('Your rating: 4 out of 5'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(1));
+    expect(find.text('Saved.'), findsOneWidget);
+
+    // Tapping the star you gave takes the rating away.
+    await tester.tap(find.byTooltip('Remove your rating'));
+    await _settle(tester);
+    expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, isNull);
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(5));
+    handle.dispose();
+  });
+
+  testWidgets('a note draft never overwrites a note changed elsewhere unseen; an untouched field shows the newer note (TASK-011)', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [SavedPlace(placeId: 'p1', rowId: 'r1', status: SavedStatus.been, note: 'Old note', beenAt: DateTime.utc(2026, 12, 1, 12), revision: 1)],
+      api: api,
+    );
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    Future<void> changedElsewhere(String note, {bool reread = true}) async {
+      store.rows[0] = store.rows[0].copyWith(note: note, revision: store.rows[0].revision + 1);
+      if (reread) await session.saved.load();
+      await _settle(tester);
+    }
+
+    // Untouched: the field follows the stored note.
+    await changedElsewhere('Newer note');
+    expect(find.widgetWithText(TextField, 'Newer note'), findsOneWidget);
+
+    // A draft in progress is kept, and the stored note is shown before any save.
+    await tester.enterText(find.byType(TextField), 'My draft');
+    await changedElsewhere('From the other phone');
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “From the other phone”'), findsOneWidget);
+    // A plain Save note asks first, showing the other note; nothing is sent yet.
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(find.text('Replace the note saved elsewhere?'), findsOneWidget);
+    expect(find.text('Saved on another device: “From the other phone”'), findsOneWidget);
+    expect(store.rows.single.note, 'From the other phone');
+    await tester.tap(find.text('Replace'));
+    await _settle(tester);
+    expect(store.rows.single.note, 'My draft', reason: 'replaced knowingly');
+    expect(find.textContaining('on another device'), findsNothing);
+
+    // Changed elsewhere and not yet read here: the save changes nothing.
+    await tester.enterText(find.byType(TextField), 'Second draft');
+    await changedElsewhere('Third, from elsewhere', reread: false);
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(store.rows.single.note, 'Third, from elsewhere', reason: 'the stale draft changed nothing');
+    expect(find.widgetWithText(TextField, 'Second draft'), findsOneWidget, reason: 'the draft is kept');
+    expect(find.textContaining('changed on another device to: “Third, from elsewhere”'), findsOneWidget);
+
+    // Keeping the other note puts it in the field; nothing is sent.
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    await tester.tap(find.text('Keep that note'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'Third, from elsewhere'), findsOneWidget);
+    expect(store.rows.single.note, 'Third, from elsewhere');
+    expect(find.textContaining('on another device'), findsNothing);
+  });
+
+  testWidgets('a draft typed before the first newer row arrives: the conflict shows before the draft can replace it (TASK-011)', (tester) async {
+    // Details still loading, so the newer row is the sheet's first rebuild.
+    final gate = Completer<PlaceDetails?>();
+    final api = _Api()..detailsAnswer = (_) => gate.future;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [const SavedPlace(placeId: 'p1', rowId: 'r1', note: 'Old note', revision: 1)],
+      api: api,
+    );
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'My draft');
+
+    // The first refresh this sheet sees brings a note from another phone.
+    store.rows[0] = store.rows[0].copyWith(note: 'From the other phone', revision: 2);
+    await session.saved.load();
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “From the other phone”'), findsOneWidget);
+    // A plain save can't replace it unseen: it asks first.
+    await tester.tap(find.text('Save note'));
+    await _settle(tester);
+    expect(find.text('Replace the note saved elsewhere?'), findsOneWidget);
+    expect(store.rows.single.note, 'From the other phone');
+
+    // A third note arrives while the dialog is open: Keep that note doesn't
+    // bring back the one the dialog showed; the draft stays, with the newest.
+    // Tapped before the sheet has rebuilt with it.
+    store.rows[0] = store.rows[0].copyWith(note: 'Third note', revision: 3);
+    await session.saved.load();
+    await tester.tap(find.text('Keep that note'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “Third note”'), findsOneWidget);
+    expect(find.text('That note changed again. Check it above, then save.'), findsOneWidget);
+    expect(store.rows.single.note, 'Third note');
+  });
+
+  testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (_, _, _, store) = await _openSaved(
+      tester,
+      rows: [SavedPlace(placeId: 'p1', status: SavedStatus.been, rating: 5, beenAt: DateTime.utc(2026, 12, 1, 12), revision: 2)],
+      api: api,
+    );
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Want to go').last);
+    await _settle(tester);
+    expect(find.text('Your rating for this place will be removed.'), findsOneWidget);
+    await tester.tap(find.text('Keep as Been'));
+    await _settle(tester);
+    expect((store.rows.single.status, store.rows.single.rating), (SavedStatus.been, 5), reason: 'nothing changed');
+
+    await tester.tap(find.text('Want to go').last);
+    await _settle(tester);
+    await tester.tap(find.text('Move back'));
+    await _settle(tester);
+    expect((store.rows.single.status, store.rows.single.rating, store.rows.single.beenAt), (SavedStatus.wantToGo, null, null));
+    expect(find.textContaining('Your rating'), findsNothing);
+  });
+
   testWidgets('removing from the full page closes it and deletes the row', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (_, _, _, store) = await _openSaved(tester, rows: _rows, api: api);

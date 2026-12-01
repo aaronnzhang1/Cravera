@@ -204,7 +204,9 @@ class SavedHub extends ChangeNotifier {
       _changes++;
       onOk();
       notifyListeners();
-    } else if (outcome == SavedOutcome.network) {
+    } else if (outcome == SavedOutcome.network || outcome == SavedOutcome.stale) {
+      // A lost answer may have been applied; a stale one means the stored row
+      // is newer than this screen's: either way, read what is stored.
       _changes++;
       unawaited(load());
     }
@@ -212,25 +214,90 @@ class SavedHub extends ChangeNotifier {
   }
 
   /// Saves [placeId] as Want to go (the bookmark on the pick).
-  Future<SavedOutcome> add(String placeId) => _change((s) => s.add(placeId), () {
-        if (!contains(placeId)) _items = [SavedPlace(placeId: placeId), ..._items];
-      });
+  Future<SavedOutcome> add(String placeId) {
+    SavedPlace? stored;
+    return _change((s) async {
+      final (outcome, place) = await s.add(placeId);
+      stored = place;
+      return outcome;
+    }, () {
+      final place = stored;
+      if (place != null) {
+        _items = [place, for (final p in _items) if (p.placeId != placeId) p];
+      } else if (!contains(placeId)) {
+        // Already saved, but not on this screen's list: show it, and read the
+        // list for its stored row (a change needs the row's ID).
+        _items = [SavedPlace(placeId: placeId), ..._items];
+        unawaited(load());
+      }
+    });
+  }
 
-  Future<SavedOutcome> remove(String placeId) => _change((s) => s.remove(placeId), () {
-        _items = [for (final p in _items) if (p.placeId != placeId) p];
-        _basics.remove(placeId);
-      });
+  /// Removes a saved place: [expected] is the row as the screen showed it;
+  /// without it, the row this hub has now. Only that version is deleted.
+  Future<SavedOutcome> remove(String placeId, {SavedPlace? expected}) {
+    // Bound now, at the tap: a list read that lands while an earlier write
+    // is still pending must not make this delete a newer row.
+    final atTap = expected ?? _row(placeId);
+    return _change((s) async {
+      // Not in the list at the tap: a save of it still pending (save, then
+      // unsave at once), so the row is the one that save made.
+      final row = atTap ?? _row(placeId);
+      if (row == null || row.placeId != placeId) return SavedOutcome.failed;
+      return s.remove(row);
+    }, () {
+      _items = [for (final p in _items) if (p.placeId != placeId) p];
+      _basics.remove(placeId);
+    });
+  }
 
-  Future<SavedOutcome> setStatus(String placeId, SavedStatus status) =>
-      _change((s) => s.update(placeId, status: status), () => _replace(placeId, (p) => p.copyWith(status: status)));
+  SavedPlace? _row(String placeId) => _items.where((p) => p.placeId == placeId).firstOrNull;
 
-  Future<SavedOutcome> setNote(String placeId, String note) {
+  /// One change to a saved place, sent with the row it was made against, and
+  /// answered with the row as the database stored it (it sets the been date
+  /// and the next revision, and clears the rating when a place goes back to
+  /// want to go). [expected] is the row as the screen showed it, when the
+  /// person decided on what they saw (a confirmation): the change then
+  /// applies to that version only, never to a newer one read meanwhile.
+  /// Without it, the row this hub has now.
+  Future<SavedOutcome> _update(
+    String placeId,
+    SavedPlace? expected,
+    Future<(SavedOutcome, SavedPlace?)> Function(SavedPlacesService s, SavedPlace row) send,
+  ) {
+    SavedPlace? stored;
+    // Bound now, at the tap, as for remove.
+    final atTap = expected ?? _row(placeId);
+    return _change((s) async {
+      final row = atTap ?? _row(placeId);
+      if (row == null || row.placeId != placeId) return SavedOutcome.failed;
+      final (outcome, place) = await send(s, row);
+      stored = place;
+      return outcome;
+    }, () {
+      final place = stored;
+      if (place != null) _replace(placeId, (_) => place);
+    });
+  }
+
+  Future<SavedOutcome> setStatus(String placeId, SavedStatus status, {SavedPlace? expected}) =>
+      _update(placeId, expected, (s, row) => s.update(row, status: status));
+
+  Future<SavedOutcome> setNote(String placeId, String note, {SavedPlace? expected}) {
     final trimmed = note.trim();
-    return _change(
-      (s) => trimmed.isEmpty ? s.update(placeId, clearNote: true) : s.update(placeId, note: trimmed),
-      () => _replace(placeId, (p) => trimmed.isEmpty ? p.copyWith(clearNote: true) : p.copyWith(note: trimmed)),
+    return _update(
+      placeId,
+      expected,
+      (s, row) => trimmed.isEmpty ? s.update(row, clearNote: true) : s.update(row, note: trimmed),
     );
   }
+
+  /// The person's own rating of a place they have been to; null clears it.
+  Future<SavedOutcome> setRating(String placeId, int? rating, {SavedPlace? expected}) => _update(
+        placeId,
+        expected,
+        (s, row) => rating == null ? s.update(row, clearRating: true) : s.update(row, rating: rating),
+      );
 
   void _replace(String placeId, SavedPlace Function(SavedPlace) f) {
     _items = [for (final p in _items) p.placeId == placeId ? f(p) : p];

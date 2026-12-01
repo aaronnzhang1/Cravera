@@ -1,7 +1,8 @@
--- Denial-path tests for public.saved_places (TASK-004). Run: supabase test db
+-- Denial-path tests for public.saved_places (TASK-004; TASK-011 part 1 for the
+-- rating, the been date and the revision). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users and place IDs only.
 begin;
-select plan(20);
+select plan(38);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values
@@ -32,7 +33,35 @@ select throws_ok($$insert into public.saved_places (place_id, status) values ('f
 select throws_ok($$insert into public.saved_places (place_id, note) values ('fake-place-d', repeat('x', 501))$$, '23514', null, 'an over-long note is refused');
 
 select lives_ok($$update public.saved_places set status = 'been', note = 'Loved it' where place_id = 'fake-place-a'$$, 'A can update their own place');
+-- TASK-011: the rating, the "been on" date and the revision.
+select isnt((select been_at from public.saved_places where place_id = 'fake-place-a'), null, 'marking a place as been records the date');
+select is((select revision from public.saved_places where place_id = 'fake-place-a'), 1, 'each update is one revision on');
+select lives_ok($$update public.saved_places set rating = 4 where place_id = 'fake-place-a'$$, 'A can rate a place they have been to');
+select throws_ok($$update public.saved_places set rating = 6 where place_id = 'fake-place-a'$$, '23514', null, 'a rating above 5 is refused');
+select throws_ok($$update public.saved_places set rating = 0 where place_id = 'fake-place-a'$$, '23514', null, 'a rating below 1 is refused');
+select throws_ok($$update public.saved_places set been_at = now() - interval '1 year' where place_id = 'fake-place-a'$$,
+  '42501', null, 'A cannot set the been date');
+select throws_ok($$update public.saved_places set revision = 99 where place_id = 'fake-place-a'$$, '42501', null, 'A cannot set the revision');
+select throws_ok($$insert into public.saved_places (place_id, status, rating) values ('fake-place-r', 'been', 5)$$,
+  '42501', null, 'a new place cannot carry a rating');
+select lives_ok($$insert into public.saved_places (place_id) values ('fake-place-w')$$, 'A saves a second place');
+select throws_ok($$update public.saved_places set rating = 3 where place_id = 'fake-place-w'$$, '23514', null,
+  'a place not marked as been cannot be rated');
+select is((select been_at from public.saved_places where place_id = 'fake-place-w'), null, 'a want-to-go place has no been date');
+-- A write says which revision it was made against: an older one changes nothing.
+with u as (update public.saved_places set note = 'late' where place_id = 'fake-place-a' and revision = 1 returning 1)
+  select is((select count(*)::int from u), 0, 'a write against an older revision changes nothing');
+with u as (update public.saved_places set note = 'Loved it' where place_id = 'fake-place-a' and revision = 2 returning 1)
+  select is((select count(*)::int from u), 1, 'a write against the current revision applies');
+-- Moving a rated place back to want to go clears what only a been place has.
+select lives_ok($$update public.saved_places set status = 'been' where place_id = 'fake-place-w'$$, 'A marks the second place as been');
+select lives_ok($$update public.saved_places set rating = 5 where place_id = 'fake-place-w'$$, 'A rates it');
+select lives_ok($$update public.saved_places set status = 'want_to_go' where place_id = 'fake-place-w'$$, 'A can move it back to want to go');
+select is((select rating is null and been_at is null from public.saved_places where place_id = 'fake-place-w'), true,
+  'moving back clears the rating and the date');
+
 update public.saved_places set note = 'hijacked' where place_id = 'fake-place-b';
+update public.saved_places set status = 'been', rating = 1 where place_id = 'fake-place-b';
 delete from public.saved_places where place_id = 'fake-place-b';
 select throws_ok($$update public.saved_places set user_id = '22222222-2222-4222-8222-222222222222' where place_id = 'fake-place-a'$$,
   '42501', null, 'A cannot move a row to another person');
@@ -51,6 +80,8 @@ select throws_ok($$insert into public.saved_places (place_id) values ('fake-plac
 -- Back to the owner to check what really happened.
 reset role;
 select is((select note from public.saved_places where place_id = 'fake-place-b'), 'B''s private note', 'B''s row is untouched by A');
+select is((select status || ':' || coalesce(rating::text, 'unrated') from public.saved_places where place_id = 'fake-place-b'),
+  'want_to_go:unrated', 'A cannot mark or rate B''s place');
 select is((select status || ':' || note from public.saved_places where place_id = 'fake-place-a'), 'been:Loved it', 'A''s own update applied');
 select ok((select updated_at > created_at or updated_at = created_at from public.saved_places where place_id = 'fake-place-a'), 'updated_at is maintained');
 
