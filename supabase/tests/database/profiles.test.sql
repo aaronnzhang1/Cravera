@@ -1,7 +1,7 @@
 -- Denial-path tests for public.profiles (TASK-003). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users only.
 begin;
-select plan(17);
+select plan(22);
 
 -- Two fictional accounts; the sign-up trigger makes their profiles.
 insert into auth.users (id, email, raw_user_meta_data)
@@ -38,6 +38,16 @@ select throws_ok($$delete from public.profiles where id = '11111111-1111-4111-81
   '42501', null, 'A cannot delete profiles from the client');
 select throws_ok($$update public.profiles set default_radius_m = 999999
   where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'radius stays within limits');
+-- TASK-010: miles or km, or null for the phone's region.
+select is((select distance_unit from public.profiles where id = '11111111-1111-4111-8111-111111111111'),
+  null, 'the unit starts as the phone''s region (null)');
+select lives_ok($$update public.profiles set distance_unit = 'km'
+  where id = '11111111-1111-4111-8111-111111111111'$$, 'A can choose kilometres');
+select lives_ok($$update public.profiles set distance_unit = null
+  where id = '11111111-1111-4111-8111-111111111111'$$, 'A can go back to the phone''s region');
+select throws_ok($$update public.profiles set distance_unit = 'furlongs'
+  where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'only miles or km');
+update public.profiles set distance_unit = 'miles' where id = '22222222-2222-4222-8222-222222222222';
 reset role;
 -- Asked as privilege checks (as the owner: API roles can't even see the
 -- schema), not by calling: on supabase/postgres
@@ -59,6 +69,8 @@ select throws_ok($$update public.profiles set display_name = 'x'$$, '42501', nul
 reset role;
 select is((select display_name from public.profiles where id = '22222222-2222-4222-8222-222222222222'),
   'there', 'B is untouched by A''s update attempt');
+select is((select distance_unit from public.profiles where id = '22222222-2222-4222-8222-222222222222'),
+  null, 'A cannot set B''s unit');
 select is((select display_name from public.profiles where id = '11111111-1111-4111-8111-111111111111'),
   'Test A2', 'A''s own update applied');
 
