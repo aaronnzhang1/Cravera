@@ -614,6 +614,42 @@ void detailsTests() {
       expect(d.attributes, {'takeout': true, 'delivery': false});
     });
 
+    test("the take's two notes are read; an older server's single note still is (TASK-008)", () {
+      PlaceDetails read(Object? take) => PlaceDetails.fromJson({'placeId': 'fake-1', 'take': take}, 'fake-1')!;
+
+      final both = read({
+        'text': 'A fictional noodle bar. It has the broth you asked for.',
+        'source': 'ai',
+        'whatItIs': 'A fictional noodle bar.',
+        'whyItSuitsYou': 'It has the broth you asked for.',
+      });
+      expect(both.take, 'A fictional noodle bar. It has the broth you asked for.');
+      expect(both.takeWhatItIs, 'A fictional noodle bar.');
+      expect(both.takeWhy, 'It has the broth you asked for.');
+      expect(both.takeIsAi, isTrue);
+
+      // From Saved, or when the server had no checked note: only "What it is".
+      final one = read({'text': 'A fictional noodle bar.', 'source': 'template', 'whatItIs': 'A fictional noodle bar.', 'whyItSuitsYou': null});
+      expect(one.takeWhatItIs, 'A fictional noodle bar.');
+      expect(one.takeWhy, isNull);
+      expect(one.takeIsAi, isFalse);
+
+      // A server built before TASK-008 sends one note.
+      final old = read({'text': 'A fictional noodle bar.', 'source': 'ai'});
+      expect(old.take, 'A fictional noodle bar.');
+      expect(old.takeWhatItIs, isNull);
+      expect(old.takeWhy, isNull);
+
+      // Malformed notes are left out; "Why it suits you" never stands alone.
+      final odd = read({'text': 'A fictional noodle bar.', 'whatItIs': 7, 'whyItSuitsYou': 'It has the broth you asked for.'});
+      expect(odd.takeWhatItIs, isNull);
+      expect(odd.takeWhy, isNull);
+      expect(read({'whatItIs': ' ', 'whyItSuitsYou': ['x']}).take, isNull);
+      // The notes without the joined text still show.
+      expect(read({'whatItIs': 'A fictional noodle bar.'}).take, 'A fictional noodle bar.');
+      expect(read('A fictional noodle bar.').take, isNull);
+    });
+
     test('any failure, or an answer for another place, is null; bad IDs are never sent', () async {
       var calls = 0;
       Future<PlaceDetails?> with_(http.Response r) =>

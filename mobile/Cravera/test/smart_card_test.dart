@@ -42,7 +42,9 @@ const _full = PlaceDetails(
   editorialSummary: 'A fictional noodle shop for tests.',
   reviewSummary: 'People like the broth.',
   reviewSummaryDisclosure: 'Summarized with Gemini',
-  take: 'A cozy spot for a warm bowl.',
+  take: 'A cozy spot for a warm bowl. You asked for ramen, and reviewers praise the broth.',
+  takeWhatItIs: 'A cozy spot for a warm bowl.',
+  takeWhy: 'You asked for ramen, and reviewers praise the broth.',
   takeIsAi: true,
   attributes: {'takeout': true, 'outdoorSeating': false},
   websiteUri: 'https://example.com/menu',
@@ -146,7 +148,12 @@ void main() {
   testWidgets('loaded: the card shows the take, about, what people say and offers; the full page shows the rest', (tester) async {
     await _card(tester, (_) => _full);
     expect(find.text("Cravera's take"), findsOneWidget);
+    // TASK-008: two labelled notes under the one heading, not the joined text.
+    expect(find.text('WHAT IT IS'), findsOneWidget);
     expect(find.text('A cozy spot for a warm bowl.'), findsOneWidget);
+    expect(find.text('WHY IT SUITS YOU'), findsOneWidget);
+    expect(find.text('You asked for ramen, and reviewers praise the broth.'), findsOneWidget);
+    expect(find.textContaining('warm bowl. You asked'), findsNothing);
     expect(find.text('AI take, based on Google data and reviews'), findsOneWidget);
     expect(find.text('A fictional noodle shop for tests.'), findsOneWidget);
     expect(find.text('People like the broth.'), findsOneWidget);
@@ -185,6 +192,25 @@ void main() {
     await _card(tester, (id) => PlaceDetails(placeId: id, take: 'A ramen restaurant with takeout.'));
     expect(find.text('Based on Google data'), findsOneWidget);
     expect(find.text('AI take, based on Google data and reviews'), findsNothing);
+    // One note from a server built before TASK-008: shown as it is, with no note labels.
+    expect(find.text('A ramen restaurant with takeout.'), findsOneWidget);
+    expect(find.text('WHAT IT IS'), findsNothing);
+    expect(find.text('WHY IT SUITS YOU'), findsNothing);
+  });
+
+  testWidgets('the take without "Why it suits you" shows only "What it is"; a screen reader hears each label as a heading (TASK-008)', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _card(tester, (id) => PlaceDetails(placeId: id, take: 'A ramen restaurant with takeout.', takeWhatItIs: 'A ramen restaurant with takeout.'));
+    expect(find.text('WHAT IT IS'), findsOneWidget);
+    expect(find.text('A ramen restaurant with takeout.'), findsOneWidget);
+    expect(find.text('WHY IT SUITS YOU'), findsNothing);
+    expect(tester.getSemantics(find.text('WHAT IT IS')), isSemantics(label: 'What it is', isHeader: true));
+    handle.dispose();
+
+    final both = tester.ensureSemantics();
+    await _card(tester, (_) => _full);
+    expect(tester.getSemantics(find.text('WHY IT SUITS YOU')), isSemantics(label: 'Why it suits you', isHeader: true));
+    both.dispose();
   });
 
   testWidgets('failed: the search facts stay, with Try again (one more request); No and Yes keep working', (tester) async {

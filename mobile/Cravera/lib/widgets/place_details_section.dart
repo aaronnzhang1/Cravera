@@ -98,9 +98,39 @@ class DetailsFailed extends StatelessWidget {
 /// Cravera's take: the assistant's note, labelled as AI and as built on
 /// Google data and reviews (ADR 0005).
 class TakePanel extends StatelessWidget {
+  /// The whole take as one note: shown when the server sent no separate notes.
   final String take;
+
+  /// "What it is" and "Why it suits you" (TASK-008). With [whatItIs] the
+  /// panel shows labelled notes; [why] is absent from Saved (no craving) and
+  /// whenever the server had no checked note for it.
+  final String? whatItIs;
+  final String? why;
   final bool isAi;
-  const TakePanel({super.key, required this.take, required this.isAi});
+  const TakePanel({super.key, required this.take, this.whatItIs, this.why, required this.isAi});
+
+  TakePanel.of(PlaceDetails details, {super.key})
+      : take = details.take!,
+        whatItIs = details.takeWhatItIs,
+        why = details.takeWhy,
+        isAi = details.takeIsAi;
+
+  /// One labelled note. The label is a heading for screen readers, read in
+  /// sentence case.
+  List<Widget> _note(TextTheme text, String label, String body) => [
+        Semantics(
+          header: true,
+          child: Text(
+            label.toUpperCase(),
+            semanticsLabel: label,
+            // Secondary, not accent or muted: small text on the tinted panel
+            // needs 4.5:1.
+            style: text.labelSmall?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w700, letterSpacing: 0.8),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(body, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35)),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +157,15 @@ class TakePanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text(take, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35)),
+            if (whatItIs == null)
+              Text(take, style: text.bodyLarge?.copyWith(color: AppColors.textPrimary, height: 1.35))
+            else ...[
+              ..._note(text, 'What it is', whatItIs!),
+              if (why != null) ...[
+                const SizedBox(height: 10),
+                ..._note(text, 'Why it suits you', why!),
+              ],
+            ],
             const SizedBox(height: 6),
             Text(
               isAi ? 'AI take, based on Google data and reviews' : 'Based on Google data',
@@ -160,7 +198,7 @@ class _Loaded extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (details.take != null) TakePanel(take: details.take!, isAi: details.takeIsAi),
+          if (details.take != null) TakePanel.of(details),
           if (details.editorialSummary != null) ...[
             const SizedBox(height: 20),
             Text('About', style: text.titleMedium),
@@ -383,7 +421,7 @@ class _PlacePageState extends State<PlacePage> {
         ],
         if (details.take != null) ...[
           const SizedBox(height: 16),
-          TakePanel(take: details.take!, isAi: details.takeIsAi),
+          TakePanel.of(details),
         ],
         if (details.editorialSummary != null) ...[
           const SizedBox(height: 16),

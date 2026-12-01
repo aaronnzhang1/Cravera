@@ -23,7 +23,14 @@ class PlaceDetails {
   /// template in the same voice. Null from an older server.
   final String? take;
 
-  /// True when [take] is Gemini's note rather than the template.
+  /// The take's two notes (TASK-008). [takeWhatItIs] is Gemini's checked note
+  /// or the server's template; [takeWhy] ("Why it suits you") is only ever
+  /// Gemini's checked note, and only for a craving. Both null from a server
+  /// built before TASK-008: then [take] is shown as one note.
+  final String? takeWhatItIs;
+  final String? takeWhy;
+
+  /// True when any note of the take is Gemini's rather than the template.
   final bool takeIsAi;
 
   /// "Why this pick": facts the server checked and worded, best first.
@@ -40,6 +47,8 @@ class PlaceDetails {
     this.mapsUri,
     this.attributes = const {},
     this.take,
+    this.takeWhatItIs,
+    this.takeWhy,
     this.takeIsAi = false,
     this.why = const [],
   });
@@ -63,6 +72,7 @@ class PlaceDetails {
     final summary = json['reviewSummary'];
     final attributes = json['attributes'];
     final take = json['take'];
+    final whatItIs = take is Map<String, dynamic> ? _text(take['whatItIs']) : null;
     return PlaceDetails(
       placeId: placeId,
       photos: _list(json['photos'], (p) {
@@ -95,7 +105,11 @@ class PlaceDetails {
           for (final e in attributes.entries)
             if (e.value is bool) e.key: e.value as bool,
       },
-      take: take is Map<String, dynamic> ? _text(take['text']) : null,
+      // An answer with "What it is" but no joined text still shows its notes.
+      take: take is Map<String, dynamic> ? _text(take['text']) ?? whatItIs : null,
+      takeWhatItIs: whatItIs,
+      // "Why it suits you" never stands alone: it follows "What it is".
+      takeWhy: take is Map<String, dynamic> && whatItIs != null ? _text(take['whyItSuitsYou']) : null,
       takeIsAi: take is Map<String, dynamic> && take['source'] == 'ai',
       why: [
         for (final f in json['why'] is List ? json['why'] as List : const [])
