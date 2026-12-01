@@ -212,7 +212,7 @@ const NEUTRAL = new Set(
     "known serve serves serving served make makes made come comes get gets give gives find finds " +
     "look looks seem seems sound sounds feel feels think expect try trying go going visit " +
     "food meal meals dish dishes eat eating dine dining bite order ordering " +
-    "great good nice solid lovely wonderful fantastic excellent perfect ideal right strong real worth sure likely especially particularly well while because since though although whether " +
+    "great good nice solid lovely wonderful fantastic excellent perfect ideal right strong real worth especially particularly well while because since though although whether " +
     "thing things something way ways kind kinds sort type side part").split(" "),
 );
 
@@ -289,12 +289,22 @@ const NEGATIVE = new Set(
     "forgot forgotten forget forgets remove removes removed removing exclude excludes excluded excluding avoid avoids avoided avoiding " +
     "substitute substitutes substituted substituting replace replaces replaced replacing swap swaps swapped swapping hold holds " +
     "barely hardly rarely seldom scarcely " +
-    "safe safely guarantee guarantees guaranteed certified suitable").split(" "),
+    "safe safely unsafe guarantee guarantees guaranteed certified suitable " +
+    "sure surely certain certainly definitely absolutely always undoubtedly doubt promise promises promised assure assures assured " +
+    "trust confident confidently reliable reliably bound").split(" "),
 );
-/** A negative: a listed word, an "n't" word, or a word ending in "less" ("meatless", "eggless"). */
-const isNegative = (w: string) => NEGATIVE.has(w) || /n't$/.test(w) || (w.length > 5 && /less$/.test(w));
-/** Running out and selling out: an absence said in two plain words. */
-const ABSENCE_PHRASE = /\b(?:out of|sold out|ran out|run out|runs out|running out|left out|leave out|leaves out|left off|taken off|came with none)\b/i;
+/**
+ * A negative: a listed word, an "n't" word, or a word that carries one inside
+ * it, however it is spelled together: "meatless", "glutenfree", "nondairy",
+ * "allergysafe" (adversarial round 9 on #63).
+ */
+const isNegative = (w: string) =>
+  NEGATIVE.has(w) || /n't$/.test(w) || /.{3}(?:less|free|safe|friendly)$/.test(w) || (w.length > 5 && /^non/.test(w));
+/** Running out and selling out: an absence said in two plain words, with a space or a hyphen between. */
+const ABSENCE_PHRASE = /\b(?:out of|sold out|ran out|run out|runs out|running out|left out|leave out|leaves out|left off|taken off|came with none|be sure|for sure|count on|rest assured)\b/i;
+/** Sensitive words long enough to be recognised inside a longer one ("glutenfree", "veganized"). */
+const SENSITIVE_INSIDE = /gluten|vegan|vegetarian|pescatarian|celiac|coeliac|dairy|lactose|peanut|shellfish|sesame|wheat|allerg|halal|kosher|wheelchair|stroller|highchair|toddler|parking|delivery|takeout|takeaway|outdoor|rooftop|reservation/;
+const isSensitive = (w: string) => SENSITIVE.has(w) || SENSITIVE_INSIDE.test(w);
 
 /** The longest word the card's lists can show (the app's own limit): a longer one can't be borrowed. */
 export const MAX_LISTED_WORD = 24;
@@ -321,7 +331,7 @@ export function unconfirmed(craving: string | null, place: Set<string>, borrowed
   const present: string[] = [];
   for (const w of words(craving ?? "")) {
     const forms = lemmas(w);
-    if (w.length > MAX_LISTED_WORD || !forms.some((f) => SENSITIVE.has(f))) continue;
+    if (w.length > MAX_LISTED_WORD || !forms.some(isSensitive)) continue;
     (forms.some((f) => place.has(f)) ? present : missing).push(forms[0]);
   }
   const notMentioned = [...new Set([...missing, ...borrowed])];
@@ -374,14 +384,15 @@ export function groundNote(
   for (const sentence of note.split(/(?<=[.!?])\s+/)) {
     const own = new Set<string>();
     const lent = new Set<string>();
-    const ok = !ABSENCE_PHRASE.test(sentence) && words(sentence).every((w) => {
+    // Hyphens and dashes read as spaces, as the word check reads them: "sold-out" is "sold out".
+    const ok = !ABSENCE_PHRASE.test(sentence.replace(/[\p{Pd}\u2212]/gu, " ")) && words(sentence).every((w) => {
       if (FIRST_PERSON.has(w) || isNegative(w)) return false;
       // The word as written, without a possessive, and without a plural:
       // "craving's" and "moods" are still craving words. Decided before the
       // place's words: a review that says "suits any mood" must not lend
       // those words to a note for a guest who sent no craving.
       const forms = lemmas(w);
-      if (forms.some((f) => SENSITIVE.has(f) || isNegative(f))) return false;
+      if (forms.some((f) => isSensitive(f) || isNegative(f))) return false;
       if (CRAVING_WORDS.has(w) || forms.some((f) => CRAVING_WORDS.has(f))) return hasCraving;
       if (NEUTRAL.has(w) || NEUTRAL.has(forms[0])) return true;
       const found = forms.find((l) => place.has(l));

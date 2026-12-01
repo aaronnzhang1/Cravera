@@ -416,6 +416,39 @@ test("the safety net: no note speaks about a sensitive topic or writes a negativ
     assert.equal(groundNote(claim, order, true), null, `what it is: ${claim}`);
     assert.equal(groundNote(claim, order, true, diet), null, `why it suits you: ${claim}`);
   }
+  // the same claims spelled together, hyphenated, or as an assurance (adversarial round 9 on #63)
+  const joined = placeWords(rich({
+    reviews: [review("The glutenfree cozy ramen was dairyfree, nondairy, veganized and allergysafe. Sold-out dumplings, sold\u2013out ramen. Kidfriendly and petfriendly. You can be sure of the rich broth.")],
+  }));
+  for (const claim of [
+    "The glutenfree ramen has rich broth.",
+    "The cozy ramen is dairyfree.",
+    "A nondairy cozy ramen.",
+    "The veganized cozy ramen has rich broth.",
+    "The cozy ramen is allergysafe.",
+    "A kidfriendly cozy ramen spot.",
+    "The sold-out ramen has rich broth.",
+    "The sold\u2013out ramen has rich broth.",
+    "The sold\u2014out dumplings and rich broth.",
+    "You can be sure it serves ramen and dumplings.",
+    "It serves ramen and dumplings for sure.",
+    "The cozy ramen is surely a rich broth.",
+    "This cozy ramen spot always serves rich broth.",
+    "You can count on the rich broth of this cozy ramen spot.",
+    "It definitely serves ramen with rich broth.",
+  ]) {
+    assert.equal(groundNote(claim, joined, true), null, `what it is: ${claim}`);
+    assert.equal(groundNote(claim, joined, true, diet), null, `why it suits you: ${claim}`);
+  }
+  // through explain(): a rejected "What it is" is the template, a rejected "Why it suits you" is left out
+  const guarded = await explain(
+    gemini(notes({ whatItIs: "The glutenfree ramen has rich broth.", whyItSuitsYou: "You can be sure it serves cozy ramen and rich broth." })),
+    rich({ reviews: [review("The glutenfree cozy ramen has rich broth, for sure.")] }),
+    noRange,
+    5000,
+  );
+  assert.deepEqual([guarded.take.source, guarded.take.whatItIs, guarded.take.whyItSuitsYou], ["template", TEMPLATE, null]);
+
   // naming a dish the data names is still fine: it is the absence that is a claim
   assert.equal(groundNote("The cozy ramen comes with shrimp and crab.", order, true)?.text, "The cozy ramen comes with shrimp and crab.");
 
