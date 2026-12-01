@@ -37,6 +37,12 @@ const _pick = Restaurant(
   latitude: 10.001,
   longitude: 20.001,
   reasons: ['Budget-friendly', 'Close by'],
+  // TASK-012: every state, so each chip's contrast and size are checked wherever the card is.
+  checkedNeeds: [
+    CheckedNeed(text: 'Outdoor seating: yes, per Google', state: NeedState.yes),
+    CheckedNeed(text: "Takeout: Google doesn't say", state: NeedState.unknown),
+    CheckedNeed(text: 'Wine: no, per Google', state: NeedState.no),
+  ],
 );
 
 /// A real, all-black 8 x 8 PNG: the darkest photo the controls can sit on.

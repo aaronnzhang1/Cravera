@@ -129,6 +129,36 @@ void main() {
     expect(find.text('nearby'), findsNothing);
   });
 
+  testWidgets("the card shows what the guest needed and Google's answer for each, only when there are some (TASK-012)", (tester) async {
+    final checked = Restaurant(
+      placeId: 'm',
+      name: 'Test Patio Thai',
+      latitude: 10.001,
+      longitude: 20.001,
+      checkedNeeds: const [
+        CheckedNeed(text: 'Outdoor seating: yes, per Google', state: NeedState.yes),
+        CheckedNeed(text: "Takeout: Google doesn't say", state: NeedState.unknown),
+        CheckedNeed(text: 'Wine: no, per Google', state: NeedState.no),
+      ],
+    );
+    await _homeWith(tester, FakePlaces((_) => [checked, _place('b', 'Sample Ramen Bar')]));
+    await _searchFor(tester, 'thai with a patio');
+    expect(find.text('Outdoor seating: yes, per Google'), findsOneWidget);
+    expect(find.text("Takeout: Google doesn't say"), findsOneWidget);
+    expect(find.text('Wine: no, per Google'), findsOneWidget);
+    // Each answer has its own icon, so it never rests on colour alone.
+    expect(find.byIcon(Icons.verified_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.help_outline_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.cancel_outlined), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await _tapVisible(tester, find.text('Not this'));
+    await _settle(tester);
+    expect(find.text('Sample Ramen Bar'), findsOneWidget);
+    expect(find.textContaining('per Google'), findsNothing, reason: 'a place with no checked need shows none');
+    expect(find.textContaining("Google doesn't say"), findsNothing);
+  });
+
   testWidgets('the card shows the server reasons for the pick, only when there are some', (tester) async {
     final matched = Restaurant(
       placeId: 'm',

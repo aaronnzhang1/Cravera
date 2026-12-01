@@ -1,3 +1,15 @@
+/// Google's answer about one thing the guest needed (TASK-012).
+enum NeedState { yes, no, unknown }
+
+/// One thing the guest needed from a place (takeout, outdoor seating…),
+/// checked by the server against Google's own field for that place.
+class CheckedNeed {
+  /// The server's sentence: "Outdoor seating: yes, per Google".
+  final String text;
+  final NeedState state;
+  const CheckedNeed({required this.text, required this.state});
+}
+
 class Restaurant {
   final String placeId;
   final String name;
@@ -33,6 +45,11 @@ class Restaurant {
   /// they are never text from the AI model.
   final List<String> reasons;
 
+  /// What the guest needed, and what Google says about each for this place
+  /// (TASK-012). Empty when the craving named no such need, or from a server
+  /// built before it.
+  final List<CheckedNeed> checkedNeeds;
+
   /// Google's next closing time for the place (UTC), if Google gave one.
   final DateTime? closesAt;
 
@@ -67,6 +84,7 @@ class Restaurant {
     this.latitude,
     this.longitude,
     this.reasons = const [],
+    this.checkedNeeds = const [],
     this.closesAt,
     this.hoursToday,
     this.hoursDate,
@@ -93,6 +111,7 @@ class Restaurant {
         latitude: latitude,
         longitude: longitude,
         reasons: reasons,
+        checkedNeeds: checkedNeeds,
       );
 
   /// Who to credit for the photo: [photoAuthors], or the single

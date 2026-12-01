@@ -467,6 +467,15 @@ test("what the card says it can't confirm is picked by code, and nothing borrowe
   const some = placeWords(rich({ attributes: { servesVegetarianFood: true, delivery: true }, reviews: [review("Great vegan broth and easy parking.")] }));
   assert.deepEqual(unconfirmed(diet, some, []), { notMentioned: ["gluten", "kids", "dog"], mentioned: ["vegan", "parking"], more: false });
   assert.deepEqual(unconfirmed("vegetarian delivery", some, []), { notMentioned: [], mentioned: ["vegetarian", "delivery"], more: false });
+  // a word one of Google's own fields answers, yes or no, is in neither list: the card shows Google's answer (TASK-012)
+  const { answeredWords } = await import("./take.ts");
+  const fields = rich({ attributes: { servesVegetarianFood: true, delivery: false, takeout: true } });
+  assert.deepEqual(
+    unconfirmed("vegetarian vegan delivery takeout with outdoor seating", placeWords(fields), [], answeredWords(fields)),
+    { notMentioned: ["vegan", "outdoor"], mentioned: [], more: false },
+  );
+  // a field Google didn't send answers nothing
+  assert.deepEqual([...answeredWords(rich({ attributes: {} }))], []);
   // what "Why it suits you" borrowed comes after them
   assert.deepEqual(unconfirmed("a quiet romantic vegan spot", place, ["romantic"]), { notMentioned: ["vegan", "romantic"], mentioned: [], more: false });
   // nothing to say
@@ -532,6 +541,10 @@ test("explain: the answer carries what Google's data doesn't mention, with or wi
     more: false,
   });
   assert.deepEqual((await explain(null, rich(), asked, 5000)).take.notMentioned, ["vegan"]);
+
+  // Google's own field answers "delivery" (false here): the take's lines leave it to the card (TASK-012)
+  const fielded = await explain(down, details(), { craving: "vegan ramen delivery", priceLevels: [] }, 5000);
+  assert.deepEqual([fielded.take.notMentioned, fielded.take.mentioned], [["vegan"], []]);
 
   // no craving, nothing to confirm
   const none = (await explain(down, rich(), { craving: null, priceLevels: [] }, 5000)).take;

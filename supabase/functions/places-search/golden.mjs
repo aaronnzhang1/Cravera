@@ -7,7 +7,8 @@
 // Reads SUPABASE_PUBLISHABLE_KEY from mobile/Cravera/.env, and SUPABASE_URL from
 // there too or else from the app's constants (lib/core/constants.dart).
 // Prints, per craving: PASS/FAIL (or INCONCLUSIVE when the nearest-first check
-// had nothing to compare), the reason, and the top results.
+// had nothing to compare, or Google confirms a need for no place shown), the
+// reason, and the top results with their needs check.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -71,6 +72,23 @@ function check(c, body) {
     const compared = results.some((r) => r !== first && r.fit === first.fit && inRange(r) && r.distanceMeters !== first.distanceMeters);
     if (!compared) return "INCONCLUSIVE: no other place with the same fit at another distance";
   }
+  // TASK-012: the craving's needs were read; no place shown as a match is one Google says no for;
+  // and no place with the first one's fit has more needs confirmed than it.
+  if (c.needs) {
+    const read = body.intent?.needs ?? [];
+    const unread = c.needs.filter((n) => !read.includes(n));
+    if (unread.length > 0) return `the craving's needs were not read: ${unread.join(", ")}`;
+    if (results.some((r) => !Array.isArray(r.checked) || r.checked.length !== read.length)) return "a place has no needs check";
+    if (body.matched !== false) {
+      const yes = (r) => r.checked.filter((k) => k.state === "yes").length;
+      const no = results.find((r) => r.checked.some((k) => k.state === "no"));
+      if (no) return `${no.name} is shown as a match though Google says no`;
+      const first = results[0];
+      const better = results.find((r) => r.fit === first.fit && yes(r) > yes(first));
+      if (better) return `${better.name} has more needs confirmed than ${first.name}`;
+      if (yes(first) === 0) return "INCONCLUSIVE: Google confirms the need for no place shown";
+    }
+  }
   return null;
 }
 
@@ -87,7 +105,7 @@ for (const c of cravings) {
   const status = !why ? "PASS" : why.startsWith("INCONCLUSIVE") ? "INCONCLUSIVE" : "FAIL";
   console.log(`${status} ${c.id}${why ? ` (${why})` : ""}${body.matched === false ? " [closest only]" : ""}`);
   for (const r of (body.results ?? []).slice(0, 3)) {
-    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km${r.fit ? ` | ${r.fit}` : ""}`);
+    console.log(`     ${r.name} | ${r.cuisine ?? "-"} | ${"$".repeat(r.priceLevel ?? 0) || "-"} | ${(r.distanceMeters / 1000).toFixed(1)} km${r.fit ? ` | ${r.fit}` : ""}${r.checked ? ` | ${r.checked.map((k) => k.text).join("; ")}` : ""}`);
   }
 }
 console.log(`${passed}/${cravings.length} passed, ${new Date().toLocaleString()}`);

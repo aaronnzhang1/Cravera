@@ -326,12 +326,15 @@ export type Unconfirmed = { notMentioned: string[]; mentioned: string[]; more: b
  * data has ([mentioned]: the card points to the reviews, and judges nothing).
  * Each is the guest's own word; code picks them. [more] says a list was cut.
  */
-export function unconfirmed(craving: string | null, place: Set<string>, borrowed: string[]): Unconfirmed {
+export function unconfirmed(craving: string | null, place: Set<string>, borrowed: string[], answered: Set<string> = new Set()): Unconfirmed {
   const missing: string[] = [];
   const present: string[] = [];
   for (const w of words(craving ?? "")) {
     const forms = lemmas(w);
     if (w.length > MAX_LISTED_WORD || !forms.some(isSensitive)) continue;
+    // Google's own field says yes or no: the card shows that answer (the
+    // needs check and the amenities), which says more than "mentions".
+    if (forms.some((f) => answered.has(f))) continue;
     (forms.some((f) => place.has(f)) ? present : missing).push(forms[0]);
   }
   const notMentioned = [...new Set([...missing, ...borrowed])];
@@ -343,9 +346,19 @@ export function unconfirmed(craving: string | null, place: Set<string>, borrowed
   };
 }
 
+/**
+ * The everyday words for each attribute Google answers for this place, yes
+ * or no (TASK-012). Google's answer is on the card (the needs check on the
+ * pick, the amenities on the full page), so the take's lines leave these out.
+ */
+export function answeredWords(d: Details): Set<string> {
+  const texts = ATTRIBUTES.filter((a) => typeof d.attributes[a] === "boolean").map((a) => ATTRIBUTE_WORDS[a] ?? "");
+  return new Set(texts.flatMap(words).flatMap(lemmas));
+}
+
 /** How many borrowed words still fit on the card beside the craving's missing sensitive words. */
-export function roomForBorrowed(craving: string | null, place: Set<string>): number {
-  return Math.max(0, MAX_LISTED - unconfirmed(craving, place, []).notMentioned.length);
+export function roomForBorrowed(craving: string | null, place: Set<string>, answered: Set<string> = new Set()): number {
+  return Math.max(0, MAX_LISTED - unconfirmed(craving, place, [], answered).notMentioned.length);
 }
 
 /** The words this place's data carries: Google's texts, its type, and our wording of each attribute Places reports true. */
@@ -486,7 +499,7 @@ export async function explain(
 ): Promise<{ take: Take; why: Fact[]; reviewOrder: unknown }> {
   const template = templateTake(d, input);
   const fallback = {
-    take: withUnconfirmed({ source: "template", whatItIs: template, whyItSuitsYou: null }, unconfirmed(input.craving, placeWords(d), [])),
+    take: withUnconfirmed({ source: "template", whatItIs: template, whyItSuitsYou: null }, unconfirmed(input.craving, placeWords(d), [], answeredWords(d))),
     why: [] as Fact[],
     reviewOrder: null,
   };
@@ -537,7 +550,7 @@ export async function explain(
     // Google's data doesn't mention. A note that borrowed more than the card
     // has room to list is left out: nothing borrowed goes unlisted.
     const grounded = why ? groundNote(why, place, true, guestWords(input.craving)) : null;
-    const fits = grounded !== null && grounded.borrowed.length <= roomForBorrowed(input.craving, place);
+    const fits = grounded !== null && grounded.borrowed.length <= roomForBorrowed(input.craving, place, answeredWords(d));
     why = fits ? grounded.text : null;
     borrowed = fits ? grounded.borrowed : [];
     if (!why) console.error("place-details: why-it-suits-you dropped by checks");
@@ -546,7 +559,7 @@ export async function explain(
   return {
     take: withUnconfirmed(
       { source: what || why ? "ai" : "template", whatItIs: what ?? template, whyItSuitsYou: why },
-      unconfirmed(input.craving, place, borrowed),
+      unconfirmed(input.craving, place, borrowed, answeredWords(d)),
     ),
     why: checkFacts(raw.facts, d, input),
     reviewOrder: raw.reviewOrder,
