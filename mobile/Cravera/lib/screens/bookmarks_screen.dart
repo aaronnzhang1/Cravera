@@ -397,11 +397,11 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
   @override
   bool get wantKeepAlive => true;
 
-  late final TextEditingController _note = TextEditingController(text: widget.place.note ?? '');
+  late final TextEditingController _note;
 
   /// The row the note draft was started from. Save note is sent against it,
   /// so a draft can never overwrite a note changed elsewhere unseen.
-  late SavedPlace _noteBase = widget.place;
+  late SavedPlace _noteBase;
 
   /// Set when the stored note changed under a draft being edited: says what
   /// is stored now, so the next Save note replaces it knowingly.
@@ -409,6 +409,16 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
 
   bool _busy = false;
   String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    // The draft and the row it starts from, set together now: a `late`
+    // initializer would run on first read, which may be after a newer row
+    // has arrived (then a stale draft would look current).
+    _note = TextEditingController(text: widget.place.note ?? '');
+    _noteBase = widget.place;
+  }
 
   @override
   void didUpdateWidget(_SavedControls old) {

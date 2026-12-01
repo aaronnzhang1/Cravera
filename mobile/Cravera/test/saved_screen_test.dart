@@ -300,6 +300,28 @@ void main() {
     expect(find.textContaining('changed somewhere else to: “Third, from elsewhere”'), findsOneWidget);
   });
 
+  testWidgets('a draft typed before the first newer row arrives: the conflict shows before the draft can replace it (TASK-011)', (tester) async {
+    // Details still loading, so the newer row is the sheet's first rebuild.
+    final gate = Completer<PlaceDetails?>();
+    final api = _Api()..detailsAnswer = (_) => gate.future;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [const SavedPlace(placeId: 'p1', rowId: 'r1', note: 'Old note', revision: 1)],
+      api: api,
+    );
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'My draft');
+
+    // The first refresh this sheet sees brings a note from another phone.
+    store.rows[0] = store.rows[0].copyWith(note: 'From the other phone', revision: 2);
+    await session.saved.load();
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed somewhere else to: “From the other phone”'), findsOneWidget);
+    expect(store.rows.single.note, 'From the other phone');
+  });
+
   testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (_, _, _, store) = await _openSaved(
