@@ -106,10 +106,15 @@ export type Hours =
 
 export function mapHours(data: unknown, placeId: string, now: number): Hours {
   const d = (data ?? {}) as Record<string, unknown>;
-  const open = (d.currentOpeningHours as { openNow?: unknown } | undefined)?.openNow;
+  const hours = d.currentOpeningHours as { openNow?: unknown; nextCloseTime?: unknown } | undefined;
+  const open = hours?.openNow;
+  // Google said open, but its own closing time has passed by now (the answer
+  // crossed closing): closed, never "open" with no closing time to drop it.
+  const closing = typeof hours?.nextCloseTime === "string" ? Date.parse(hours.nextCloseTime) : NaN;
+  const closedSince = open === true && Number.isFinite(closing) && closing <= now;
   return {
     placeId,
-    openNow: typeof open === "boolean" ? open : null,
+    openNow: typeof open === "boolean" ? (closedSince ? false : open) : null,
     priceLevel: PRICE_LEVELS[d.priceLevel as string] ?? null,
     ...hoursOf(d, now),
   };

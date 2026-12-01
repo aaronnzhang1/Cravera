@@ -159,6 +159,9 @@ class SavedHub extends ChangeNotifier {
   /// When [placeId]'s hours stop being fresh, if they are here.
   DateTime? hoursExpiry(String placeId) => _hours[placeId]?.$2.add(hoursFresh);
 
+  /// When [placeId]'s hours may be asked for again after a failure.
+  DateTime? hoursRetryAt(String placeId) => _hoursFailed[placeId]?.add(hoursRetryAfter);
+
   /// The clock, for tests.
   DateTime Function() clock = DateTime.now;
 

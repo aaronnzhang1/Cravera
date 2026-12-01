@@ -221,11 +221,17 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     final openStates = {for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, now)};
     final openNow = [for (final (p, m) in checked) if (openStates[p.placeId]?.open == true) (p, m)].firstOrNull;
     // The next moment what is shown can change: a shown open place closing,
-    // or hours going stale (then they are asked for again).
+    // hours going stale, or a failed place's wait ending (then they are asked
+    // for again). Only moments still ahead: a past one would redraw at once,
+    // again and again.
     DateTime? redraw;
     for (final (p, _) in checked) {
-      for (final t in [if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt, hub.hoursExpiry(p.placeId)]) {
-        if (t != null && (redraw == null || t.isBefore(redraw))) redraw = t;
+      for (final t in [
+        if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt,
+        hub.hoursExpiry(p.placeId),
+        hub.hoursRetryAt(p.placeId),
+      ]) {
+        if (t != null && t.isAfter(now) && (redraw == null || t.isBefore(redraw))) redraw = t;
       }
     }
     _redrawAt(_tab == SavedStatus.wantToGo ? redraw : null, now);

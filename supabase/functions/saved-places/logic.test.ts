@@ -312,6 +312,11 @@ test("hours: Google's open-now word, price level and closing time", () => {
   assert.equal(h.priceLevel, "$$");
   assert.equal(h.closesAt, "2026-12-02T06:00:00.000Z");
   assert.equal(h.closesLocal, "2026-12-01T22:00");
+  // Google said open, but the answer is read at or after its closing time.
+  for (const at of [Date.parse("2026-12-02T06:00:00Z"), Date.parse("2026-12-02T06:00:01Z")]) {
+    const crossed = mapHours({ currentOpeningHours: { openNow: true, nextCloseTime: "2026-12-02T06:00:00Z" } }, "a", at) as Record<string, unknown>;
+    assert.equal(crossed.openNow, false, "closed once its closing time has come");
+  }
   const none = mapHours({}, "a", now) as Record<string, unknown>;
   assert.deepEqual([none.openNow, none.priceLevel, none.closesAt], [null, null, null]);
   assert.equal(hoursRequest({ hours: ["a", "b"] })?.length, 2);

@@ -688,6 +688,43 @@ void main() {
       expect(api.hoursRequests, hasLength(2), reason: 'asked again after the wait');
     });
 
+    testWidgets('expired hours whose refresh fails do not keep the screen redrawing; it asks again after the wait', (tester) async {
+      var t = DateTime.now();
+      var fail = false;
+      final api = _Api()
+        ..basicsAnswer = basics
+        ..hoursAnswer = ((ids) => fail ? const [] : [for (final id in ids) SavedHours(placeId: id, openNow: false)]);
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
+      var builds = 0; // the screen reads the clock on every build
+      session.saved.clock = () {
+        builds++;
+        return t;
+      };
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(1));
+
+      // The hours go stale while the screen is left alone; the refresh fails.
+      fail = true;
+      t = t.add(SavedHub.hoursFresh + const Duration(seconds: 1));
+      await tester.pump(SavedHub.hoursFresh + const Duration(seconds: 2));
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(2), reason: 'refreshed once on its own');
+      // Left alone for a while: the screen does not keep rebuilding.
+      final before = builds;
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(builds - before, lessThan(3), reason: 'no redraw loop');
+
+      // The wait ends with the screen still alone: asked again, once.
+      fail = false;
+      t = t.add(SavedHub.hoursRetryAfter + const Duration(seconds: 1));
+      await tester.pump(SavedHub.hoursRetryAfter + const Duration(seconds: 2));
+      await _settle(tester);
+      expect(api.hoursRequests, hasLength(3));
+    });
+
     testWidgets('the card goes at closing time with the screen left alone', (tester) async {
       var t = DateTime.now();
       final closes = t.add(const Duration(minutes: 1));
