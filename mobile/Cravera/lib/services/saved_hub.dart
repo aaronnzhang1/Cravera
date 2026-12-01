@@ -235,14 +235,23 @@ class SavedHub extends ChangeNotifier {
 
   /// Removes a saved place: [expected] is the row as the screen showed it;
   /// without it, the row this hub has now. Only that version is deleted.
-  Future<SavedOutcome> remove(String placeId, {SavedPlace? expected}) => _change((s) async {
-        final row = expected ?? _items.where((p) => p.placeId == placeId).firstOrNull;
-        if (row == null || row.placeId != placeId) return SavedOutcome.failed;
-        return s.remove(row);
-      }, () {
-        _items = [for (final p in _items) if (p.placeId != placeId) p];
-        _basics.remove(placeId);
-      });
+  Future<SavedOutcome> remove(String placeId, {SavedPlace? expected}) {
+    // Bound now, at the tap: a list read that lands while an earlier write
+    // is still pending must not make this delete a newer row.
+    final atTap = expected ?? _row(placeId);
+    return _change((s) async {
+      // Not in the list at the tap: a save of it still pending (save, then
+      // unsave at once), so the row is the one that save made.
+      final row = atTap ?? _row(placeId);
+      if (row == null || row.placeId != placeId) return SavedOutcome.failed;
+      return s.remove(row);
+    }, () {
+      _items = [for (final p in _items) if (p.placeId != placeId) p];
+      _basics.remove(placeId);
+    });
+  }
+
+  SavedPlace? _row(String placeId) => _items.where((p) => p.placeId == placeId).firstOrNull;
 
   /// One change to a saved place, sent with the row it was made against, and
   /// answered with the row as the database stored it (it sets the been date
@@ -257,9 +266,10 @@ class SavedHub extends ChangeNotifier {
     Future<(SavedOutcome, SavedPlace?)> Function(SavedPlacesService s, SavedPlace row) send,
   ) {
     SavedPlace? stored;
+    // Bound now, at the tap, as for remove.
+    final atTap = expected ?? _row(placeId);
     return _change((s) async {
-      final index = _items.indexWhere((p) => p.placeId == placeId);
-      final row = expected ?? (index < 0 ? null : _items[index]);
+      final row = atTap ?? _row(placeId);
       if (row == null || row.placeId != placeId) return SavedOutcome.failed;
       final (outcome, place) = await send(s, row);
       stored = place;

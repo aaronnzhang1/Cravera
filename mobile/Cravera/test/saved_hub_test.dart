@@ -365,6 +365,34 @@ void ratingTests() {
     expect(hub.items, isEmpty);
   });
 
+  test('a removal queued behind a pending write deletes only the row there was at the tap', () async {
+    final service = _GatedNotes()..rows.add(const SavedPlace(placeId: 'p1', rowId: 'r1', revision: 1));
+    final hub = SavedHub(service: service);
+    hub.switchAccount('account-a');
+    await pumpEventQueue();
+
+    final note = hub.setNote('p1', 'first'); // still on its way
+    final removal = hub.remove('p1'); // the pick's bookmark, tapped meanwhile
+    // Another phone rates it, and a list read lands before the removal runs.
+    service.rows[0] = service.rows[0].copyWith(status: SavedStatus.been, rating: 5, revision: 4);
+    await hub.load();
+    expect(hub.items.single.rating, 5);
+    service.release();
+
+    expect(await note, SavedOutcome.stale);
+    expect(await removal, SavedOutcome.stale, reason: 'the row at the tap is gone');
+    expect(service.rows.single.rating, 5, reason: 'the newer row survives');
+  });
+
+  test('saving and unsaving at once: the unsave removes the row the save made', () async {
+    final (hub, service) = await hubWith(const []);
+    final add = hub.add('p1');
+    final removal = hub.remove('p1');
+    expect((await add, await removal), (SavedOutcome.ok, SavedOutcome.ok));
+    expect(service.rows, isEmpty);
+    expect(hub.items, isEmpty);
+  });
+
   test('a change confirmed on the row the screen showed never applies to a newer one read meanwhile', () async {
     final (hub, service) = await hubWith([SavedPlace(placeId: 'p1', rowId: 'r1', status: SavedStatus.been, rating: 3, beenAt: DateTime.utc(2026, 11, 30), revision: 1)]);
     final shown = hub.items.single;
