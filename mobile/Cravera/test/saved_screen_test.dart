@@ -15,6 +15,7 @@ import 'package:cravera/services/place_viewer.dart';
 import 'package:cravera/services/saved_hub.dart';
 import 'package:cravera/services/saved_places_service.dart';
 import 'package:cravera/widgets/place_details_section.dart';
+import 'package:cravera/widgets/glass.dart' show Glass;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -457,6 +458,80 @@ void main() {
       expect(find.text('Your rating · tap a star'), findsOneWidget);
       handle.dispose();
     });
+  });
+
+  testWidgets('a Been photo is asked for only once its card is on screen, not while it waits below (TASK-011 PR 2)', (tester) async {
+    final ids = [for (var i = 1; i <= 6; i++) 'b$i'];
+    final api = _Api()
+      ..photo = ((_) => _png)
+      ..basicsAnswer = [
+        for (final id in ids)
+          SavedBasics(
+            placeId: id,
+            name: 'Test Place $id',
+            city: 'Testville',
+            photo: DetailPhoto(name: 'places/$id/photos/a', authors: const [PhotoAuthor(name: 'Test Author')]),
+          ),
+      ];
+    await _openSaved(tester, rows: [
+      for (final (i, id) in ids.indexed)
+        SavedPlace(placeId: id, rowId: 'r$id', status: SavedStatus.been, beenAt: DateTime.utc(2026, 11, 1 + i), revision: 1),
+    ], api: api);
+    await tester.tap(find.text('Been (6)'));
+    await _settle(tester);
+    // Most recent first is not the default: top rated, then most recent, so b6 is first and b1 last.
+    expect(api.photoRequests, isNot(contains('places/b1/photos/a')), reason: 'the last card is below the screen');
+    expect(api.photoRequests.length, lessThan(ids.length));
+    // Every photo asked for is on a card that is on screen (a list also builds
+    // cards just below it, which must not be charged for).
+    final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+    for (final name in api.photoRequests) {
+      final id = name.split('/')[1];
+      final card = find.ancestor(of: find.text('Test Place $id', skipOffstage: false), matching: find.byType(Glass, skipOffstage: false)).first;
+      expect(tester.getRect(card).overlaps(screen), isTrue, reason: '$id was asked for while off screen');
+    }
+    expect(
+      [
+        for (final id in ids)
+          if (find.text('Test Place $id', skipOffstage: false).evaluate().isNotEmpty &&
+              !tester.getRect(find.text('Test Place $id', skipOffstage: false)).overlaps(screen))
+            id,
+      ],
+      isNotEmpty,
+      reason: 'the test needs a card built below the screen',
+    );
+
+    await tester.scrollUntilVisible(find.text('Test Place b1'), 200, scrollable: find.byType(Scrollable).first);
+    await _settle(tester);
+    expect(api.photoRequests, contains('places/b1/photos/a'));
+    expect(api.photoRequests.toSet(), hasLength(api.photoRequests.length), reason: 'each once');
+  });
+
+  testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
+    final api = _Api()
+      ..basicsAnswer = const [
+        SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville'),
+        SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testburg'),
+        SavedBasics(placeId: 'w3', name: 'Sample Dumplings'),
+      ];
+    final (session, _, _, store) = await _openSaved(tester, rows: const [
+      SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1),
+      SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      SavedPlace(placeId: 'w3', rowId: 'r3', revision: 1),
+    ], api: api);
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Testburg · 1')); // the chips scroll sideways
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Testburg · 1'));
+    await _settle(tester);
+    expect(find.text('Sample Dumplings'), findsNothing);
+
+    // Testville's only place is marked as been elsewhere: one city is left, still chosen.
+    store.rows[0] = store.rows[0].copyWith(status: SavedStatus.been, beenAt: DateTime.utc(2026, 12, 1), revision: 2);
+    await session.saved.load();
+    await _settle(tester);
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await _settle(tester);
+    expect(find.text('Sample Dumplings'), findsOneWidget);
   });
 
   testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {

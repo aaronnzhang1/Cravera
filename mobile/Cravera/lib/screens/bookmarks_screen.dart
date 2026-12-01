@@ -219,7 +219,8 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
           )
         else ...[
           if (_tab == SavedStatus.been) _BeenTotals(been: inTab, hub: hub),
-          if (_tab == SavedStatus.wantToGo && chips.length > 1)
+          // Also while a city is chosen, so All stays in reach.
+          if (_tab == SavedStatus.wantToGo && (chips.length > 1 || city != null))
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -276,6 +277,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
           else
             for (final p in places)
               Padding(
+                // Keyed by place, so a row's state (a pending Mark as been)
+                // stays with its place when the list is filtered or re-sorted.
+                key: ValueKey(p.placeId),
                 padding: const EdgeInsets.only(bottom: 10),
                 child: _tab == SavedStatus.wantToGo
                     ? _WantRow(
@@ -817,20 +821,61 @@ class _BeenCard extends StatelessWidget {
   }
 }
 
-/// A Been card's photo, asked for only when the card is built (on screen or
-/// about to be) and kept in the hub while the app is open.
-class _CardPhoto extends StatelessWidget {
+/// A Been card's photo, asked for only once the card is on screen (a list
+/// builds cards a little before they scroll into view, and each photo is a
+/// paid call), then kept in the hub while the app is open.
+class _CardPhoto extends StatefulWidget {
   final DetailPhoto photo;
   final SavedHub hub;
   const _CardPhoto({required this.photo, required this.hub});
 
   @override
+  State<_CardPhoto> createState() => _CardPhotoState();
+}
+
+class _CardPhotoState extends State<_CardPhoto> {
+  ScrollPosition? _position;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _position?.removeListener(_check);
+    _position = Scrollable.maybeOf(context)?.position;
+    _position?.addListener(_check);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  @override
+  void didUpdateWidget(_CardPhoto old) {
+    super.didUpdateWidget(old);
+    if (old.photo.name != widget.photo.name) WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_check);
+    super.dispose();
+  }
+
+  /// Asks for the photo once any of it is inside the list's visible area.
+  void _check() {
+    if (!mounted) return;
+    final name = widget.photo.name;
+    if (widget.hub.photo(name) != null || widget.hub.photoFailed(name)) return;
+    final box = context.findRenderObject();
+    final view = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final visible = view is RenderBox && view.attached && view.hasSize
+        ? view.localToGlobal(Offset.zero) & view.size
+        : Offset.zero & MediaQuery.sizeOf(context);
+    if ((box.localToGlobal(Offset.zero) & box.size).overlaps(visible)) widget.hub.loadPhoto(name);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final hub = widget.hub;
+    final photo = widget.photo;
     final bytes = hub.photo(photo.name);
-    if (bytes == null && !hub.photoFailed(photo.name)) {
-      // After this frame: asking notifies, which can't happen while building.
-      WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadPhoto(photo.name));
-    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
       child: Container(
