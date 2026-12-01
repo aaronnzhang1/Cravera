@@ -480,7 +480,7 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                'Marked as been on ${MaterialLocalizations.of(context).formatMediumDate(p.beenAt!.toLocal())}',
+                'Marked as been on ${MaterialLocalizations.of(context).formatShortDate(p.beenAt!.toLocal())}',
                 style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
               ),
             ),
@@ -545,6 +545,7 @@ class _YourRating extends StatelessWidget {
       children: [
         // One sentence for screen readers; the stars below are the buttons.
         Semantics(
+          container: true,
           label: rating == null ? 'Your rating: not rated yet' : 'Your rating: $rating out of ${SavedPlace.maxRating}',
           excludeSemantics: true,
           child: Text(
