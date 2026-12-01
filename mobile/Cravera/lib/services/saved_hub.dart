@@ -233,7 +233,13 @@ class SavedHub extends ChangeNotifier {
     });
   }
 
-  Future<SavedOutcome> remove(String placeId) => _change((s) => s.remove(placeId), () {
+  /// Removes a saved place: [expected] is the row as the screen showed it;
+  /// without it, the row this hub has now. Only that version is deleted.
+  Future<SavedOutcome> remove(String placeId, {SavedPlace? expected}) => _change((s) async {
+        final row = expected ?? _items.where((p) => p.placeId == placeId).firstOrNull;
+        if (row == null || row.placeId != placeId) return SavedOutcome.failed;
+        return s.remove(row);
+      }, () {
         _items = [for (final p in _items) if (p.placeId != placeId) p];
         _basics.remove(placeId);
       });

@@ -151,8 +151,10 @@ abstract class SavedPlacesService {
     bool clearRating = false,
   });
 
-  /// Removes a saved place.
-  Future<SavedOutcome> remove(String placeId);
+  /// Removes a saved place, if the stored row is still [expected] (its ID
+  /// and revision): a rating or note added elsewhere since, or the place
+  /// saved again, is never deleted unseen ([SavedOutcome.stale]).
+  Future<SavedOutcome> remove(SavedPlace expected);
 }
 
 class SupabaseSavedPlacesService implements SavedPlacesService {
@@ -258,6 +260,20 @@ class SupabaseSavedPlacesService implements SavedPlacesService {
   }
 
   @override
-  Future<SavedOutcome> remove(String placeId) =>
-      _guard(() => _client.from(_table).delete().eq('place_id', placeId));
+  Future<SavedOutcome> remove(SavedPlace expected) async {
+    final rowId = expected.rowId;
+    if (rowId == null) return SavedOutcome.stale;
+    var deleted = false;
+    final outcome = await _guard(() async {
+      final rows = await _client
+          .from(_table)
+          .delete()
+          .eq('id', rowId)
+          .eq('place_id', expected.placeId)
+          .eq('revision', expected.revision)
+          .select('id');
+      deleted = rows.isNotEmpty;
+    });
+    return outcome == SavedOutcome.ok && !deleted ? SavedOutcome.stale : outcome;
+  }
 }

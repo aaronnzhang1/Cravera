@@ -475,9 +475,10 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
     if (replace) {
       await _run(() => widget.hub.setNote(placeId, _note.text, expected: conflict));
     } else {
-      // A newer note arrived while the dialog was open: keep the draft, and
-      // the line above the field now shows that note, to choose again.
-      final latest = _conflict;
+      // A newer row arrived while the dialog was open (checked against the
+      // hub itself: this sheet may not have rebuilt yet): keep the draft;
+      // the line above the field shows the newest note, to choose again.
+      final latest = widget.hub.items.where((x) => x.placeId == placeId).firstOrNull;
       if (latest == null || latest.rowId != conflict.rowId || latest.revision != conflict.revision) {
         setState(() => _message = 'That note changed again. Check it above, then save.');
         return;
@@ -622,7 +623,7 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
           const SizedBox(height: 8),
         ],
         TextButton.icon(
-          onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId), closeOnOk: true),
+          onPressed: _busy ? null : () => _run(() => widget.hub.remove(p.placeId, expected: p), closeOnOk: true),
           icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
           label: const Text('Remove from Saved', style: TextStyle(color: AppColors.danger)),
           style: TextButton.styleFrom(minimumSize: const Size(48, 48)),

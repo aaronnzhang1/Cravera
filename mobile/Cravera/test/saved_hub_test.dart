@@ -340,6 +340,31 @@ void ratingTests() {
     expect(hub.items.single.rowId, 'fake-row-2', reason: 'read again');
   });
 
+  test('Remove deletes only the row the screen showed: never a rating added since, or a place saved again', () async {
+    final (hub, service) = await hubWith([const SavedPlace(placeId: 'p1', rowId: 'r1', revision: 1)]);
+    final shown = hub.items.single;
+
+    // Another phone marks it as been and rates it after this screen opened.
+    service.rows[0] = service.rows[0].copyWith(status: SavedStatus.been, rating: 5, revision: 3);
+    expect(await hub.remove('p1', expected: shown), SavedOutcome.stale);
+    await pumpEventQueue();
+    expect(service.rows.single.rating, 5, reason: 'the rating is not deleted unseen');
+    expect(hub.items.single.rating, 5, reason: 'read again');
+
+    // Removed and saved again elsewhere: a new row, also kept.
+    final seen = hub.items.single;
+    service.rows.clear();
+    await service.add('p1');
+    expect(await hub.remove('p1', expected: seen), SavedOutcome.stale);
+    expect(service.rows, hasLength(1));
+
+    // Against the row as stored, it is removed.
+    await hub.load();
+    expect(await hub.remove('p1'), SavedOutcome.ok);
+    expect(service.rows, isEmpty);
+    expect(hub.items, isEmpty);
+  });
+
   test('a change confirmed on the row the screen showed never applies to a newer one read meanwhile', () async {
     final (hub, service) = await hubWith([SavedPlace(placeId: 'p1', rowId: 'r1', status: SavedStatus.been, rating: 3, beenAt: DateTime.utc(2026, 11, 30), revision: 1)]);
     final shown = hub.items.single;
@@ -413,7 +438,7 @@ class _SlowRemove extends FakeSavedPlaces {
   }
 
   @override
-  Future<SavedOutcome> remove(String placeId) async {
+  Future<SavedOutcome> remove(SavedPlace expected) async {
     await _done.future;
     return SavedOutcome.ok;
   }

@@ -343,9 +343,9 @@ void main() {
 
     // A third note arrives while the dialog is open: Keep that note doesn't
     // bring back the one the dialog showed; the draft stays, with the newest.
+    // Tapped before the sheet has rebuilt with it.
     store.rows[0] = store.rows[0].copyWith(note: 'Third note', revision: 3);
     await session.saved.load();
-    await _settle(tester);
     await tester.tap(find.text('Keep that note'));
     await _settle(tester);
     expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);

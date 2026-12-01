@@ -79,10 +79,13 @@ class FakeSavedPlaces implements SavedPlacesService {
   }
 
   @override
-  Future<SavedOutcome> remove(String placeId) async {
+  Future<SavedOutcome> remove(SavedPlace expected) async {
     await removeGate?.future;
     if (failWith != null) return failWith!;
-    rows.removeWhere((r) => r.placeId == placeId);
+    final i = rows.indexWhere((r) => r.placeId == expected.placeId);
+    // Gone, saved again, or changed since: nothing is deleted.
+    if (i < 0 || rows[i].rowId != expected.rowId || rows[i].revision != expected.revision) return SavedOutcome.stale;
+    rows.removeAt(i);
     return SavedOutcome.ok;
   }
 }
