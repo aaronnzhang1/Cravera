@@ -273,7 +273,14 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
               child: Text('No saved places match.', textAlign: TextAlign.center, style: text.bodyLarge?.copyWith(color: AppColors.textSecondary)),
             )
           else if (_showMap && mapsAvailable)
-            SavedMap(places: places, hub: hub, onOpen: (p) => _openPlace(context, p))
+            SavedMap(
+              // A new set of places (a city chip, a search) is a new map, which
+              // fits its pins as it opens; other rebuilds keep the camera.
+              key: ValueKey(places.map((p) => p.placeId).join(',')),
+              places: places,
+              hub: hub,
+              onOpen: (p) => _openPlace(context, p),
+            )
           else
             for (final p in places)
               Padding(
@@ -836,25 +843,39 @@ class _CardPhoto extends StatefulWidget {
 class _CardPhotoState extends State<_CardPhoto> {
   ScrollPosition? _position;
 
+  bool _checkScheduled = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _position?.removeListener(_check);
+    _position?.removeListener(_scheduleCheck);
     _position = Scrollable.maybeOf(context)?.position;
-    _position?.addListener(_check);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    _position?.addListener(_scheduleCheck);
+    _scheduleCheck();
   }
 
   @override
   void didUpdateWidget(_CardPhoto old) {
     super.didUpdateWidget(old);
-    if (old.photo.name != widget.photo.name) WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    if (old.photo.name != widget.photo.name) _scheduleCheck();
   }
 
   @override
   void dispose() {
-    _position?.removeListener(_check);
+    _position?.removeListener(_scheduleCheck);
     super.dispose();
+  }
+
+  /// Checks after the next layout, when the card's position is current (a
+  /// scroll notifies before the list has moved its cards).
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      _check();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Asks for the photo once any of it is inside the list's visible area.
