@@ -167,11 +167,12 @@ test("explain: a checked Gemini answer is used; a bad take falls back to the tem
     source: "ai",
     whatItIs: "A cozy ramen spot known for its rich broth.",
     whyItSuitsYou: "You wanted cozy ramen, and reviewers praise the broth here.",
+    notMentioned: [],
   });
   assert.deepEqual(r.why.map((f) => f.field), ["dineIn"]);
 
   const bad = gemini(notes({ whatItIs: "Open till midnight, mains 15.", whyItSuitsYou: "It costs 20 and closes late." }));
-  assert.deepEqual((await explain(bad, rich(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null });
+  assert.deepEqual((await explain(bad, rich(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [] });
 
   const down = { ...good, fetchFn: async () => new Response("", { status: 503 }) };
   const f = await explain(down, rich(), noRange, 5000);
@@ -288,18 +289,19 @@ test("explain: each note stands or falls on its own checks", async () => {
       source: "ai",
       whatItIs: TEMPLATE,
       whyItSuitsYou: "You wanted cozy ramen, and reviewers praise the broth here.",
+      notMentioned: [],
     });
 
     // "Why it suits you" that breaks a word rule, or names what the data doesn't, is left out; "What it is" stays.
     for (const whyItSuitsYou of [
       "It is cheap and open late.",
-      "You wanted vegan ramen, and this spot has vegan broth.", // "vegan" is only in the craving
+      "You wanted vegan ramen, and this spot has vegan broth.", // "vegan" is in neither the craving nor the data
       "You will like the huge patio.",
       "A great pick for you.", // says nothing about the place
       5,
     ]) {
-      const r = await explain(gemini(notes({ whyItSuitsYou })), rich(), { craving: "vegan ramen", priceLevels: [] }, 5000);
-      assert.deepEqual(r.take, { text: "A cozy ramen spot known for its rich broth.", source: "ai", whatItIs: "A cozy ramen spot known for its rich broth.", whyItSuitsYou: null }, String(whyItSuitsYou));
+      const r = await explain(gemini(notes({ whyItSuitsYou })), rich(), noRange, 5000);
+      assert.deepEqual(r.take, { text: "A cozy ramen spot known for its rich broth.", source: "ai", whatItIs: "A cozy ramen spot known for its rich broth.", whyItSuitsYou: null, notMentioned: [] }, String(whyItSuitsYou));
     }
 
     // One invented sentence is removed; the rest of the note is kept.
@@ -316,13 +318,83 @@ test("explain: each note stands or falls on its own checks", async () => {
     // A place Google says nothing about gets no AI note in words it has no data for.
     const bare = details({ editorialSummary: null, reviews: [] });
     const r = await explain(gemini(notes()), bare, noRange, 5000);
-    assert.deepEqual(r.take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null });
+    assert.deepEqual(r.take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: [] });
     // Dropped notes are logged as labels only, never the words.
     assert.equal(logged.length, 2);
     assert.ok(logged.every((v) => /^place-details: (what-it-is|why-it-suits-you) dropped by checks$/.test(String(v))));
   } finally {
     console.error = orig;
   }
+});
+
+test("why it suits you may use the guest's own words; the card says which ones Google's data lacks (maintainer, 2026-11-30)", async () => {
+  const { groundNote, guestWords, notMentioned, placeWords } = await import("./take.ts");
+  const place = placeWords(rich());
+  const quiet = "a quiet romantic spot for ramen";
+
+  // the guest's word, which the data lacks, may be used; it is reported as borrowed
+  assert.deepEqual(
+    groundNote("You wanted a romantic spot for ramen, and reviewers mention the rich broth. Reviews don't mention whether it is romantic.", place, true, guestWords(quiet)),
+    { text: "You wanted a romantic spot for ramen, and reviewers mention the rich broth. Reviews don't mention whether it is romantic.", borrowed: ["romantic"] },
+  );
+  // a word in both the craving and the data is not borrowed
+  assert.deepEqual(groundNote("You wanted a quiet spot, and reviewers mention a quiet corner and rich broth.", place, true, guestWords(quiet))?.borrowed, []);
+  // a word in neither is still not allowed
+  assert.equal(groundNote("You wanted ramen, and the rich broth comes with a huge terrace.", place, true, guestWords(quiet)), null);
+  // "What it is" never borrows: it describes the place in the place's words only
+  assert.equal(groundNote("A romantic ramen spot with rich broth.", place, true), null);
+  // the borrowed words alone are not enough: the note must still use the place's own
+  assert.equal(groundNote("You wanted a romantic spot.", place, true, guestWords(quiet)), null);
+
+  // sensitive words: never because the guest asked
+  const diet = "vegan gluten-free ramen with parking for my kids and dog";
+  for (const claim of [
+    "You wanted vegan ramen, and this ramen spot has vegan broth.",
+    "The rich broth is gluten-free.",
+    "There is parking by this cozy ramen spot.",
+    "Kids like the rich broth and the cozy room.",
+    "Your dog can join you at this cozy ramen spot.",
+  ]) {
+    assert.equal(groundNote(claim, place, true, guestWords(diet)), null, claim);
+  }
+  // ...only when the place's own data says so (a review, or an attribute Places reports true)
+  const veg = placeWords(rich({ attributes: { servesVegetarianFood: true, delivery: true }, reviews: [review("Great vegan broth and easy parking.")] }));
+  assert.ok(groundNote("You wanted vegan ramen, and reviewers mention the vegan broth and parking.", veg, true, guestWords(diet)));
+  assert.ok(groundNote("There are vegetarian options, and they deliver the rich broth.", veg, true, guestWords("vegetarian delivery")));
+
+  // what the card must say it can't confirm: sensitive words the data lacks, always; then what the note borrowed
+  assert.deepEqual(notMentioned(diet, place, []), ["vegan", "gluten", "parking", "kids"]); // capped at four, in the guest's order
+  assert.deepEqual(notMentioned(diet, veg, []), ["gluten", "kids", "dog"]);
+  assert.deepEqual(notMentioned(quiet, place, ["romantic"]), ["romantic"]);
+  assert.deepEqual(notMentioned("cozy ramen", place, []), []);
+  assert.deepEqual(notMentioned(null, place, []), []);
+  assert.deepEqual(notMentioned("vegan vegan ramen", place, ["vegan"]), ["vegan"], "listed once");
+});
+
+test("explain: the answer carries what Google's data doesn't mention, with or without Gemini", async () => {
+  const asked = { craving: "a romantic vegan ramen spot", priceLevels: [] };
+  const r = await explain(gemini(notes({ whyItSuitsYou: "You wanted a romantic ramen spot, and reviewers mention the cozy room and rich broth." })), rich(), asked, 5000);
+  assert.deepEqual(r.take, {
+    text: "A cozy ramen spot known for its rich broth. You wanted a romantic ramen spot, and reviewers mention the cozy room and rich broth. Google's data for this place doesn't mention: vegan, romantic.",
+    source: "ai",
+    whatItIs: "A cozy ramen spot known for its rich broth.",
+    whyItSuitsYou: "You wanted a romantic ramen spot, and reviewers mention the cozy room and rich broth.",
+    notMentioned: ["vegan", "romantic"],
+  });
+
+  // Gemini claims the sensitive word anyway: that note is left out, and the card still says it can't confirm it
+  const claimed = await explain(gemini(notes({ whyItSuitsYou: "You wanted vegan ramen, and this cozy ramen spot is vegan." })), rich(), asked, 5000);
+  assert.equal(claimed.take.whyItSuitsYou, null);
+  assert.deepEqual(claimed.take.notMentioned, ["vegan"]);
+
+  // Gemini down: the template, and the same caution
+  const down = { key: "fake-gemini", model: "gemini-3.5-flash-lite", fetchFn: async () => new Response("", { status: 503 }) };
+  const f = await explain(down, rich(), asked, 5000);
+  assert.deepEqual(f.take, { text: `${TEMPLATE} Google's data for this place doesn't mention: vegan.`, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null, notMentioned: ["vegan"] });
+  assert.deepEqual((await explain(null, rich(), asked, 5000)).take.notMentioned, ["vegan"]);
+
+  // no craving, nothing to confirm
+  assert.deepEqual((await explain(down, rich(), { craving: null, priceLevels: [] }, 5000)).take.notMentioned, []);
 });
 
 test("handle: the craving is never logged", async () => {
@@ -377,6 +449,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
     source: "ai",
     whatItIs: "A cozy ramen spot with a rich broth.",
     whyItSuitsYou: null, // from Saved: only "What it is"
+    notMentioned: [],
   });
   assert.ok(sent[0].includes("gave no craving"), "the no-craving prompt is sent");
   assert.ok(!sent[0].includes("suits the guest's craving"), "the craving prompt is not");
@@ -411,7 +484,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   // A review's own craving words don't lend themselves to a saved place's note; the rest of the note stays (adversarial round 4 on #63).
   const moody = rich({ reviews: [review("The cozy ramen spot can suit a quiet mood.")] });
   const fromSaved = await explain(answering("This cozy ramen spot will suit the mood you are in. The broth is rich."), moody, saved, 5000);
-  assert.deepEqual(fromSaved.take, { text: "The broth is rich.", source: "ai", whatItIs: "The broth is rich.", whyItSuitsYou: null });
+  assert.deepEqual(fromSaved.take, { text: "The broth is rich.", source: "ai", whatItIs: "The broth is rich.", whyItSuitsYou: null, notMentioned: [] });
 
   // With a craving, mentioning it is fine and the usual prompt is sent.
   const withCraving = await explain(answering("This ramen spot with rich broth is the answer to your craving."), rich(), noRange, 5000);

@@ -45,6 +45,7 @@ const _full = PlaceDetails(
   take: 'A cozy spot for a warm bowl. You asked for ramen, and reviewers praise the broth.',
   takeWhatItIs: 'A cozy spot for a warm bowl.',
   takeWhy: 'You asked for ramen, and reviewers praise the broth.',
+  takeNotMentioned: ['vegan', 'quiet'],
   takeIsAi: true,
   attributes: {'takeout': true, 'outdoorSeating': false},
   websiteUri: 'https://example.com/menu',
@@ -154,6 +155,8 @@ void main() {
     expect(find.text('WHY IT SUITS YOU'), findsOneWidget);
     expect(find.text('You asked for ramen, and reviewers praise the broth.'), findsOneWidget);
     expect(find.textContaining('warm bowl. You asked'), findsNothing);
+    // What the guest asked for and Google's data lacks, in the server's own sentence.
+    expect(find.text("Google's data for this place doesn't mention: vegan, quiet. Check with the restaurant if it matters."), findsOneWidget);
     expect(find.text('AI take, based on Google data and reviews'), findsOneWidget);
     expect(find.text('A fictional noodle shop for tests.'), findsOneWidget);
     expect(find.text('People like the broth.'), findsOneWidget);
@@ -204,6 +207,7 @@ void main() {
     expect(find.text('WHAT IT IS'), findsOneWidget);
     expect(find.text('A ramen restaurant with takeout.'), findsOneWidget);
     expect(find.text('WHY IT SUITS YOU'), findsNothing);
+    expect(find.textContaining("doesn't mention"), findsNothing, reason: 'nothing to confirm, no line');
     expect(tester.getSemantics(find.text('WHAT IT IS')), isSemantics(label: 'What it is', isHeader: true));
     handle.dispose();
 

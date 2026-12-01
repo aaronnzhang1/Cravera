@@ -30,6 +30,11 @@ class PlaceDetails {
   final String? takeWhatItIs;
   final String? takeWhy;
 
+  /// Words of the guest's craving that Google's data for this place doesn't
+  /// have (for example "vegan"), picked by the server's code, never by
+  /// Gemini. The card says it can't confirm them.
+  final List<String> takeNotMentioned;
+
   /// True when any note of the take is Gemini's rather than the template.
   final bool takeIsAi;
 
@@ -49,11 +54,14 @@ class PlaceDetails {
     this.take,
     this.takeWhatItIs,
     this.takeWhy,
+    this.takeNotMentioned = const [],
     this.takeIsAi = false,
     this.why = const [],
   });
 
   static String? _text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+
+  static final _word = RegExp(r"^[\p{L}']{1,24}$", unicode: true);
 
   static List<T> _list<T>(Object? v, T? Function(Map<String, dynamic>) read) => [
     if (v is List)
@@ -110,6 +118,13 @@ class PlaceDetails {
       takeWhatItIs: whatItIs,
       // "Why it suits you" never stands alone: it follows "What it is".
       takeWhy: take is Map<String, dynamic> && whatItIs != null ? _text(take['whyItSuitsYou']) : null,
+      // Single words only (letters and an apostrophe), at most four: nothing
+      // else is ever a craving word.
+      takeNotMentioned: [
+        if (take is Map<String, dynamic> && whatItIs != null && take['notMentioned'] is List)
+          for (final w in take['notMentioned'] as List)
+            if (w is String && _word.hasMatch(w)) w,
+      ].take(4).toList(),
       takeIsAi: take is Map<String, dynamic> && take['source'] == 'ai',
       why: [
         for (final f in json['why'] is List ? json['why'] as List : const [])

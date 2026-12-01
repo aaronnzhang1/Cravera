@@ -106,13 +106,18 @@ class TakePanel extends StatelessWidget {
   /// whenever the server had no checked note for it.
   final String? whatItIs;
   final String? why;
+
+  /// Words the guest asked for that Google's data for this place doesn't
+  /// have. The server's code picks them; the sentence is ours, not Gemini's.
+  final List<String> notMentioned;
   final bool isAi;
-  const TakePanel({super.key, required this.take, this.whatItIs, this.why, required this.isAi});
+  const TakePanel({super.key, required this.take, this.whatItIs, this.why, this.notMentioned = const [], required this.isAi});
 
   TakePanel.of(PlaceDetails details, {super.key})
       : take = details.take!,
         whatItIs = details.takeWhatItIs,
         why = details.takeWhy,
+        notMentioned = details.takeNotMentioned,
         isAi = details.takeIsAi;
 
   /// One labelled note. The label is a heading for screen readers, read in
@@ -164,6 +169,25 @@ class TakePanel extends StatelessWidget {
               if (why != null) ...[
                 const SizedBox(height: 10),
                 ..._note(text, 'Why it suits you', why!),
+              ],
+              if (notMentioned.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(Icons.info_outline_rounded, size: 16, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Google's data for this place doesn't mention: ${notMentioned.join(', ')}. Check with the restaurant if it matters.",
+                        style: text.bodyMedium?.copyWith(color: AppColors.textPrimary, height: 1.3),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ],
             const SizedBox(height: 6),

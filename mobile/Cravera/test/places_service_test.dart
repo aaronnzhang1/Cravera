@@ -627,6 +627,18 @@ void detailsTests() {
       expect(both.takeWhatItIs, 'A fictional noodle bar.');
       expect(both.takeWhy, 'It has the broth you asked for.');
       expect(both.takeIsAi, isTrue);
+      expect(both.takeNotMentioned, isEmpty);
+
+      // What the server's code says it can't confirm: single words only, at most four.
+      final unsure = read({
+        'text': 'A fictional noodle bar.',
+        'whatItIs': 'A fictional noodle bar.',
+        'notMentioned': ['vegan', 'quiet', 'two words', 7, '', 'has1digit', "kids'", 'crème', 'x' * 25, 'patio', 'extra'],
+      });
+      expect(unsure.takeNotMentioned, ['vegan', 'quiet', "kids'", 'crème']);
+      // Without the notes it belongs to, the list is not shown.
+      expect(read({'text': 'A fictional noodle bar.', 'notMentioned': ['vegan']}).takeNotMentioned, isEmpty);
+      expect(read({'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': 'vegan'}).takeNotMentioned, isEmpty);
 
       // From Saved, or when the server had no checked note: only "What it is".
       final one = read({'text': 'A fictional noodle bar.', 'source': 'template', 'whatItIs': 'A fictional noodle bar.', 'whyItSuitsYou': null});
