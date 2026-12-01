@@ -57,11 +57,15 @@ class SavedHours {
     this.hoursDate,
     this.dayEndsAt,
     this.hoursToday,
+    this.serverTime,
   });
 
   final String placeId;
 
-  /// Google's word; null when it gave none (or the lookup failed).
+  /// The server's clock when it answered: the phone's own may be wrong.
+  final DateTime? serverTime;
+
+  /// Google's word; null when it gave none.
   final bool? openNow;
   final String? priceLevel;
   final DateTime? closesAt;
@@ -72,8 +76,9 @@ class SavedHours {
 
   static String? _text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
 
-  factory SavedHours.fromJson(Map<String, dynamic> j) => SavedHours(
+  factory SavedHours.fromJson(Map<String, dynamic> j, {DateTime? serverTime}) => SavedHours(
         placeId: j['placeId'] as String,
+        serverTime: serverTime,
         openNow: j['openNow'] is bool ? j['openNow'] as bool : null,
         priceLevel: _text(j['priceLevel']),
         closesAt: DateTime.tryParse(_text(j['closesAt']) ?? ''),
@@ -158,6 +163,14 @@ class SavedHub extends ChangeNotifier {
 
   /// When [placeId]'s hours stop being fresh, if they are here.
   DateTime? hoursExpiry(String placeId) => _hours[placeId]?.$2.add(hoursFresh);
+
+  /// How far the server's clock was ahead of this phone's when [placeId]'s
+  /// hours came: added to the phone's time to judge "open" and closing.
+  Duration hoursSkew(String placeId) {
+    final h = _hours[placeId];
+    final server = h?.$1.serverTime;
+    return h == null || server == null ? Duration.zero : server.difference(h.$2);
+  }
 
   /// When [placeId]'s hours may be asked for again after a failure.
   DateTime? hoursRetryAt(String placeId) => _hoursFailed[placeId]?.add(hoursRetryAfter);

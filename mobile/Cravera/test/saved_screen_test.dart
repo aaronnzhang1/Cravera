@@ -725,6 +725,29 @@ void main() {
       expect(api.hoursRequests, hasLength(3));
     });
 
+    testWidgets('a slow phone clock does not keep the card past closing: the server’s clock decides', (tester) async {
+      final real = DateTime.now();
+      var t = real.subtract(const Duration(minutes: 5)); // the phone is 5 minutes slow
+      final closes = real.add(const Duration(minutes: 1));
+      final api = _Api()
+        ..basicsAnswer = basics
+        ..hoursAnswer = ((ids) => [
+              for (final id in ids)
+                SavedHours(placeId: id, openNow: id == 'w2', closesAt: id == 'w2' ? closes.toUtc() : null, serverTime: real.toUtc()),
+            ]);
+      final (session, _, _, _) = await _openSaved(tester, rows: rows, api: api);
+      session.saved.clock = () => t;
+      session.useFoundPlace(here);
+      await _settle(tester);
+      expect(find.text('Open now from your list'), findsOneWidget);
+
+      // Two real minutes later (closed one minute ago); the phone still reads 3 minutes before closing.
+      t = t.add(const Duration(minutes: 2));
+      await tester.pump(const Duration(minutes: 2));
+      await _settle(tester);
+      expect(find.text('Open now from your list'), findsNothing);
+    });
+
     testWidgets('the card goes at closing time with the screen left alone', (tester) async {
       var t = DateTime.now();
       final closes = t.add(const Duration(minutes: 1));

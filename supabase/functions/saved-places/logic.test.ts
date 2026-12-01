@@ -286,6 +286,7 @@ test("hours: the caller's rows are read with their token; each place is looked u
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.deepEqual(body.hours.map((h: { placeId: string }) => h.placeId), ["c", "a"]);
+  assert.ok(Math.abs(Date.parse(body.serverTime) - Date.now()) < 5000, "the server's clock comes with the hours");
   assert.equal((b.calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${TOKEN}`);
   const google = b.calls.slice(1);
   assert.deepEqual(google.map((c) => c.url.split("/").pop()), ["c", "a"]);

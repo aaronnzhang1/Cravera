@@ -64,10 +64,9 @@ void main() {
     }));
     final hours = (await service.savedHours(accessToken: 'fake-token', placeIds: ['p1', 'p2', 'p3']))!;
     expect(sent, {'hours': ['p1', 'p2', 'p3']});
-    expect(hours.map((h) => h.placeId), ['p1', 'p2', 'p3']);
+    expect(hours.map((h) => h.placeId), ['p1', 'p2'], reason: 'a failed lookup is left out, to wait before asking again');
     expect((hours[0].openNow, hours[0].priceLevel, hours[0].closesAt, hours[0].closesLocal), (true, r'$$', DateTime.utc(2026, 12, 2, 6), '2026-12-01T22:00'));
     expect(hours[1].openNow, isFalse);
-    expect(hours[2].openNow, isNull, reason: 'a failed lookup says nothing');
   });
 
   test('saved basics: the type name and the first photo with its authors; an older server sends neither', () async {

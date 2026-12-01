@@ -331,5 +331,7 @@ async function lookUpAll<T extends { placeId: string }>(
   // Refused before anything was looked up: say so (429 or 503). Otherwise the
   // places that were looked up, and the rest as unavailable.
   if (refusal !== null && counted === 0) return refusal;
-  return json(200, { [key]: out });
+  // Hours carry the server's clock, so the app can judge "open" even when
+  // the phone's clock is wrong.
+  return json(200, key === "hours" ? { hours: out, serverTime: new Date().toISOString() } : { places: out });
 }

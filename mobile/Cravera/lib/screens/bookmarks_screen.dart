@@ -218,7 +218,10 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadHours(ids));
     }
     final now = hub.clock();
-    final openStates = {for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, now)};
+    // Each judged by the server's clock (the phone's may be slow or fast).
+    final openStates = {
+      for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h, now.add(hub.hoursSkew(p.placeId))),
+    };
     final openNow = [for (final (p, m) in checked) if (openStates[p.placeId]?.open == true) (p, m)].firstOrNull;
     // The next moment what is shown can change: a shown open place closing,
     // hours going stale, or a failed place's wait ending (then they are asked
@@ -227,7 +230,8 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     DateTime? redraw;
     for (final (p, _) in checked) {
       for (final t in [
-        if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt,
+        // Closing, on the phone's clock.
+        if (openStates[p.placeId]?.open == true) hub.hours(p.placeId)?.closesAt?.subtract(hub.hoursSkew(p.placeId)),
         hub.hoursExpiry(p.placeId),
         hub.hoursRetryAt(p.placeId),
       ]) {

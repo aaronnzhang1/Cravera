@@ -318,11 +318,15 @@ class PlacesService {
     try {
       final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
       if (response.statusCode != 200) return null;
-      final hours = (jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>)['hours'];
+      final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final hours = json['hours'];
       if (hours is! List) return null;
+      final serverTime = json['serverTime'] is String ? DateTime.tryParse(json['serverTime'] as String) : null;
       return [
         for (final h in hours)
-          if (h is Map<String, dynamic> && h['placeId'] is String && placeIds.contains(h['placeId'])) SavedHours.fromJson(h),
+          // A place whose lookup failed is left out, so it waits before being asked again.
+          if (h is Map<String, dynamic> && h['placeId'] is String && placeIds.contains(h['placeId']) && h['error'] == null)
+            SavedHours.fromJson(h, serverTime: serverTime),
       ];
     } catch (_) {
       return null;
