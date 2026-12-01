@@ -486,6 +486,15 @@ test("what the card says it can't confirm is picked by code, and nothing borrowe
     unconfirmedText(unconfirmed("delivery", placeWords(fields), [], googleAnswers(fields))),
     "Delivery: no, per Google. Check with the restaurant if it matters.",
   );
+  // a patio is outdoor seating: Google's field answers it, yes or no; absent, it is a word the data lacks
+  // (adversarial round 2 on #64)
+  const patioYes = rich({ attributes: { outdoorSeating: true } });
+  const patioNo = rich({ attributes: { outdoorSeating: false } });
+  const patioAbsent = rich({ attributes: {} });
+  const patio = (d: Details) => unconfirmed("ramen on a patio", placeWords(d), [], googleAnswers(d));
+  assert.deepEqual(patio(patioYes), { notMentioned: [], mentioned: [], more: false, perGoogle: ["Outdoor seating: yes, per Google"] });
+  assert.deepEqual(patio(patioNo), { notMentioned: [], mentioned: [], more: false, perGoogle: ["Outdoor seating: no, per Google"] });
+  assert.deepEqual(patio(patioAbsent), { notMentioned: ["patio"], mentioned: [], more: false, perGoogle: [] });
   // a field Google didn't send answers nothing
   assert.equal(googleAnswers(rich({ attributes: {} })).size, 0);
   // what "Why it suits you" borrowed comes after them

@@ -261,7 +261,7 @@ const ATTRIBUTE_WORDS: Partial<Record<(typeof ATTRIBUTES)[number], string>> = {
   takeout: "takeout takeaway",
   delivery: "delivery deliver delivers",
   servesVegetarianFood: "vegetarian",
-  outdoorSeating: "outdoor outside",
+  outdoorSeating: "outdoor outside patio",
   goodForGroups: "group groups",
   servesBeer: "beer",
   servesWine: "wine",

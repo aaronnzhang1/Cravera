@@ -184,6 +184,46 @@ test("every place is a no, but the extra search failed or had no time: Try again
   assert.equal(body.matched, undefined);
 });
 
+test("the first search's place is a no, the extra search adds one nobody judged, and the judge is unavailable: the no place is the closest, not Try again (adversarial round 2 on #64)", async () => {
+  const thin = { ...patio, altQueries: ["thai patio dining"] };
+  const two = () => [places(place("first-no", 0.001, { outdoorSeating: false })), places(place("extra-unknown", 0.002))];
+  // The judge fails: the extra search's place can't be shown unjudged, but both searches worked.
+  const down = fakeGoogle(two(), [new Response("", { status: 500 })]);
+  const res = await handle(search(thin), env, down.fn);
+  assert.equal(res.status, 200);
+  const body = await res.json() as Answer;
+  assert.equal(body.matched, false);
+  assert.deepEqual(ids(body), ["first-no"]);
+  assert.deepEqual(body.results[0].checked?.map((c) => c.text), ["Takeout: Google doesn't say", "Outdoor seating: no, per Google"]);
+  // An app that can't say "closest" gets Try again.
+  assert.equal((await handle(search(thin, { closestOk: false }), env, fakeGoogle(two(), [new Response("", { status: 500 })]).fn)).status, 502);
+  // With a place already shown left out, the claim is "no new places".
+  const seen = await (await handle(search(thin, { excludePlaceIds: ["old"] }), env, fakeGoogle([places(place("old", 0.003), place("first-no", 0.001, { outdoorSeating: false })), places(place("extra-unknown", 0.002))], [new Response("", { status: 500 })]).fn)).json() as Answer;
+  assert.deepEqual([ids(seen), seen.noNewPlaces], [[], true]);
+  // The judge works: the extra search's place is the match, and the no place stays hidden.
+  const up = await (await handle(search(thin), env, fakeGoogle(two(), [allStrong(1)]).fn)).json() as Answer;
+  assert.deepEqual([ids(up), up.matched], [["extra-unknown"], undefined]);
+  // No needs: an unjudged extra-search place alone is still Try again, as before.
+  const plain = { ...thai, altQueries: ["thai patio dining"] };
+  assert.equal((await handle(search(plain, { excludePlaceIds: ["first-no"] }), env, fakeGoogle(two(), [new Response("", { status: 500 })]).fn)).status, 502);
+});
+
+test("an older app is not told 'you've seen every open match' when Google says no for every place behind that claim (adversarial round 2 on #64)", async () => {
+  const seenNo = () => [places(place("seen", 0.001, { outdoorSeating: false }))];
+  const old = await handle(search(patio, { closestOk: false, excludePlaceIds: ["seen"] }), env, fakeGoogle(seenNo(), []).fn);
+  assert.equal(old.status, 502);
+  // The current app says only "no new matches found".
+  const now = await (await handle(search(patio, { excludePlaceIds: ["seen"] }), env, fakeGoogle(seenNo(), []).fn)).json() as Answer;
+  assert.deepEqual([ids(now), now.noNewPlaces], [[], true]);
+  // A seen place Google doesn't say no for: the older app's answer is as it was.
+  const fine = await handle(search(patio, { closestOk: false, excludePlaceIds: ["seen"] }), env, fakeGoogle([places(place("seen", 0.001, { outdoorSeating: true }))], []).fn);
+  assert.equal(fine.status, 200);
+  assert.equal((await fine.json() as Answer).noNewPlaces, true);
+  // Without needs, a "no" on some field changes nothing for it either.
+  const plain = await handle(search(thai, { closestOk: false, excludePlaceIds: ["seen"] }), env, fakeGoogle(seenNo(), []).fn);
+  assert.equal(plain.status, 200);
+});
+
 test("without needs nothing changes: no check on the card, the same request to Google", async () => {
   const run = async (intent: unknown) => {
     const g = fakeGoogle([places(place("a", 0.002, { outdoorSeating: false }), place("b", 0.001, { takeout: true }))], [allStrong(2)]);

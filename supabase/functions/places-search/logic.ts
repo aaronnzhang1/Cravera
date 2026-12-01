@@ -827,6 +827,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
   let noNewPlaces = results.length === 0 && found.length > 0;
+  // Checked wants (TASK-012): what the guest needs, from the fixed list.
+  const needs = intent.needs ?? [];
+  // Nothing new, and Google says "no" for every place behind that claim: an
+  // older app would say "you've seen every open match" about places that are
+  // not matches. It gets Try again; the current app says only "no new matches
+  // found".
+  if (noNewPlaces && !input.closestOk && needs.length > 0 && found.every((r) => denied(r, needs))) {
+    return json(502, { error: "Search failed. Try again." });
+  }
   // Nothing new, and some of what was seen came only from the extra search,
   // which nobody judged against this craving: an older app would say "you've
   // seen every open match". It gets Try again; the current app says only
@@ -843,16 +852,20 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     noNewPlaces = true;
   }
 
-  // Checked wants (TASK-012): a place Google says "no" for something the
-  // guest needs is not a match, whatever Gemini thinks of it. "Google doesn't
-  // say" never hides a place. When every open place here is a "no", they are
-  // shown as the closest places, not as matches (below).
-  const needs = intent.needs ?? [];
+  // A place Google says "no" for something the guest needs is not a match,
+  // whatever Gemini thinks of it. "Google doesn't say" never hides a place.
+  // When every open place here is a "no", they are shown as the closest
+  // places, not as matches (below).
   let needsDenied = false;
+  // The first search's places set aside here: still the closest places if
+  // nothing else can be shown (see "Without a usable judgement" below).
+  let deniedFirst: RestaurantResult[] = [];
   if (needs.length > 0 && results.some((r) => denied(r, needs))) {
     const kept = results.filter((r) => !denied(r, needs));
-    if (kept.length > 0) results = kept;
-    else needsDenied = true;
+    if (kept.length > 0) {
+      deniedFirst = results.filter((r) => denied(r, needs) && !altOnly.has(r.placeId));
+      results = kept;
+    } else needsDenied = true;
   }
 
   let judging = "skipped";
@@ -934,8 +947,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // If only the extra search found any, "Try again" rather than an unchecked pick.
   if (!judged && altOnly.size > 0) {
     const first = results.filter((r) => !altOnly.has(r.placeId));
-    if (first.length === 0 && results.length > 0) return json(502, { error: "Search failed. Try again." });
-    results = first;
+    if (first.length === 0 && results.length > 0) {
+      // Only unjudged places of the extra search are left. If the needs check
+      // set the first search's places aside (Google says no), both searches
+      // worked and those are the closest places, said as such (TASK-012);
+      // an app that can't say so, or no such places: Try again.
+      if (deniedFirst.length === 0 || !input.closestOk) return json(502, { error: "Search failed. Try again." });
+      matched = false;
+      judging = "needs-denied";
+      results = seenSome() ? [] : deniedFirst;
+    } else results = first;
   }
 
   // With a judgement, Gemini has said what fits and code orders it the same
