@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
-import { cityOf, FIELD_MASK, handle, mapBasics } from "./logic.ts";
+import { cityOf, FIELD_MASK, handle, HOURS_FIELD_MASK, hoursRequest, mapBasics, mapHours, MAX_HOURS_PLACES } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
 const TOKEN = "fake.user.token-0123456789abcdef";
@@ -257,4 +257,70 @@ test("reading the saved list used up the deadline: nothing is counted and Google
   assert.equal(mine.asked.length, 0);
   assert.equal(lookups, 0);
   assert.ok((await res.json()).places.every((p: { error?: string }) => p.error === "unavailable"));
+});
+
+// TASK-011 PR 3: "Open now from your list".
+
+test("hours: only the caller's own saved places, 1 to 3 distinct valid IDs, else nothing is looked up", async () => {
+  const rows = [{ place_id: "a" }, { place_id: "b" }, { place_id: "c" }, { place_id: "d" }];
+  for (const [hours, status, why] of [
+    [["a", "someone-elses"], 403, "an ID that is not one of the caller's saved places"],
+    [["not saved"], 400, "a malformed ID"],
+    [["a", "b", "c", "d"], 400, "more than 3"],
+    [["a", "a"], 400, "duplicates"],
+    [[], 400, "none"],
+    ["a", 400, "not a list"],
+  ] as const) {
+    const b = backend(rows);
+    const res = await handle(request(undefined, "POST", { hours }), env, b.fn);
+    assert.equal(res.status, status, why);
+    assert.ok(!b.calls.some((c) => c.url.startsWith("https://places.googleapis.com")), `${why}: Google is not called`);
+  }
+  assert.equal(MAX_HOURS_PLACES, 3);
+});
+
+test("hours: the caller's rows are read with their token; each place is looked up once with the hours mask and counted", async () => {
+  const b = backend([{ place_id: "a" }, { place_id: "b" }, { place_id: "c" }]);
+  const mine = allowAll();
+  const res = await handle(request(undefined, "POST", { hours: ["c", "a"] }), { ...env, quota: mine }, b.fn);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.hours.map((h: { placeId: string }) => h.placeId), ["c", "a"]);
+  assert.equal((b.calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${TOKEN}`);
+  const google = b.calls.slice(1);
+  assert.deepEqual(google.map((c) => c.url.split("/").pop()), ["c", "a"]);
+  for (const c of google) assert.equal((c.init.headers as Record<string, string>)["X-Goog-FieldMask"], HOURS_FIELD_MASK);
+  assert.deepEqual(mine.asked, Array(2).fill({ fn: "saved-places", charges: { daily: { "places.getPlace": 1 } } }));
+});
+
+test("hours: refused by the limits before anything is looked up", async () => {
+  const b = backend([{ place_id: "a" }]);
+  const res = await handle(request(undefined, "POST", { hours: ["a"] }), { ...env, quota: refuseAll(429) }, b.fn);
+  assert.equal(res.status, 429);
+  assert.ok(!b.calls.some((c) => c.url.startsWith("https://places.googleapis.com")));
+});
+
+test("hours: Google's open-now word, price level and closing time", () => {
+  const now = Date.parse("2026-12-01T20:00:00Z");
+  const h = mapHours({
+    currentOpeningHours: { openNow: true, nextCloseTime: "2026-12-02T06:00:00Z" },
+    utcOffsetMinutes: -480,
+    timeZone: { id: "America/Los_Angeles" },
+    priceLevel: "PRICE_LEVEL_MODERATE",
+  }, "a", now) as Record<string, unknown>;
+  assert.equal(h.openNow, true);
+  assert.equal(h.priceLevel, "$$");
+  assert.equal(h.closesAt, "2026-12-02T06:00:00.000Z");
+  assert.equal(h.closesLocal, "2026-12-01T22:00");
+  const none = mapHours({}, "a", now) as Record<string, unknown>;
+  assert.deepEqual([none.openNow, none.priceLevel, none.closesAt], [null, null, null]);
+  assert.equal(hoursRequest({ hours: ["a", "b"] })?.length, 2);
+});
+
+test("the list request is unchanged: an empty body still lists, without the hours mask", async () => {
+  const b = backend([{ place_id: "a" }]);
+  const res = await handle(new Request("http://localhost/saved-places", { method: "POST", headers: { apikey: KEY, authorization: `Bearer ${TOKEN}` } }), env, b.fn);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).places[0].placeId, "a");
+  assert.equal((b.calls[1].init.headers as Record<string, string>)["X-Goog-FieldMask"], FIELD_MASK);
 });
