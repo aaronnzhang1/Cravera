@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_colors.dart';
+import '../core/opening_hours.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
 import '../core/units.dart';
@@ -79,6 +80,25 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     final lng = b?.longitude;
     if (from == null || lat == null || lng == null) return null;
     return metersBetween(from.latitude, from.longitude, lat, lng);
+  }
+
+  /// What a place's hours say now: "Open until 10 PM" (open) or "Closed
+  /// now"; null when its hours weren't asked for or Google said nothing.
+  ({String label, bool open})? _openState(SavedHours? h, bool use24h) {
+    if (h == null || h.openNow == null) return null;
+    if (h.openNow == true) {
+      final line = hoursLine(
+        now: DateTime.now(),
+        closesAt: h.closesAt,
+        closesLocal: h.closesLocal,
+        hoursDate: h.hoursDate,
+        dayEndsAt: h.dayEndsAt,
+        today: h.hoursToday,
+        use24h: use24h,
+      );
+      if (line != null) return (label: line.label, open: true);
+    }
+    return (label: 'Closed now', open: false);
   }
 
   /// The search box's words, matched on the phone (no call): name, cuisine,
@@ -165,6 +185,22 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       });
     }
     final showMapButton = mapsAvailable && places.isNotEmpty;
+
+    // "Open now from your list" (TASK-011 PR 3): hours for the 3 nearest Want
+    // to go places only (each is a paid Enterprise lookup), kept 15 minutes.
+    final use24h = MediaQuery.alwaysUse24HourFormatOf(context);
+    final byDistance = <(SavedPlace, int)>[
+      if (from != null)
+        for (final p in hub.byStatus(SavedStatus.wantToGo))
+          if (_meters(from, hub.basics(p.placeId)) case final m?) (p, m),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    final checked = byDistance.take(3).toList();
+    if (_tab == SavedStatus.wantToGo && checked.isNotEmpty) {
+      final ids = [for (final (p, _) in checked) p.placeId];
+      WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadHours(ids));
+    }
+    final openStates = {for (final (p, _) in checked) p.placeId: _openState(hub.hours(p.placeId), use24h)};
+    final openNow = [for (final (p, m) in checked) if (openStates[p.placeId]?.open == true) (p, m)].firstOrNull;
 
     final list = ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + (showMapButton ? 72 : 0)),
@@ -255,6 +291,15 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                 ],
               ),
             ),
+          if (_tab == SavedStatus.wantToGo && openNow != null)
+            _OpenNowCard(
+              place: openNow.$1,
+              basics: hub.basics(openNow.$1.placeId),
+              hours: hub.hours(openNow.$1.placeId),
+              label: openStates[openNow.$1.placeId]!.label,
+              meters: openNow.$2,
+              onOpen: () => _openPlace(context, openNow.$1),
+            ),
           _ListHeading(
             title: _tab == SavedStatus.wantToGo ? 'Your list' : "Places you've been",
             sort: _tab == SavedStatus.wantToGo
@@ -308,6 +353,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                         place: p,
                         basics: hub.basics(p.placeId),
                         meters: _meters(from, hub.basics(p.placeId)),
+                        open: openStates[p.placeId],
                         onTap: () => _openPlace(context, p),
                       )
                     : _BeenCard(place: p, basics: hub.basics(p.placeId), hub: hub, onOpen: () => _openPlace(context, p)),
@@ -587,8 +633,11 @@ class _WantRow extends StatefulWidget {
   final SavedPlace place;
   final SavedBasics? basics;
   final int? meters;
+
+  /// Its hours now, for the 3 nearest places only.
+  final ({String label, bool open})? open;
   final VoidCallback onTap;
-  const _WantRow({required this.place, required this.basics, required this.meters, required this.onTap});
+  const _WantRow({required this.place, required this.basics, required this.meters, this.open, required this.onTap});
 
   @override
   State<_WantRow> createState() => _WantRowState();
@@ -645,6 +694,14 @@ class _WantRowState extends State<_WantRow> {
                         overflow: TextOverflow.ellipsis,
                         semanticsLabel: [?b?.cuisine, meters != null ? spokenDistance(meters) : b?.city].nonNulls.join(', '),
                       ),
+                    if (widget.open case final open?)
+                      Text(
+                        open.label,
+                        style: text.bodySmall?.copyWith(
+                          color: open.open ? AppColors.sage : AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     if (widget.place.note != null) ...[
                       const SizedBox(height: 4),
                       Text(widget.place.note!, style: text.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -664,6 +721,83 @@ class _WantRowState extends State<_WantRow> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Open now from your list": the nearest of the 3 checked Want to go places
+/// that Google says is open now, with "Let's go" (directions to it).
+class _OpenNowCard extends StatelessWidget {
+  final SavedPlace place;
+  final SavedBasics? basics;
+  final SavedHours? hours;
+  final String label;
+  final int meters;
+  final VoidCallback onOpen;
+  const _OpenNowCard({
+    required this.place,
+    required this.basics,
+    required this.hours,
+    required this.label,
+    required this.meters,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final b = basics;
+    final lat = b?.latitude;
+    final lng = b?.longitude;
+    final directions = lat == null || lng == null
+        ? null
+        : directionsUri(Restaurant(placeId: place.placeId, name: b?.name ?? '', latitude: lat, longitude: lng));
+    final details = [?b?.cuisine, ?hours?.priceLevel, '${formatDistance(meters)} from you'].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      child: Semantics(
+        container: true,
+        child: Glass(
+          padding: EdgeInsets.zero,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onOpen,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(width: 8, height: 8, decoration: const BoxDecoration(color: AppColors.sage, shape: BoxShape.circle)),
+                      const SizedBox(width: 6),
+                      Text('Open now from your list', style: text.labelLarge?.copyWith(color: AppColors.sage)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(b?.name ?? 'Saved place', style: text.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(details, style: text.bodySmall?.copyWith(color: AppColors.textSecondary)),
+                  Text(label, style: text.bodyMedium?.copyWith(color: AppColors.sage, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: directions == null
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            if (!await launchUrl(directions, mode: LaunchMode.externalApplication)) {
+                              messenger.showSnackBar(const SnackBar(content: Text('Could not open navigation app.')));
+                            }
+                          },
+                    icon: const Icon(Icons.near_me_rounded),
+                    label: const Text("Let's go"),
+                    style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

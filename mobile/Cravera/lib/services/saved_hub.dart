@@ -44,6 +44,46 @@ class SavedBasics {
   bool get failed => name == null;
 }
 
+/// Google's hours now for a saved place ("Open now from your list",
+/// TASK-011 PR 3). Every time comes from the server, worked out with the
+/// place's own time zone.
+class SavedHours {
+  const SavedHours({
+    required this.placeId,
+    this.openNow,
+    this.priceLevel,
+    this.closesAt,
+    this.closesLocal,
+    this.hoursDate,
+    this.dayEndsAt,
+    this.hoursToday,
+  });
+
+  final String placeId;
+
+  /// Google's word; null when it gave none (or the lookup failed).
+  final bool? openNow;
+  final String? priceLevel;
+  final DateTime? closesAt;
+  final String? closesLocal;
+  final String? hoursDate;
+  final DateTime? dayEndsAt;
+  final String? hoursToday;
+
+  static String? _text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+
+  factory SavedHours.fromJson(Map<String, dynamic> j) => SavedHours(
+        placeId: j['placeId'] as String,
+        openNow: j['openNow'] is bool ? j['openNow'] as bool : null,
+        priceLevel: _text(j['priceLevel']),
+        closesAt: DateTime.tryParse(_text(j['closesAt']) ?? ''),
+        closesLocal: _text(j['closesLocal']),
+        hoursDate: _text(j['hoursDate']),
+        dayEndsAt: DateTime.tryParse(_text(j['dayEndsAt']) ?? ''),
+        hoursToday: _text(j['hoursToday']),
+      );
+}
+
 /// The signed-in person's saved places (TASK-004): their rows, and the fresh
 /// basics shown for them. Every call is bound to the account it started for:
 /// an answer that arrives after a sign-out or account switch is dropped, so
@@ -103,6 +143,45 @@ class SavedHub extends ChangeNotifier {
   SavedLoadStatus _basicsStatus = SavedLoadStatus.idle;
   SavedLoadStatus get basicsStatus => _basicsStatus;
 
+  /// Hours for the nearest Want to go places (TASK-011 PR 3), with when they
+  /// were asked for: each lookup is a paid Google call (Enterprise), so an
+  /// answer is kept for [hoursFresh].
+  final Map<String, (SavedHours, DateTime)> _hours = {};
+  final Set<String> _hoursLoading = {};
+  static const hoursFresh = Duration(minutes: 15);
+
+  /// The clock, for tests.
+  DateTime Function() clock = DateTime.now;
+
+  SavedHours? hours(String placeId) {
+    final h = _hours[placeId];
+    return h == null || clock().difference(h.$2) > hoursFresh ? null : h.$1;
+  }
+
+  /// Asks for the hours of [placeIds] (at most 3) that aren't here and fresh
+  /// or on their way, in one request.
+  Future<void> loadHours(List<String> placeIds) async {
+    final p = places;
+    final account = _account;
+    final token = accessToken?.call();
+    if (p == null || account == null || token == null) return;
+    final ask = [
+      for (final id in placeIds.take(3))
+        if (hours(id) == null && !_hoursLoading.contains(id) && contains(id)) id,
+    ];
+    if (ask.isEmpty) return;
+    final generation = _generation;
+    _hoursLoading.addAll(ask);
+    final answer = await p.savedHours(accessToken: token, placeIds: ask);
+    if (!_current(generation, account)) return;
+    _hoursLoading.removeAll(ask);
+    final at = clock();
+    for (final h in answer ?? const <SavedHours>[]) {
+      _hours[h.placeId] = (h, at);
+    }
+    notifyListeners();
+  }
+
   /// Photo images for Been cards (TASK-011 PR 2), by photo name: kept while
   /// the app is open, so each is asked for once (each is a paid Google call),
   /// and only when its card is shown.
@@ -157,6 +236,8 @@ class SavedHub extends ChangeNotifier {
     _basics.clear();
     _photos.clear();
     _photoLoading.clear();
+    _hours.clear();
+    _hoursLoading.clear();
     _photoFailed.clear();
     _status = SavedLoadStatus.idle;
     _basicsStatus = SavedLoadStatus.idle;

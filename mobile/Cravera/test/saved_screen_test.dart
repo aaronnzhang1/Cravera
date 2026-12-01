@@ -34,6 +34,16 @@ class _Api extends FakePlaces {
   /// Replaces the basics below, when set.
   List<SavedBasics>? basicsAnswer;
 
+  /// Answers hours requests ("Open now from your list"); each request's IDs are kept.
+  List<SavedHours> Function(List<String> ids)? hoursAnswer;
+  final hoursRequests = <List<String>>[];
+
+  @override
+  Future<List<SavedHours>?> savedHours({required String accessToken, required List<String> placeIds}) async {
+    hoursRequests.add(placeIds);
+    return hoursAnswer?.call(placeIds);
+  }
+
   @override
   Future<List<SavedBasics>?> savedBasics({required String accessToken}) async {
     basicsCalls++;
@@ -590,6 +600,59 @@ void main() {
     await _settle(tester);
     expect(store.rows.single.status, SavedStatus.been);
     expect(find.text('Test Noodle House moved to Been.'), findsNothing, reason: 'not on Profile');
+  });
+
+  testWidgets('Open now from your list: hours for the 3 nearest only, the nearest open one on a card, kept 15 minutes (TASK-011 PR 3)', (tester) async {
+    final now = DateTime.now();
+    final closes = now.add(const Duration(hours: 3));
+    final local = '${closes.toIso8601String().substring(0, 10)}T22:00';
+    final api = _Api()
+      ..basicsAnswer = const [
+        SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville', latitude: 10, longitude: 20.01, cuisine: 'Ramen Restaurant'),
+        SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testville', latitude: 10, longitude: 20.02, cuisine: 'Mexican Restaurant'),
+        SavedBasics(placeId: 'w3', name: 'Sample Dumplings', city: 'Testville', latitude: 10, longitude: 20.03),
+        SavedBasics(placeId: 'w4', name: 'Example Pho', city: 'Testville', latitude: 10, longitude: 20.5),
+      ]
+      ..hoursAnswer = ((ids) => [
+            for (final id in ids)
+              id == 'w2'
+                  ? SavedHours(placeId: id, openNow: true, priceLevel: r'$', closesAt: closes.toUtc(), closesLocal: local, hoursDate: local.substring(0, 10))
+                  : SavedHours(placeId: id, openNow: id == 'w3' ? null : false),
+          ]);
+    final (session, _, _, _) = await _openSaved(tester, rows: const [
+      SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1),
+      SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      SavedPlace(placeId: 'w3', rowId: 'r3', revision: 1),
+      SavedPlace(placeId: 'w4', rowId: 'r4', revision: 1),
+    ], api: api);
+    expect(api.hoursRequests, isEmpty, reason: 'no location, no hours');
+    expect(find.text('Open now from your list'), findsNothing);
+
+    session.useFoundPlace(const SearchLocation(latitude: 10, longitude: 20, label: 'Test spot'));
+    await _settle(tester);
+    expect(api.hoursRequests, [['w1', 'w2', 'w3']], reason: 'the 3 nearest, in one request');
+    expect(find.text('Open now from your list'), findsOneWidget);
+    final card = find.ancestor(of: find.text('Open now from your list'), matching: find.byType(Glass)).first;
+    expect(find.descendant(of: card, matching: find.text('Fictional Taqueria')), findsOneWidget, reason: 'the nearest open one');
+    expect(find.descendant(of: card, matching: find.textContaining(r'Mexican Restaurant · $ · ')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('Open until 10 PM')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text("Let's go")), findsOneWidget);
+    expect(find.text('Closed now'), findsOneWidget, reason: 'w1; w3 Google said nothing; w4 not asked');
+
+    // Back and forth: kept, not asked again.
+    await tester.tap(find.text('Been (0)'));
+    await _settle(tester);
+    await tester.tap(find.text('Want to go (4)'));
+    await _settle(tester);
+    expect(api.hoursRequests, hasLength(1));
+
+    // After 15 minutes they are asked for again.
+    session.saved.clock = () => DateTime.now().add(const Duration(minutes: 16));
+    await tester.tap(find.text('Been (0)'));
+    await _settle(tester);
+    await tester.tap(find.text('Want to go (4)'));
+    await _settle(tester);
+    expect(api.hoursRequests, hasLength(2));
   });
 
   testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
