@@ -427,6 +427,28 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
     });
   }
 
+  /// Moving a place back to Want to go removes its rating (the database
+  /// clears it with the been date), so a rated place asks first.
+  Future<void> _setStatus(SavedStatus status) async {
+    final p = widget.place;
+    if (status == p.status) return;
+    if (status == SavedStatus.wantToGo && p.rating != null) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Move back to Want to go?'),
+          content: const Text('Your rating for this place will be removed.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep as Been')),
+            TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Move back')),
+          ],
+        ),
+      );
+      if (sure != true || !mounted) return;
+    }
+    await _run(() => widget.hub.setStatus(p.placeId, status));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -444,8 +466,25 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
             ButtonSegment(value: SavedStatus.been, label: Text('Been')),
           ],
           selected: {p.status},
-          onSelectionChanged: _busy ? null : (s) => _run(() => widget.hub.setStatus(p.placeId, s.first)),
+          onSelectionChanged: _busy ? null : (s) => _setStatus(s.first),
         ),
+        // Your own rating and the date, only for a place you have been to (TASK-011).
+        if (p.status == SavedStatus.been) ...[
+          const SizedBox(height: 16),
+          _YourRating(
+            rating: p.rating,
+            // Tapping the star you gave takes the rating away.
+            onRate: _busy ? null : (stars) => _run(() => widget.hub.setRating(p.placeId, stars == p.rating ? null : stars)),
+          ),
+          if (p.beenAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Marked as been on ${MaterialLocalizations.of(context).formatMediumDate(p.beenAt!.toLocal())}',
+                style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              ),
+            ),
+        ],
         const SizedBox(height: 16),
         TextField(
           controller: _note,
@@ -482,6 +521,53 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
           icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
           label: const Text('Remove from Saved', style: TextStyle(color: AppColors.danger)),
           style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        ),
+      ],
+    );
+  }
+}
+
+/// The person's own rating of a place they have been to: five stars, each a
+/// button. Labelled as theirs, so it is never taken for Google's rating
+/// (TASK-011). [onRate] is null while a change is being saved.
+class _YourRating extends StatelessWidget {
+  final int? rating;
+  final ValueChanged<int>? onRate;
+  const _YourRating({required this.rating, required this.onRate});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final stars = rating ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // One sentence for screen readers; the stars below are the buttons.
+        Semantics(
+          label: rating == null ? 'Your rating: not rated yet' : 'Your rating: $rating out of ${SavedPlace.maxRating}',
+          excludeSemantics: true,
+          child: Text(
+            rating == null ? 'Your rating · tap a star' : 'Your rating',
+            style: text.labelLarge?.copyWith(color: AppColors.textSecondary),
+          ),
+        ),
+        Wrap(
+          children: [
+            for (var i = 1; i <= SavedPlace.maxRating; i++)
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: IconButton(
+                  tooltip: i == rating ? 'Remove your rating' : 'Rate $i ${i == 1 ? 'star' : 'stars'}',
+                  onPressed: onRate == null ? null : () => onRate!(i),
+                  // Filled or outlined, so the count shows by shape as well as colour.
+                  icon: Icon(i <= stars ? Icons.star_rounded : Icons.star_outline_rounded, size: 30),
+                  color: AppColors.gold,
+                  disabledColor: AppColors.gold.withValues(alpha: 0.45),
+                ),
+              ),
+          ],
         ),
       ],
     );

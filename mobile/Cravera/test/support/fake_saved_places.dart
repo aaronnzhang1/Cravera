@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:cravera/services/saved_places_service.dart';
 
-/// An in-memory saved_places for one account, with switchable failures.
-/// Fictional data only.
+/// An in-memory saved_places for one account, with switchable failures. It
+/// keeps the database's own rules for the columns the app can't set
+/// (TASK-011): the been date, the revision, and the rating cleared when a
+/// place goes back to want to go. Fictional data only.
 class FakeSavedPlaces implements SavedPlacesService {
   final List<SavedPlace> rows = [];
 
@@ -17,6 +19,9 @@ class FakeSavedPlaces implements SavedPlacesService {
   /// When set, remove() waits for it (a slow answer).
   Completer<void>? removeGate;
   int listCalls = 0;
+
+  /// The database's clock, for the been date.
+  DateTime now = DateTime.utc(2026, 12, 1, 12);
 
   @override
   Future<List<SavedPlace>?> list() async {
@@ -35,12 +40,35 @@ class FakeSavedPlaces implements SavedPlacesService {
   }
 
   @override
-  Future<SavedOutcome> update(String placeId, {SavedStatus? status, String? note, bool clearNote = false}) async {
-    if (failWith != null) return failWith!;
+  Future<(SavedOutcome, SavedPlace?)> update(
+    String placeId, {
+    required int revision,
+    SavedStatus? status,
+    String? note,
+    bool clearNote = false,
+    int? rating,
+    bool clearRating = false,
+  }) async {
+    if (failWith != null) return (failWith!, null);
+    if (rating != null && (rating < 1 || rating > SavedPlace.maxRating)) return (SavedOutcome.invalid, null);
     final i = rows.indexWhere((r) => r.placeId == placeId);
-    if (i < 0) return SavedOutcome.failed;
-    rows[i] = rows[i].copyWith(status: status, note: note, clearNote: clearNote);
-    return SavedOutcome.ok;
+    // Gone, or a newer version is stored: nothing changes.
+    if (i < 0 || rows[i].revision != revision) return (SavedOutcome.stale, null);
+    final old = rows[i];
+    final next = status ?? old.status;
+    final leaving = old.status == SavedStatus.been && next != SavedStatus.been;
+    final stars = leaving || clearRating ? null : rating ?? old.rating;
+    // The table's check: a rating only on a place marked as been.
+    if (stars != null && next != SavedStatus.been) return (SavedOutcome.failed, null);
+    rows[i] = SavedPlace(
+      placeId: placeId,
+      status: next,
+      note: clearNote ? null : note ?? old.note,
+      rating: stars,
+      beenAt: next == SavedStatus.been ? old.beenAt ?? now : null,
+      revision: old.revision + 1,
+    );
+    return (SavedOutcome.ok, rows[i]);
   }
 
   @override

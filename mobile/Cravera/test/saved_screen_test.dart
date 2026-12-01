@@ -215,6 +215,78 @@ void main() {
     expect(session.saved.byStatus(SavedStatus.been).map((p) => p.placeId), contains('p1'));
   });
 
+  testWidgets('your rating: stars on a place you have been to, labelled as yours, with the date; none on a want-to-go place (TASK-011)', (tester) async {
+    final handle = tester.ensureSemantics();
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (session, _, _, store) = await _openSaved(
+      tester,
+      rows: [const SavedPlace(placeId: 'p2'), SavedPlace(placeId: 'p1', status: SavedStatus.been, beenAt: DateTime.utc(2026, 12, 1, 12), revision: 2)],
+      api: api,
+    );
+    // A want-to-go place has no rating to give.
+    await tester.tap(find.text('Fictional Taqueria'));
+    await _settle(tester);
+    expect(find.textContaining('Your rating'), findsNothing);
+    expect(find.byTooltip('Rate 4 stars'), findsNothing);
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+    expect(find.text('Your rating · tap a star'), findsOneWidget);
+    expect(find.bySemanticsLabel('Your rating: not rated yet'), findsOneWidget);
+    expect(find.text('Marked as been on Dec 1, 2026'), findsOneWidget);
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(5));
+    // Each star is a button of the minimum size.
+    expect(tester.getSize(find.byTooltip('Rate 1 star')), const Size(48, 48));
+
+    await tester.tap(find.byTooltip('Rate 4 stars'));
+    await _settle(tester);
+    expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, 4);
+    expect(session.saved.items.firstWhere((p) => p.placeId == 'p1').rating, 4);
+    expect(find.text('Your rating'), findsOneWidget);
+    expect(find.bySemanticsLabel('Your rating: 4 out of 5'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(1));
+    expect(find.text('Saved.'), findsOneWidget);
+
+    // Tapping the star you gave takes the rating away.
+    await tester.tap(find.byTooltip('Remove your rating'));
+    await _settle(tester);
+    expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, isNull);
+    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(5));
+    handle.dispose();
+  });
+
+  testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
+    final api = _Api()..detailsAnswer = (_) => _details;
+    final (_, _, _, store) = await _openSaved(
+      tester,
+      rows: [SavedPlace(placeId: 'p1', status: SavedStatus.been, rating: 5, beenAt: DateTime.utc(2026, 12, 1, 12), revision: 2)],
+      api: api,
+    );
+    await tester.tap(find.text('Been (1)'));
+    await _settle(tester);
+    await tester.tap(find.text('Test Noodle House'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Want to go').last);
+    await _settle(tester);
+    expect(find.text('Your rating for this place will be removed.'), findsOneWidget);
+    await tester.tap(find.text('Keep as Been'));
+    await _settle(tester);
+    expect((store.rows.single.status, store.rows.single.rating), (SavedStatus.been, 5), reason: 'nothing changed');
+
+    await tester.tap(find.text('Want to go').last);
+    await _settle(tester);
+    await tester.tap(find.text('Move back'));
+    await _settle(tester);
+    expect((store.rows.single.status, store.rows.single.rating, store.rows.single.beenAt), (SavedStatus.wantToGo, null, null));
+    expect(find.textContaining('Your rating'), findsNothing);
+  });
+
   testWidgets('removing from the full page closes it and deletes the row', (tester) async {
     final api = _Api()..detailsAnswer = (_) => _details;
     final (_, _, _, store) = await _openSaved(tester, rows: _rows, api: api);

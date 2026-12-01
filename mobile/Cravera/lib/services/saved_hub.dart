@@ -204,7 +204,9 @@ class SavedHub extends ChangeNotifier {
       _changes++;
       onOk();
       notifyListeners();
-    } else if (outcome == SavedOutcome.network) {
+    } else if (outcome == SavedOutcome.network || outcome == SavedOutcome.stale) {
+      // A lost answer may have been applied; a stale one means the stored row
+      // is newer than this screen's: either way, read what is stored.
       _changes++;
       unawaited(load());
     }
@@ -221,16 +223,45 @@ class SavedHub extends ChangeNotifier {
         _basics.remove(placeId);
       });
 
+  /// One change to a saved place, sent with the version of the row this
+  /// screen has, and answered with the row as the database stored it (it
+  /// sets the been date and the next revision, and clears the rating when a
+  /// place goes back to want to go).
+  Future<SavedOutcome> _update(
+    String placeId,
+    Future<(SavedOutcome, SavedPlace?)> Function(SavedPlacesService s, int revision) send,
+  ) {
+    SavedPlace? stored;
+    return _change((s) async {
+      final index = _items.indexWhere((p) => p.placeId == placeId);
+      if (index < 0) return SavedOutcome.failed;
+      final (outcome, place) = await send(s, _items[index].revision);
+      stored = place;
+      return outcome;
+    }, () {
+      final place = stored;
+      if (place != null) _replace(placeId, (_) => place);
+    });
+  }
+
   Future<SavedOutcome> setStatus(String placeId, SavedStatus status) =>
-      _change((s) => s.update(placeId, status: status), () => _replace(placeId, (p) => p.copyWith(status: status)));
+      _update(placeId, (s, revision) => s.update(placeId, revision: revision, status: status));
 
   Future<SavedOutcome> setNote(String placeId, String note) {
     final trimmed = note.trim();
-    return _change(
-      (s) => trimmed.isEmpty ? s.update(placeId, clearNote: true) : s.update(placeId, note: trimmed),
-      () => _replace(placeId, (p) => trimmed.isEmpty ? p.copyWith(clearNote: true) : p.copyWith(note: trimmed)),
+    return _update(
+      placeId,
+      (s, revision) =>
+          trimmed.isEmpty ? s.update(placeId, revision: revision, clearNote: true) : s.update(placeId, revision: revision, note: trimmed),
     );
   }
+
+  /// The person's own rating of a place they have been to; null clears it.
+  Future<SavedOutcome> setRating(String placeId, int? rating) => _update(
+        placeId,
+        (s, revision) =>
+            rating == null ? s.update(placeId, revision: revision, clearRating: true) : s.update(placeId, revision: revision, rating: rating),
+      );
 
   void _replace(String placeId, SavedPlace Function(SavedPlace) f) {
     _items = [for (final p in _items) p.placeId == placeId ? f(p) : p];

@@ -35,6 +35,8 @@ class FakeBasics extends PlacesService {
 }
 
 void main() {
+  ratingTests();
+
   test('signing in loads that account; switching accounts clears it first', () async {
     final service = FakeSavedPlaces()..rows.add(const SavedPlace(placeId: 'a1', note: 'A note'));
     final hub = SavedHub(service: service);
@@ -238,6 +240,90 @@ void main() {
   });
 }
 
+/// TASK-011 part 1: the rating, the been date and the revision.
+void ratingTests() {
+  Future<(SavedHub, FakeSavedPlaces)> hubWith(List<SavedPlace> rows) async {
+    final service = FakeSavedPlaces()..rows.addAll(rows);
+    final hub = SavedHub(service: service);
+    hub.switchAccount('account-a');
+    await pumpEventQueue();
+    return (hub, service);
+  }
+
+  test('a stored row is read strictly: your rating and the date only on a place marked as been', () {
+    final been = SavedPlace.fromRow({'place_id': 'p1', 'status': 'been', 'note': 'x', 'rating': 4, 'been_at': '2026-12-01T12:00:00+00:00', 'revision': 7})!;
+    expect((been.rating, been.beenAt, been.revision), (4, DateTime.utc(2026, 12, 1, 12), 7));
+    // A rating outside the range, of the wrong kind, or on a want-to-go place is left out; so is a bad date.
+    for (final bad in [0, 6, '5', 4.5, null]) {
+      expect(SavedPlace.fromRow({'place_id': 'p1', 'status': 'been', 'rating': bad})!.rating, isNull, reason: '$bad');
+    }
+    final want = SavedPlace.fromRow({'place_id': 'p1', 'status': 'want_to_go', 'rating': 5, 'been_at': '2026-12-01T12:00:00+00:00'})!;
+    expect((want.rating, want.beenAt), (null, null));
+    expect(SavedPlace.fromRow({'place_id': 'p1', 'status': 'been', 'been_at': 'yesterday', 'revision': -3})!.beenAt, isNull);
+    expect(SavedPlace.fromRow({'place_id': 'p1', 'status': 'been', 'revision': -3})!.revision, 0);
+    // A row from before this change has none of the new columns.
+    final old = SavedPlace.fromRow({'place_id': 'p1', 'status': 'been', 'note': null})!;
+    expect((old.rating, old.beenAt, old.revision), (null, null, 0));
+    expect(SavedPlace.fromRow({'place_id': 'p/1', 'status': 'been'}), isNull);
+  });
+
+  test('your rating: only on a place marked as been; cleared with the date when it goes back; the hub shows the stored row', () async {
+    final (hub, service) = await hubWith(const [SavedPlace(placeId: 'p1')]);
+    // Not been yet: the table refuses a rating, and nothing changes.
+    expect(await hub.setRating('p1', 4), SavedOutcome.failed);
+    expect(hub.items.single.rating, isNull);
+
+    expect(await hub.setStatus('p1', SavedStatus.been), SavedOutcome.ok);
+    expect(hub.items.single.beenAt, service.now, reason: "the date is the database's");
+    expect(hub.items.single.revision, 1, reason: "and so is the row's version");
+
+    expect(await hub.setRating('p1', 4), SavedOutcome.ok);
+    expect(hub.items.single.rating, 4);
+    expect(await hub.setRating('p1', 6), SavedOutcome.invalid);
+    expect(await hub.setRating('p1', 0), SavedOutcome.invalid);
+    expect(hub.items.single.rating, 4, reason: 'a rating outside the range changes nothing');
+
+    // A later note edit doesn't move the date.
+    service.now = DateTime.utc(2027, 1, 5);
+    expect(await hub.setNote('p1', 'Get the spicy miso'), SavedOutcome.ok);
+    expect(hub.items.single.beenAt, DateTime.utc(2026, 12, 1, 12));
+
+    expect(await hub.setRating('p1', null), SavedOutcome.ok);
+    expect(hub.items.single.rating, isNull, reason: 'null clears it');
+    expect(await hub.setRating('p1', 5), SavedOutcome.ok);
+
+    // Back to want to go: the database clears the rating and the date, and the hub shows that.
+    expect(await hub.setStatus('p1', SavedStatus.wantToGo), SavedOutcome.ok);
+    expect((hub.items.single.rating, hub.items.single.beenAt), (null, null));
+    expect(service.rows.single.rating, isNull);
+    // Been again: a new date.
+    expect(await hub.setStatus('p1', SavedStatus.been), SavedOutcome.ok);
+    expect(hub.items.single.beenAt, DateTime.utc(2027, 1, 5));
+  });
+
+  test('a change made against an older version of the row changes nothing, and Saved shows what is stored', () async {
+    final (hub, service) = await hubWith([SavedPlace(placeId: 'p1', status: SavedStatus.been, note: 'old', rating: 3, beenAt: DateTime.utc(2026, 11, 30), revision: 3)]);
+    // Another phone (or a write of this one that answered late) changed the row.
+    service.rows[0] = service.rows[0].copyWith(note: 'from the other phone', rating: 5, revision: 4);
+
+    expect(await hub.setNote('p1', 'mine'), SavedOutcome.stale);
+    await pumpEventQueue();
+    expect(service.rows.single.note, 'from the other phone', reason: 'the older write changed nothing');
+    expect((hub.items.single.note, hub.items.single.rating, hub.items.single.revision), ('from the other phone', 5, 4), reason: 'read again');
+    expect(savedMessage(SavedOutcome.stale), contains('changed somewhere else'));
+
+    // Now this phone's change is made against the current version, and applies.
+    expect(await hub.setNote('p1', 'mine'), SavedOutcome.ok);
+    expect((service.rows.single.note, service.rows.single.revision), ('mine', 5));
+
+    // A place removed elsewhere: the change finds no row, and the list is read again.
+    service.rows.clear();
+    expect(await hub.setRating('p1', 2), SavedOutcome.stale);
+    await pumpEventQueue();
+    expect(hub.items, isEmpty);
+  });
+}
+
 /// Note updates that settle only when released, recording what was sent.
 class _GatedNotes extends FakeSavedPlaces {
   final sent = <String?>[];
@@ -249,14 +335,22 @@ class _GatedNotes extends FakeSavedPlaces {
   }
 
   @override
-  Future<SavedOutcome> update(String placeId, {SavedStatus? status, String? note, bool clearNote = false}) async {
+  Future<(SavedOutcome, SavedPlace?)> update(
+    String placeId, {
+    required int revision,
+    SavedStatus? status,
+    String? note,
+    bool clearNote = false,
+    int? rating,
+    bool clearRating = false,
+  }) async {
     sent.add(note);
     if (sent.length == 1) {
       final g = Completer<void>();
       _gates.add(g);
       await g.future;
     }
-    return super.update(placeId, status: status, note: note, clearNote: clearNote);
+    return super.update(placeId, revision: revision, status: status, note: note, clearNote: clearNote, rating: rating, clearRating: clearRating);
   }
 }
 
