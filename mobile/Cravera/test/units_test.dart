@@ -20,6 +20,13 @@ void main() {
     expect(spokenDistance(1200, DistanceUnit.km), '1.2 kilometres away');
   });
 
+  test('the card says where a distance is from (TASK-007)', () {
+    expect(distanceFrom(644, null, DistanceUnit.miles), '0.4 mi from you');
+    expect(distanceFrom(1200, 'Union Square', DistanceUnit.km), '1.2 km from Union Square');
+    expect(spokenDistanceFrom(644, null, DistanceUnit.miles), '0.4 miles from you');
+    expect(spokenDistanceFrom(1200, 'Union Square', DistanceUnit.km), '1.2 kilometres from Union Square');
+  });
+
   test('radii read as round numbers and stay inside the server limits', () {
     expect(formatRadius(5000, DistanceUnit.km), '5 km');
     expect(formatRadius(5000, DistanceUnit.miles), '3.1 mi');

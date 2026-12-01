@@ -665,7 +665,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         session: session,
         // The same account as the check below: taken before the sheet opens.
         openedFor: opened,
-        offerDeviceLocation: session.searchLocation?.label != 'Near you',
+        offerDeviceLocation: session.searchLocation?.isDevice != true,
       ),
     );
     // Another account took over meanwhile: its location is not the previous person's to set.
@@ -984,7 +984,7 @@ class _PickView extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 10),
                                         // At a glance: rating, kind, price, distance as tidy pills.
-                                        _FactPills(restaurant: restaurant),
+                                        _FactPills(restaurant: restaurant, near: session.search.near),
                                         const SizedBox(height: 8),
                                         _HoursRow(restaurant: restaurant),
                                         if (hasAddress) ...[
@@ -2904,19 +2904,38 @@ class _HoursRow extends StatelessWidget {
 /// Rating, kind, price and distance as small pills, so the facts read at a glance.
 class _FactPills extends StatelessWidget {
   final Restaurant restaurant;
-  const _FactPills({required this.restaurant});
+
+  /// Where the search looked; the distance pill says it's from there.
+  final SearchLocation? near;
+  const _FactPills({required this.restaurant, this.near});
 
   @override
   Widget build(BuildContext context) {
     final r = restaurant;
     final cuisine = (r.cuisine ?? '').trim();
     final price = priceLabel(r.priceLevel);
-    final pills = <(IconData, String, String, Color)>[
-      if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold),
-      if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary),
-      if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary),
+    // The device's location reads "from you"; a set place by its name.
+    final from = near == null || near!.isDevice ? null : near!.label;
+    // A name picked from Google's suggestions is Google's text: credited
+    // right in the pill, as on the location bar, since the card's logo can be
+    // out of view at large text.
+    final byGoogle = from != null && near!.matchedByGoogle;
+    // The last field is a text credit shown in regular weight after the label.
+    final pills = <(IconData, String, String, Color, String?)>[
+      if (r.rating != null) (Icons.star_rounded, r.rating!.toStringAsFixed(1), 'Rated ${r.rating!.toStringAsFixed(1)} on Google', AppColors.gold, null),
+      if (cuisine.isNotEmpty) (Icons.local_dining_rounded, cuisine, cuisine, AppColors.textSecondary, null),
+      if (price != null) (Icons.payments_outlined, price, 'Price $price', AppColors.textSecondary, null),
       if (r.distanceMeters != null)
-        (Icons.near_me_outlined, formatDistance(r.distanceMeters!), spokenDistance(r.distanceMeters!), AppColors.sage),
+        (
+          Icons.near_me_outlined,
+          distanceFrom(r.distanceMeters!, from),
+          byGoogle
+              ? '${spokenDistanceFrom(r.distanceMeters!, from)}, place name from Google Maps'
+              : spokenDistanceFrom(r.distanceMeters!, from),
+          AppColors.sage,
+          // Non-breaking spaces keep the credit in one piece when it wraps.
+          byGoogle ? '\u00A0·\u00A0Google\u00A0Maps' : null,
+        ),
     ];
     if (pills.isEmpty) return const SizedBox.shrink();
     final style = Theme.of(context).textTheme.labelLarge;
@@ -2924,7 +2943,7 @@ class _FactPills extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
-        for (final (icon, label, spoken, color) in pills)
+        for (final (icon, label, spoken, color, credit) in pills)
           Semantics(
             label: spoken,
             excludeSemantics: true,
@@ -2941,7 +2960,19 @@ class _FactPills extends StatelessWidget {
                   children: [
                     Icon(icon, size: 16, color: color),
                     const SizedBox(width: 4),
-                    Flexible(child: Text(label, style: style?.copyWith(color: AppColors.textPrimary))),
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          text: label,
+                          children: [
+                            // Google's text attribution is regular weight (400).
+                            if (credit != null)
+                              TextSpan(text: credit, style: const TextStyle(fontWeight: FontWeight.w400)),
+                          ],
+                        ),
+                        style: style?.copyWith(color: AppColors.textPrimary),
+                      ),
+                    ),
                   ],
                 ),
               ),

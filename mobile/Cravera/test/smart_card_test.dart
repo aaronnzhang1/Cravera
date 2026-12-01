@@ -17,7 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'craving_search_test.dart' show FakePlaces;
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 class _FoundLocation extends LocationService {
   const _FoundLocation();

@@ -15,7 +15,7 @@ import 'auth_test.dart' show FakeAuth;
 import 'craving_search_test.dart' show FakePlaces;
 import 'profile_test.dart' show FakeProfiles;
 
-const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you');
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
 
 class _FoundLocation extends LocationService {
   const _FoundLocation();
@@ -49,13 +49,14 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<void> _home(WidgetTester tester) async {
+Future<AppSession> _home(WidgetTester tester) async {
   final places = FakePlaces((_) => [_pick, _pick], photo: (_) => Uint8List.fromList(_blackPhoto));
   final session = AppSession(locationService: const _FoundLocation(), search: CravingSearch(places: places));
   await tester.pumpWidget(MyApp(session: session));
   await tester.pump();
   await tester.tap(find.text('Continue as guest'));
   await _settle(tester);
+  return session;
 }
 
 Future<void> _showPick(WidgetTester tester) async {
@@ -229,6 +230,38 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     await _settle(tester);
     expect(tester.takeException(), isNull, reason: 'no overflow');
+    await _meetsAll(tester);
+    handle.dispose();
+  });
+
+  testWidgets('at 2x text on a small phone, a long place name from Google keeps its credit in the distance pill (TASK-007)', (tester) async {
+    final handle = tester.ensureSemantics();
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final session = await _home(tester);
+    session.useFoundPlace(const SearchLocation(
+      latitude: 11,
+      longitude: 21,
+      label: 'Example Botanical Garden Conservatory Visitor Center North Entrance',
+      matchedByGoogle: true,
+    ));
+    await _settle(tester);
+    await _showPick(tester);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(640, 1136); // 320 x 568
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final pill = find.textContaining(RegExp(r'from Example Botanical Garden Conservatory Visitor Center North Entrance\u00A0·\u00A0Google\u00A0Maps$'));
+    expect(pill, findsOneWidget, reason: 'the name and its credit are one text, so they wrap together');
+    // Google's text attribution is regular weight (400), in its own span.
+    TextSpan? credit;
+    tester.widget<Text>(pill).textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.text == '\u00A0·\u00A0Google\u00A0Maps') credit = span;
+      return true;
+    });
+    expect(credit?.style?.fontWeight, FontWeight.w400);
+    expect(find.bySemanticsLabel(RegExp(r'from Example Botanical .* North Entrance, place name from Google Maps$')), findsOneWidget);
     await _meetsAll(tester);
     handle.dispose();
   });

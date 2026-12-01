@@ -836,8 +836,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       }
       if (fitting.length > 0) {
         // The fit label (never Google's text) goes with each place, so the
-        // golden set can check it; the app doesn't show it.
-        results = fitting.map((j) => ({ ...byRef.get(j.ref)!, fit: j.fit }));
+        // golden set can check it; the app doesn't show it. Kept in Places
+        // order, not Gemini's: fitOrder sorts them below, and places it can't
+        // tell apart stay in Google's order (TASK-007).
+        const fitOf = new Map(fitting.map((j) => [j.ref, j.fit as "strong" | "partial"]));
+        results = candidates.flatMap((c) => {
+          const fit = fitOf.get(c.ref);
+          return fit ? [{ ...byRef.get(c.ref)!, fit }] : [];
+        });
       } else {
         // Nothing fits: show the closest places in code order, and say so;
         // an app that can't say so gets none (it would show them as matches).
@@ -864,12 +870,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     results = first;
   }
 
-  // Without a usable judgement (skipped or Gemini failed), code orders: the
-  // cuisine asked for first, then the price asked for (or the distance for
-  // "near"); Places order within. When nothing fit, the app says "these are
-  // the closest matches": the cuisine asked for, then the nearest.
+  // With a judgement, Gemini has said what fits and code orders it the same
+  // way every time (TASK-007): strong fits, then partial, nearest first.
+  // Without one (skipped or Gemini failed), code orders: the cuisine asked
+  // for first, then the price asked for (or the distance for "near"); Places
+  // order within. When nothing fit, the app says "these are the closest
+  // matches": the cuisine asked for, then the nearest.
   if (!matched) results = closestOrder(results, intent);
-  else if (judging !== "ok") results = codeOrder(results, intent);
+  else if (judging === "ok") results = fitOrder(results, intent);
+  else results = codeOrder(results, intent);
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
   console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
@@ -903,6 +912,31 @@ export function closestOrder(results: RestaurantResult[], intent: Intent): Resta
   const hasType = (r: RestaurantResult) => (type && (r.types ?? []).includes(type) ? 0 : 1);
   return [...results].sort((a, b) =>
     hasType(a) - hasType(b) || a.distanceMeters - b.distanceMeters || (b.rating ?? 0) - (a.rating ?? 0)
+  );
+}
+
+/**
+ * The places the judge kept (TASK-007): strong fits, then partial. Within
+ * each, the price asked for first (as [priceFirst]: a "cheap" craving whose
+ * price filter was relaxed doesn't open on a pricier place), then the
+ * nearest, then the best rated. When the guest asked for the best rated,
+ * rating comes before distance. Gemini decides what fits; this decides the
+ * order, the same for the same places every time.
+ */
+export function fitOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
+  const group = (r: RestaurantResult) => (r.fit === "partial" ? 1 : 0);
+  const levels = intent.priceLevels;
+  const price = (r: RestaurantResult) =>
+    levels.length === 0 ? 0 : r.priceLevel === null ? 1 : levels.includes(r.priceLevel) ? 0 : 2;
+  // No rating sorts after any rating.
+  const rating = (r: RestaurantResult) => r.rating ?? -1;
+  const byRating = intent.sort === "rating";
+  return [...results].sort((a, b) =>
+    group(a) - group(b) ||
+    price(a) - price(b) ||
+    (byRating ? rating(b) - rating(a) : 0) ||
+    a.distanceMeters - b.distanceMeters ||
+    rating(b) - rating(a)
   );
 }
 

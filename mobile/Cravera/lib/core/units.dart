@@ -35,6 +35,19 @@ String spokenDistance(int meters, [DistanceUnit? unit]) {
   return '${value.toStringAsFixed(1)} ${u == DistanceUnit.miles ? 'miles' : 'kilometres'} away';
 }
 
+/// How far a place is from where the search looked (TASK-007): "0.4 mi from
+/// you" for the device's location, "0.4 mi from Union Square" for a place the
+/// guest set. [from] is that place's name, or null for the device.
+String distanceFrom(int meters, String? from, [DistanceUnit? unit]) =>
+    '${formatDistance(meters, unit)} from ${from ?? 'you'}';
+
+/// The same, for a screen reader: "0.4 miles from you".
+String spokenDistanceFrom(int meters, String? from, [DistanceUnit? unit]) {
+  final u = unit ?? deviceUnit;
+  final value = u == DistanceUnit.miles ? meters / _metersPerMile : meters / 1000;
+  return '${value.toStringAsFixed(1)} ${u == DistanceUnit.miles ? 'miles' : 'kilometres'} from ${from ?? 'you'}';
+}
+
 /// A search radius: "3 mi", "0.5 mi", "5 km". Radii set in miles are stored
 /// as whole meters, so they're rounded back to the nearest tenth.
 String formatRadius(int meters, [DistanceUnit? unit]) {
