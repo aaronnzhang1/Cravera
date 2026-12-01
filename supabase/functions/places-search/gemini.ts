@@ -158,6 +158,22 @@ export function needAnswer(need: NeedField, value: unknown): { state: "yes" | "n
   return { state, text: `${NEED_LABELS[need]}: ${said}` };
 }
 
+/**
+ * The everyday words for each need. A "want" in the guest's words that says
+ * one of these repeats a need code already checks against Google's field, so
+ * it is kept from the judge (see [judge]).
+ */
+const NEED_WORDS: Record<NeedField, RegExp> = {
+  takeout: /take[ -]?out|take[ -]?away|to[ -]go|carry[ -]?out|take (?:it )?home|pick[ -]?up/i,
+  delivery: /deliver/i,
+  dineIn: /dine[ -]?in|eat[ -]in|sit[ -]?down|dining in/i,
+  servesVegetarianFood: /vegetarian|veggie/i,
+  outdoorSeating: /outdoor|outside|patio|terrace|al ?fresco/i,
+  goodForGroups: /group|party|parties/i,
+  servesBeer: /beer/i,
+  servesWine: /wine/i,
+};
+
 /** Needs from the fixed list only, each once, in the list's own order. */
 function needsOf(v: unknown): NeedField[] {
   if (!Array.isArray(v)) return [];
@@ -409,7 +425,7 @@ Return JSON only:
 - includedType: one of the listed types only when the craving clearly names that cuisine; otherwise "none". Used to rank, not to filter.
 - priceLevels: allowed price levels, 1 cheapest to 4 priciest. "cheap" or "not too expensive" is [1,2]; [] when price wasn't mentioned.
 - distance: "near" if they want it quick or close, else "any".
-- wants: up to 4 short qualities they asked for, in their words, e.g. "high protein", "quick", "quiet".
+- wants: up to 4 short qualities they asked for, in their words, e.g. "high protein", "quick", "quiet". Not something that belongs in needs (below).
 - avoids: up to 4 short things to avoid, e.g. "seafood".
 Only when they apply (leave them out otherwise):
 - dishes: up to 4 specific dishes or dining styles named or clearly meant, e.g. "omakase", "nashville hot chicken", "pad see ew".
@@ -421,13 +437,13 @@ Only when they apply (leave them out otherwise):
 Use what you know about food: omakase is a chef's-choice sushi meal, usually Japanese or sushi places and priced high; ramen is Japanese noodle soup; pho is Vietnamese. Set includedType when the dish clearly belongs to one cuisine.
 Examples (craving -> key fields):
 - "omakase" -> textQuery "omakase sushi", includedType "sushi_restaurant", dishes ["omakase"], altQueries ["omakase sushi counter", "chef's choice sushi"]
-- "something exactly like daves, nashville chicken and fries to take home" -> textQuery "nashville hot chicken", reference "Dave's Hot Chicken", dishes ["nashville hot chicken", "fries"], wants ["takeout"], needs ["takeout"], altQueries ["hot chicken tenders"]
+- "something exactly like daves, nashville chicken and fries to take home" -> textQuery "nashville hot chicken", reference "Dave's Hot Chicken", dishes ["nashville hot chicken", "fries"], needs ["takeout"], altQueries ["hot chicken tenders"]
 - "daves but not daves" (after a hot chicken search) -> keep the hot chicken textQuery, excludeNames ["Dave's Hot Chicken"]
 - "thai food" -> textQuery "thai restaurant", includedType "thai_restaurant"
 - "cheap late-night tacos" -> textQuery "tacos", includedType "mexican_restaurant", priceLevels [1,2], wants ["late-night"]
 - "quiet date spot, not too pricey" -> textQuery "romantic restaurant", priceLevels [1,2], wants ["quiet", "romantic"]
 - "best rated sushi" -> textQuery "sushi", includedType "sushi_restaurant", sort "rating"
-- "thai food with outdoor seating for a group" -> textQuery "thai restaurant", includedType "thai_restaurant", wants ["outdoor seating"], needs ["outdoorSeating", "goodForGroups"]
+- "thai food with outdoor seating for a group" -> textQuery "thai restaurant", includedType "thai_restaurant", needs ["outdoorSeating", "goodForGroups"]
 If a previous intent is given, the craving refines it: keep what still applies and change only what the refinement asks for. Keep any landmark or neighborhood in the previous textQuery unless the refinement replaces it or drops it (e.g. "anywhere nearby is fine").
 Use the local hour to read phrases like "late-night" or "breakfast".`;
 
@@ -497,7 +513,10 @@ export async function judge(
   // against. Needs too (TASK-012): code checks them against Google's own
   // fields, which the judge doesn't see, so it must not guess at them and
   // hide a place Google never said no for.
-  const { altQueries: _alt, sort: _sort, needs: _needs, ...asked } = intent;
+  const { altQueries: _alt, sort: _sort, needs, ...rest } = intent;
+  // A want that repeats a need ("outdoor seating" beside outdoorSeating) goes
+  // too: the judge would weigh it from review text, against Google's field.
+  const asked = { ...rest, wants: rest.wants.filter((w) => !(needs ?? []).some((n) => NEED_WORDS[n].test(w))) };
   const input = JSON.stringify({ intent: asked, candidates });
   const raw = await callGemini(config, JUDGE_SYSTEM, input, JUDGEMENT_SCHEMA, 1200, timeoutMs, JUDGE_TIMEOUT_MS);
   return validateJudgement(raw, candidates.map((c) => c.ref));

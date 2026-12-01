@@ -208,6 +208,53 @@ test("the first search's place is a no, the extra search adds one nobody judged,
   assert.equal((await handle(search(plain, { excludePlaceIds: ["first-no"] }), env, fakeGoogle(two(), [new Response("", { status: 500 })]).fn)).status, 502);
 });
 
+test("the first search finds nothing and the extra search only places Google says no for: judged, then shown as the closest (adversarial round 3 on #64)", async () => {
+  const thin = { ...patio, altQueries: ["thai patio dining"] };
+  const calls = () => [places(), places(place("extra-no-far", 0.003, { outdoorSeating: false }), place("extra-no-near", 0.001, { takeout: false }))];
+  // The judge finds them relevant: the closest places, said as such, never matches.
+  const up = fakeGoogle(calls(), [allStrong(2)]);
+  const res = await handle(search(thin), env, up.fn);
+  assert.equal(res.status, 200);
+  const body = await res.json() as Answer;
+  assert.equal(body.matched, false);
+  assert.deepEqual(ids(body), ["extra-no-near", "extra-no-far"]);
+  assert.equal(up.geminiCalls().length, 1, "the extra search's places are judged before any is shown");
+  // The judge keeps only the relevant one.
+  const one = fakeGoogle(calls(), [geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "none" }] })]);
+  const kept = await (await handle(search(thin), env, one.fn)).json() as Answer;
+  assert.deepEqual([ids(kept), kept.matched], [["extra-no-far"], false]);
+  // The judge is down: their relevance can't be checked, so Try again (not an unjudged pick).
+  assert.equal((await handle(search(thin), env, fakeGoogle(calls(), [new Response("", { status: 500 })]).fn)).status, 502);
+  // Every place a "no" from the first search alone: still no Gemini call.
+  const first = fakeGoogle([places(place("first-no", 0.001, { outdoorSeating: false }), ...Array.from({ length: 5 }, (_, i) => place(`n${i}`, 0.002 + i / 1000, { takeout: false })))], []);
+  const direct = await (await handle(search(thin), env, first.fn)).json() as Answer;
+  assert.equal(direct.matched, false);
+  assert.equal(first.geminiCalls().length, 0);
+});
+
+test("a want that repeats a checked need stays out of the judge, for a fresh craving and a reused intent (adversarial round 3 on #64)", async () => {
+  const wants = ["outdoor seating", "quiet", "to go", "Take-out", "a patio"];
+  const judgedIntent = (g: ReturnType<typeof fakeGoogle>) => JSON.parse(String(g.geminiCalls().at(-1)!.body.input)).intent;
+  // A reused intent (the app sends it back).
+  const reused = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...patio, wants }), env, reused.fn);
+  assert.deepEqual(judgedIntent(reused).wants, ["quiet"]);
+  assert.equal(judgedIntent(reused).needs, undefined);
+  // A fresh craving: Gemini's own intent, wants and needs together.
+  const fresh = fakeGoogle([places(place("a", 0.001))], [geminiAnswer({ ...patio, wants }), allStrong(1)]);
+  const body = await (await handle(request({ query: "quiet thai with a patio to go", ...here, closestOk: true }), env, fresh.fn)).json() as Answer;
+  assert.deepEqual(judgedIntent(fresh).wants, ["quiet"]);
+  assert.deepEqual(body.intent.wants, ["outdoor seating", "quiet", "to go", "take-out"], "the intent itself keeps the guest's words (the first four)");
+  // Without the need, the same want is the judge's to weigh, as before.
+  const plain = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...thai, wants: ["outdoor seating", "quiet"] }), env, plain.fn);
+  assert.deepEqual(judgedIntent(plain).wants, ["outdoor seating", "quiet"]);
+  // A need takes only its own words with it.
+  const beer = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...thai, needs: ["servesBeer"], wants: ["craft beer", "wine list", "big group"] }), env, beer.fn);
+  assert.deepEqual(judgedIntent(beer).wants, ["wine list", "big group"]);
+});
+
 test("an older app is not told 'you've seen every open match' when Google says no for every place behind that claim (adversarial round 2 on #64)", async () => {
   const seenNo = () => [places(place("seen", 0.001, { outdoorSeating: false }))];
   const old = await handle(search(patio, { closestOk: false, excludePlaceIds: ["seen"] }), env, fakeGoogle(seenNo(), []).fn);

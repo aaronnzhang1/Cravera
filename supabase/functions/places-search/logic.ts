@@ -890,7 +890,12 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   //    place ("none") or reorder, never add one; if it fails, code order stays.
   //    Refused by the day's Gemini ceiling (or the counter can't be checked):
   //    no Gemini call, and the search goes on as when the judge fails.
-  const mayJudge = gemini && understood && !needsDenied && results.length > 0 && left() >= MIN_CURATE_MS &&
+  // Every place a "no" (TASK-012): nothing to judge, they are the closest
+  // places as they are. Unless some came only from the extra search: its
+  // looser query needs the judge before any of them is shown, even as "the
+  // closest"; without a judgement those are dropped below, as always.
+  const needsJudge = !needsDenied || results.some((r) => altOnly.has(r.placeId));
+  const mayJudge = gemini && understood && needsJudge && results.length > 0 && left() >= MIN_CURATE_MS &&
     (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
   if (gemini && mayJudge) {
     const candidates: Candidate[] = results.map((r, i) => ({
@@ -931,7 +936,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         // When places already shown were left out, the judge saw only the new
         // ones, so the claim is "no new places", not "nothing nearby fits".
         matched = false;
-        judging = "none-fit";
+        // Every place was a "no" for a need already: that stays the reason.
+        if (!needsDenied) judging = "none-fit";
         // An older app can't say "closest results" and would read an empty
         // list as "nothing open nearby" (or "you've seen every open match"),
         // which the judge can't claim (it saw only what Google returned, maybe
