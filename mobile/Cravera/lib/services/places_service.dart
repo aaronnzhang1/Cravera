@@ -10,7 +10,7 @@ import '../core/constants.dart';
 import '../models/place_details.dart';
 import '../models/restaurant.dart';
 import 'location_service.dart';
-import 'saved_hub.dart' show SavedBasics;
+import 'saved_hub.dart' show SavedBasics, SavedHours;
 
 /// What went wrong with a search, so the screen can say something useful.
 /// One of Google's suggestions for a place being typed (TASK-009a). Every
@@ -303,6 +303,36 @@ class PlacesService {
   /// saved places (the newest 50). No place IDs are sent: the function reads
   /// the person's rows with [accessToken], so RLS decides. Null when the whole
   /// request fails; a place Google can't answer for comes back failed.
+  /// Google's hours now for up to 3 of the person's own saved places
+  /// ("Open now from your list", TASK-011 PR 3); null if they can't be read.
+  /// The server checks every ID is one of theirs.
+  Future<List<SavedHours>?> savedHours({required String accessToken, required List<String> placeIds}) async {
+    final request = http.Request('POST', savedEndpoint)
+      ..followRedirects = false
+      ..headers.addAll({
+        'Content-Type': 'application/json',
+        'apikey': publishableKey,
+        'Authorization': 'Bearer $accessToken',
+      })
+      ..body = jsonEncode({'hours': placeIds});
+    try {
+      final response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      if (response.statusCode != 200) return null;
+      final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final hours = json['hours'];
+      if (hours is! List) return null;
+      final serverTime = json['serverTime'] is String ? DateTime.tryParse(json['serverTime'] as String) : null;
+      return [
+        for (final h in hours)
+          // A place whose lookup failed is left out, so it waits before being asked again.
+          if (h is Map<String, dynamic> && h['placeId'] is String && placeIds.contains(h['placeId']) && h['error'] == null)
+            SavedHours.fromJson(h, serverTime: serverTime),
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<SavedBasics>?> savedBasics({required String accessToken}) async {
     final request = http.Request('POST', savedEndpoint)
       ..followRedirects = false

@@ -46,6 +46,29 @@ Future<PlacesSearchError?> errorFor(MockClient client) async {
 }
 
 void main() {
+  test('saved hours: sends the IDs, reads Google\u2019s word and times, ignores places it did not ask for', () async {
+    late Map<String, dynamic> sent;
+    final service = serviceWith(MockClient((request) async {
+      sent = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response(
+        jsonEncode({
+          'hours': [
+            {'placeId': 'p1', 'openNow': true, 'priceLevel': r'$$', 'closesAt': '2026-12-02T06:00:00.000Z', 'closesLocal': '2026-12-01T22:00', 'hoursDate': '2026-12-01'},
+            {'placeId': 'p2', 'openNow': false},
+            {'placeId': 'p3', 'error': 'unavailable'},
+            {'placeId': 'not-asked', 'openNow': true},
+          ],
+        }),
+        200,
+      );
+    }));
+    final hours = (await service.savedHours(accessToken: 'fake-token', placeIds: ['p1', 'p2', 'p3']))!;
+    expect(sent, {'hours': ['p1', 'p2', 'p3']});
+    expect(hours.map((h) => h.placeId), ['p1', 'p2'], reason: 'a failed lookup is left out, to wait before asking again');
+    expect((hours[0].openNow, hours[0].priceLevel, hours[0].closesAt, hours[0].closesLocal), (true, r'$$', DateTime.utc(2026, 12, 2, 6), '2026-12-01T22:00'));
+    expect(hours[1].openNow, isFalse);
+  });
+
   test('saved basics: the type name and the first photo with its authors; an older server sends neither', () async {
     final service = serviceWith(MockClient((request) async => http.Response(
           jsonEncode({
