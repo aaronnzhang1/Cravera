@@ -279,13 +279,25 @@ const SENSITIVE = new Set(
  * Negatives and assurances. A note says only what the data says is there:
  * "comes without almonds", "has no peanuts", "is safe for" and anything
  * "-free" are claims no check on words can back, about ingredients no list
- * can enumerate. Removed even when a review uses the word, as most do.
+ * can enumerate. So is any wording of absence: "is missing shrimp" from a
+ * review about one order must not become a claim (adversarial round 8 on
+ * #63). Removed even when a review uses the word, as most do.
  */
 const NEGATIVE = new Set(
-  ("no not nor never none neither nothing without cannot free lack lacks lacking minus exclude excludes excluding avoid avoids avoiding " +
+  ("no not nor never none neither nothing without cannot free non sans zero minus except excepting instead " +
+    "lack lacks lacked lacking miss misses missed missing absent absence omit omits omitted omitting skip skips skipped skipping " +
+    "forgot forgotten forget forgets remove removes removed removing exclude excludes excluded excluding avoid avoids avoided avoiding " +
+    "substitute substitutes substituted substituting replace replaces replaced replacing swap swaps swapped swapping hold holds " +
+    "barely hardly rarely seldom scarcely " +
     "safe safely guarantee guarantees guaranteed certified suitable").split(" "),
 );
-const isNegative = (w: string) => NEGATIVE.has(w) || /n't$/.test(w);
+/** A negative: a listed word, an "n't" word, or a word ending in "less" ("meatless", "eggless"). */
+const isNegative = (w: string) => NEGATIVE.has(w) || /n't$/.test(w) || (w.length > 5 && /less$/.test(w));
+/** Running out and selling out: an absence said in two plain words. */
+const ABSENCE_PHRASE = /\b(?:out of|sold out|ran out|run out|runs out|running out|left out|leave out|leaves out|left off|taken off|came with none)\b/i;
+
+/** The longest word the card's lists can show (the app's own limit): a longer one can't be borrowed. */
+export const MAX_LISTED_WORD = 24;
 
 /** The guest's craving as words a "Why it suits you" may borrow (with their plurals undone). */
 export function guestWords(craving: string | null): Set<string> {
@@ -309,7 +321,7 @@ export function unconfirmed(craving: string | null, place: Set<string>, borrowed
   const present: string[] = [];
   for (const w of words(craving ?? "")) {
     const forms = lemmas(w);
-    if (w.length > 24 || !forms.some((f) => SENSITIVE.has(f))) continue;
+    if (w.length > MAX_LISTED_WORD || !forms.some((f) => SENSITIVE.has(f))) continue;
     (forms.some((f) => place.has(f)) ? present : missing).push(forms[0]);
   }
   const notMentioned = [...new Set([...missing, ...borrowed])];
@@ -362,7 +374,7 @@ export function groundNote(
   for (const sentence of note.split(/(?<=[.!?])\s+/)) {
     const own = new Set<string>();
     const lent = new Set<string>();
-    const ok = words(sentence).every((w) => {
+    const ok = !ABSENCE_PHRASE.test(sentence) && words(sentence).every((w) => {
       if (FIRST_PERSON.has(w) || isNegative(w)) return false;
       // The word as written, without a possessive, and without a plural:
       // "craving's" and "moods" are still craving words. Decided before the
@@ -377,8 +389,9 @@ export function groundNote(
         own.add(found);
         return true;
       }
-      // The guest's own word, which the place's data lacks.
-      if (!forms.some((f) => guest.has(f))) return false;
+      // The guest's own word, which the place's data lacks: only one the
+      // card can list (the app shows single words up to this length).
+      if (forms[0].length > MAX_LISTED_WORD || !forms.some((f) => guest.has(f))) return false;
       lent.add(forms[0]);
       return true;
     });

@@ -73,6 +73,8 @@ class PlaceDetails {
 
   static final _word = RegExp(r"^[\p{L}']{1,24}$", unicode: true);
 
+  /// A word is at most 24 letters (MAX_LISTED_WORD in take.ts: the server
+  /// keeps no note that borrowed a longer one, so none goes unlisted here).
   /// As many words as the server lists at most (MAX_LISTED in take.ts).
   static const _maxListed = 8;
 

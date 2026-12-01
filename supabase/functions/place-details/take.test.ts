@@ -347,6 +347,13 @@ test("why it suits you may use the guest's own words; the card says which ones G
   assert.equal(groundNote("You wanted ramen, and the rich broth comes with a huge terrace.", place, true, asked), null);
   // "What it is" never borrows: it describes the place in the place's words only
   assert.equal(groundNote("A romantic ramen spot with rich broth.", place, true), null);
+  // a word too long for the card's list can't be borrowed: it would show undisclosed (adversarial round 8 on #63)
+  const long = "Schokoladenkuchenspezialität";
+  assert.equal(groundNote(`You wanted ${long}, and reviewers mention the rich broth and cozy room.`, place, true, guestWords(`${long} and ramen`)), null);
+  assert.deepEqual(
+    groundNote("You wanted Schokoladenkuchen, and reviewers mention the rich broth and cozy room.", place, true, guestWords("Schokoladenkuchen and ramen"))?.borrowed,
+    ["schokoladenkuchen"],
+  );
   // the borrowed words alone are not enough: the note must still use the place's own
   assert.equal(groundNote("You wanted a romantic spot.", place, true, asked), null);
 });
@@ -385,6 +392,33 @@ test("the safety net: no note speaks about a sensitive topic or writes a negativ
   ]) {
     assert.equal(groundNote(claim, place, true, diet), null, claim);
   }
+  // absence said any other way, in words a review supplies (adversarial round 8 on #63:
+  // "The curry was missing shrimp in my order" must not become "The curry is missing shrimp")
+  const order = placeWords(rich({
+    reviews: [review("The curry was missing shrimp in my order. They forgot the egg, skipped the peanuts, ran out of crab, sold out of tofu, left out the cheese, removed the sesame and swapped butter for oil instead. A meatless, eggless, non dairy cozy ramen that hardly had fish.")],
+  }));
+  for (const claim of [
+    "The curry is missing shrimp.",
+    "The cozy ramen is missing shrimp.",
+    "They forgot the egg in the cozy ramen.",
+    "The cozy ramen skipped the peanuts.",
+    "The cozy ramen ran out of crab.",
+    "The cozy ramen sold out of tofu.",
+    "The cozy ramen left out the cheese.",
+    "They removed the sesame from the cozy ramen.",
+    "They swapped butter for oil in the cozy ramen.",
+    "The cozy ramen comes with oil instead of butter.",
+    "A meatless cozy ramen.",
+    "An eggless cozy ramen.",
+    "A non dairy cozy ramen.",
+    "The cozy ramen hardly had fish.",
+  ]) {
+    assert.equal(groundNote(claim, order, true), null, `what it is: ${claim}`);
+    assert.equal(groundNote(claim, order, true, diet), null, `why it suits you: ${claim}`);
+  }
+  // naming a dish the data names is still fine: it is the absence that is a claim
+  assert.equal(groundNote("The cozy ramen comes with shrimp and crab.", order, true)?.text, "The cozy ramen comes with shrimp and crab.");
+
   // a plain positive sentence in the place's words still passes, and the rest of a note survives
   assert.equal(groundNote("The rich broth is gluten friendly. Reviewers mention the cozy room and rich broth.", place, true, diet)?.text, "Reviewers mention the cozy room and rich broth.");
 });
