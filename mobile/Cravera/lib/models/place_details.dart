@@ -35,6 +35,14 @@ class PlaceDetails {
   /// Gemini. The card says it can't confirm them.
   final List<String> takeNotMentioned;
 
+  /// Sensitive words of the craving (diet, allergy, access…) that the place's
+  /// data does have. Neither Gemini nor the app says what that means: the
+  /// card points to the reviews.
+  final List<String> takeMentioned;
+
+  /// True when the craving had more such words than the lists carry.
+  final bool takeMore;
+
   /// True when any note of the take is Gemini's rather than the template.
   final bool takeIsAi;
 
@@ -55,6 +63,8 @@ class PlaceDetails {
     this.takeWhatItIs,
     this.takeWhy,
     this.takeNotMentioned = const [],
+    this.takeMentioned = const [],
+    this.takeMore = false,
     this.takeIsAi = false,
     this.why = const [],
   });
@@ -62,6 +72,19 @@ class PlaceDetails {
   static String? _text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
 
   static final _word = RegExp(r"^[\p{L}']{1,24}$", unicode: true);
+
+  /// As many words as the server lists at most (MAX_LISTED in take.ts).
+  static const _maxListed = 8;
+
+  /// Single words only (letters and an apostrophe): nothing else is ever a
+  /// craving word.
+  static List<String> _wordList(Object? v) => [
+        if (v is List)
+          for (final w in v)
+            if (w is String && _word.hasMatch(w)) w,
+      ].take(_maxListed).toList();
+
+  static bool _longer(Object? v) => v is List && v.whereType<String>().where(_word.hasMatch).length > _maxListed;
 
   static List<T> _list<T>(Object? v, T? Function(Map<String, dynamic>) read) => [
     if (v is List)
@@ -118,13 +141,12 @@ class PlaceDetails {
       takeWhatItIs: whatItIs,
       // "Why it suits you" never stands alone: it follows "What it is".
       takeWhy: take is Map<String, dynamic> && whatItIs != null ? _text(take['whyItSuitsYou']) : null,
-      // Single words only (letters and an apostrophe), at most four: nothing
-      // else is ever a craving word.
-      takeNotMentioned: [
-        if (take is Map<String, dynamic> && whatItIs != null && take['notMentioned'] is List)
-          for (final w in take['notMentioned'] as List)
-            if (w is String && _word.hasMatch(w)) w,
-      ].take(4).toList(),
+      takeNotMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['notMentioned']) : const [],
+      takeMentioned: take is Map<String, dynamic> && whatItIs != null ? _wordList(take['mentioned']) : const [],
+      // Also true when this app had to cut a list itself, so a cut is never silent.
+      takeMore: take is Map<String, dynamic> &&
+          whatItIs != null &&
+          (take['more'] == true || _longer(take['notMentioned']) || _longer(take['mentioned'])),
       takeIsAi: take is Map<String, dynamic> && take['source'] == 'ai',
       why: [
         for (final f in json['why'] is List ? json['why'] as List : const [])

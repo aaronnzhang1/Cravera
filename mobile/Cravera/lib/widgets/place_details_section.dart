@@ -110,14 +110,44 @@ class TakePanel extends StatelessWidget {
   /// Words the guest asked for that Google's data for this place doesn't
   /// have. The server's code picks them; the sentence is ours, not Gemini's.
   final List<String> notMentioned;
+
+  /// Sensitive words the guest asked about that the place's data does have.
+  /// The card points to the reviews; it never says what they mean.
+  final List<String> mentioned;
+
+  /// The guest asked about more such words than the lists carry.
+  final bool more;
   final bool isAi;
-  const TakePanel({super.key, required this.take, this.whatItIs, this.why, this.notMentioned = const [], required this.isAi});
+  const TakePanel({
+    super.key,
+    required this.take,
+    this.whatItIs,
+    this.why,
+    this.notMentioned = const [],
+    this.mentioned = const [],
+    this.more = false,
+    required this.isAi,
+  });
+
+  /// The server's findings in our own sentences (the same words the server
+  /// puts in `take.text` for an older app).
+  String get _unconfirmed {
+    final and = more ? ', and more' : '';
+    return [
+      if (notMentioned.isNotEmpty) "Google's data for this place doesn't mention: ${notMentioned.join(', ')}$and.",
+      if (mentioned.isNotEmpty)
+        "Google's data or reviews mention: ${mentioned.join(', ')}${notMentioned.isEmpty ? and : ''}. Read them before you decide.",
+      'Check with the restaurant if it matters.',
+    ].join(' ');
+  }
 
   TakePanel.of(PlaceDetails details, {super.key})
       : take = details.take!,
         whatItIs = details.takeWhatItIs,
         why = details.takeWhy,
         notMentioned = details.takeNotMentioned,
+        mentioned = details.takeMentioned,
+        more = details.takeMore,
         isAi = details.takeIsAi;
 
   /// One labelled note. The label is a heading for screen readers, read in
@@ -170,7 +200,7 @@ class TakePanel extends StatelessWidget {
                 const SizedBox(height: 10),
                 ..._note(text, 'Why it suits you', why!),
               ],
-              if (notMentioned.isNotEmpty) ...[
+              if (notMentioned.isNotEmpty || mentioned.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -182,7 +212,7 @@ class TakePanel extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        "Google's data for this place doesn't mention: ${notMentioned.join(', ')}. Check with the restaurant if it matters.",
+                        _unconfirmed,
                         style: text.bodyMedium?.copyWith(color: AppColors.textPrimary, height: 1.3),
                       ),
                     ),

@@ -628,14 +628,30 @@ void detailsTests() {
       expect(both.takeWhy, 'It has the broth you asked for.');
       expect(both.takeIsAi, isTrue);
       expect(both.takeNotMentioned, isEmpty);
+      expect(both.takeMentioned, isEmpty);
+      expect(both.takeMore, isFalse);
 
-      // What the server's code says it can't confirm: single words only, at most four.
+      // What the server's code says it can't confirm: single words only.
       final unsure = read({
         'text': 'A fictional noodle bar.',
         'whatItIs': 'A fictional noodle bar.',
-        'notMentioned': ['vegan', 'quiet', 'two words', 7, '', 'has1digit', "kids'", 'crème', 'x' * 25, 'patio', 'extra'],
+        'notMentioned': ['vegan', 'quiet', 'two words', 7, '', 'has1digit', "kids'", 'crème', 'x' * 25],
+        'mentioned': ['peanuts', '<b>', 'dog'],
       });
       expect(unsure.takeNotMentioned, ['vegan', 'quiet', "kids'", 'crème']);
+      expect(unsure.takeMentioned, ['peanuts', 'dog']);
+      expect(unsure.takeMore, isFalse);
+
+      // The server says a list was cut, or this app cuts one itself: never silently.
+      Map<String, dynamic> listed(Object? notMentioned, {Object? more}) =>
+          {'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': notMentioned, 'more': more};
+      expect(read(listed(['vegan'], more: true)).takeMore, isTrue);
+      expect(read(listed(['vegan'], more: 'yes')).takeMore, isFalse);
+      final nine = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+      expect(read(listed(nine)).takeNotMentioned, nine.take(8));
+      expect(read(listed(nine)).takeMore, isTrue);
+      expect(read({'text': 'A fictional noodle bar.', 'mentioned': ['vegan'], 'more': true}).takeMentioned, isEmpty);
+      expect(read({'text': 'A fictional noodle bar.', 'mentioned': ['vegan'], 'more': true}).takeMore, isFalse);
       // Without the notes it belongs to, the list is not shown.
       expect(read({'text': 'A fictional noodle bar.', 'notMentioned': ['vegan']}).takeNotMentioned, isEmpty);
       expect(read({'text': 'A fictional noodle bar.', 'whatItIs': 'A fictional noodle bar.', 'notMentioned': 'vegan'}).takeNotMentioned, isEmpty);
