@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Locale, PlatformDispatcher;
 
 /// Miles or kilometres, from the phone's region (maintainer, 2026-11-29:
@@ -61,3 +62,14 @@ String formatRadius(int meters, [DistanceUnit? unit]) {
 List<int> radiusChoices([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles
     ? const [0.5, 1, 2, 3, 5, 10].map((mi) => (mi * _metersPerMile).round()).toList()
     : const [1000, 2000, 5000, 10000];
+
+/// Straight-line distance in metres between two points (haversine), for
+/// sorting and labelling saved places; not a route.
+int metersBetween(double lat1, double lng1, double lat2, double lng2) {
+  const earth = 6371000.0;
+  double rad(double d) => d * math.pi / 180;
+  final dLat = rad(lat2 - lat1);
+  final dLng = rad(lng2 - lng1);
+  final a = math.pow(math.sin(dLat / 2), 2) + math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.pow(math.sin(dLng / 2), 2);
+  return (2 * earth * math.asin(math.min(1, math.sqrt(a)))).round();
+}
