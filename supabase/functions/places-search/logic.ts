@@ -19,6 +19,8 @@ import {
   MAX_REVIEW_SNIPPET,
   MAX_REVIEWS,
   MAX_SUMMARY,
+  NEED_FIELDS,
+  type NeedField,
   nameKey,
   understand,
   UNDERSTAND_TIMEOUT_MS,
@@ -50,6 +52,10 @@ export const FIELD_MASK = [
   "places.currentOpeningHours.periods",
   "places.utcOffsetMinutes",
   "places.timeZone",
+  // What a guest can need (TASK-012). The same price tier as the reviews and
+  // summaries above ("Text Search Enterprise + Atmosphere", checked against
+  // Google's field list on 2026-11-30), so the request costs what it did.
+  ...NEED_FIELDS.map((f) => `places.${f}`),
 ].join(",");
 
 export const DEFAULT_RADIUS_M = 5000;
@@ -187,7 +193,57 @@ export type RestaurantResult = {
   evidence?: { summary: string | null; reviews: string[] };
   /** Gemini's fit when the judge step ran and kept this place (TASK-006); a label only. */
   fit?: "strong" | "partial";
+  /**
+   * Google's own yes or no for each thing a guest can need (TASK-012); a
+   * field Google didn't send is absent. For the check only; removed before
+   * the answer is sent.
+   */
+  attributes?: Partial<Record<NeedField, boolean>>;
+  /**
+   * What the guest needed and what Google says about it for this place
+   * (TASK-012), in the server's words. Only when the intent has needs.
+   */
+  checked?: CheckedNeed[];
 };
+
+/** One need, checked against Google's field: its answer, and our wording of it. */
+export type CheckedNeed = { need: NeedField; state: "yes" | "no" | "unknown"; text: string };
+
+const NEED_LABELS: Record<NeedField, string> = {
+  takeout: "Takeout",
+  delivery: "Delivery",
+  dineIn: "Dine-in",
+  servesVegetarianFood: "Vegetarian options",
+  outdoorSeating: "Outdoor seating",
+  goodForGroups: "Good for groups",
+  servesBeer: "Beer",
+  servesWine: "Wine",
+};
+
+/**
+ * Each need of the intent against this place's own Google fields (TASK-012):
+ * true is "yes", false is "no", a field Google didn't send is "unknown".
+ * Nothing here comes from Gemini but which needs to look at, and those are
+ * names from a fixed list.
+ */
+export function checkNeeds(r: RestaurantResult, needs: NeedField[]): CheckedNeed[] {
+  return needs.map((need) => {
+    const value = r.attributes?.[need];
+    const state = value === true ? "yes" : value === false ? "no" : "unknown";
+    const said = state === "yes" ? "yes, per Google" : state === "no" ? "no, per Google" : "Google doesn't say";
+    return { need, state, text: `${NEED_LABELS[need]}: ${said}` };
+  });
+}
+
+/** How many of the needs Google confirms for this place. */
+function confirmed(r: RestaurantResult, needs: NeedField[]): number {
+  return needs.filter((n) => r.attributes?.[n] === true).length;
+}
+
+/** Whether Google says no to any of the needs for this place. */
+function denied(r: RestaurantResult, needs: NeedField[]): boolean {
+  return needs.some((n) => r.attributes?.[n] === false);
+}
 
 export type Env = {
   placesKey: string | undefined;
@@ -370,6 +426,8 @@ export function mapPlaces(data: unknown, input: SearchInput, now = Date.now(), c
       // For curation only (e.g. "seafood_restaurant"); not sent to the app.
       types: (p.types as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 12),
       evidence: evidenceOf(p),
+      // Google's own booleans only; anything else is "Google doesn't say".
+      attributes: Object.fromEntries(NEED_FIELDS.filter((f) => typeof p[f] === "boolean").map((f) => [f, p[f] as boolean])),
     });
   }
   return results;
@@ -800,16 +858,37 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     noNewPlaces = true;
   }
 
+  // Checked wants (TASK-012): a place Google says "no" for something the
+  // guest needs is not a match, whatever Gemini thinks of it. "Google doesn't
+  // say" never hides a place. When every open place here is a "no", they are
+  // shown as the closest places, not as matches (below).
+  const needs = intent.needs ?? [];
+  let needsDenied = false;
+  if (needs.length > 0 && results.some((r) => denied(r, needs))) {
+    const kept = results.filter((r) => !denied(r, needs));
+    if (kept.length > 0) results = kept;
+    else needsDenied = true;
+  }
+
   let judging = "skipped";
   let judged = false;
   let matched = true;
+  if (needsDenied) {
+    // As when nothing fits: the closest places, said as such; an app that
+    // can't say so gets Try again; with places already shown left out, the
+    // claim is "no new places".
+    matched = false;
+    judging = "needs-denied";
+    if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
+    if (seenSome()) results = [];
+  }
   // 3. Judge, only if Gemini understood the craving and there is time. It
   //    sees Places data (and Google's own summaries and review snippets)
   //    under refs we choose, and returns a fit and an order. It can hide a
   //    place ("none") or reorder, never add one; if it fails, code order stays.
   //    Refused by the day's Gemini ceiling (or the counter can't be checked):
   //    no Gemini call, and the search goes on as when the judge fails.
-  const mayJudge = gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS &&
+  const mayJudge = gemini && understood && !needsDenied && results.length > 0 && left() >= MIN_CURATE_MS &&
     (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
   if (gemini && mayJudge) {
     const candidates: Candidate[] = results.map((r, i) => ({
@@ -881,7 +960,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   else results = codeOrder(results, intent);
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
-  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "needs", needs.length, "results", results.length);
 
   // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
   // closer place was found but already shown, it's "no new places" instead.
@@ -892,7 +971,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   }
 
   // 4. Explain, from Places facts only.
-  results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  // The needs check is worded here, from Google's fields (TASK-012).
+  results = results.map((full) => {
+    const { types: _types, evidence: _evidence, attributes: _attributes, ...r } = full;
+    return {
+      ...r,
+      reasons: reasonsFor(r, intent.priceLevels),
+      ...(needs.length > 0 ? { checked: checkNeeds(full, needs) } : {}),
+    };
+  });
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
   // The server's clock, so the app can correct a slow phone clock for hours.
@@ -910,8 +997,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
 export function closestOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
   const type = intent.includedType;
   const hasType = (r: RestaurantResult) => (type && (r.types ?? []).includes(type) ? 0 : 1);
+  // A place Google says "no" for a need comes after one it doesn't (TASK-012).
+  const needs = intent.needs ?? [];
+  const no = (r: RestaurantResult) => (denied(r, needs) ? 1 : 0);
   return [...results].sort((a, b) =>
-    hasType(a) - hasType(b) || a.distanceMeters - b.distanceMeters || (b.rating ?? 0) - (a.rating ?? 0)
+    hasType(a) - hasType(b) || no(a) - no(b) || a.distanceMeters - b.distanceMeters || (b.rating ?? 0) - (a.rating ?? 0)
   );
 }
 
@@ -920,7 +1010,8 @@ export function closestOrder(results: RestaurantResult[], intent: Intent): Resta
  * each, the price asked for first (as [priceFirst]: a "cheap" craving whose
  * price filter was relaxed doesn't open on a pricier place), then the
  * nearest, then the best rated. When the guest asked for the best rated,
- * rating comes before distance. Gemini decides what fits; this decides the
+ * rating comes before distance. Before the price: the places where Google
+ * confirms more of what the guest needs (TASK-012). Gemini decides what fits; this decides the
  * order, the same for the same places every time.
  */
 export function fitOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
@@ -931,8 +1022,11 @@ export function fitOrder(results: RestaurantResult[], intent: Intent): Restauran
   // No rating sorts after any rating.
   const rating = (r: RestaurantResult) => r.rating ?? -1;
   const byRating = intent.sort === "rating";
+  // More of the guest's needs confirmed by Google first (TASK-012).
+  const needs = intent.needs ?? [];
   return [...results].sort((a, b) =>
     group(a) - group(b) ||
+    confirmed(b, needs) - confirmed(a, needs) ||
     price(a) - price(b) ||
     (byRating ? rating(b) - rating(a) : 0) ||
     a.distanceMeters - b.distanceMeters ||
@@ -944,9 +1038,11 @@ export function fitOrder(results: RestaurantResult[], intent: Intent): Restauran
 export function codeOrder(results: RestaurantResult[], intent: Intent): RestaurantResult[] {
   const ordered = priceFirst(results, intent.priceLevels, intent.distance === "near");
   const type = intent.includedType;
-  if (!type) return ordered;
-  const hasType = (r: RestaurantResult) => (r.types ?? []).includes(type) ? 0 : 1;
-  return [...ordered].sort((a, b) => hasType(a) - hasType(b));
+  const needs = intent.needs ?? [];
+  if (!type && needs.length === 0) return ordered;
+  const hasType = (r: RestaurantResult) => (type && !(r.types ?? []).includes(type) ? 1 : 0);
+  // Then the places where Google confirms more of what the guest needs (TASK-012).
+  return [...ordered].sort((a, b) => hasType(a) - hasType(b) || confirmed(b, needs) - confirmed(a, needs));
 }
 
 /**

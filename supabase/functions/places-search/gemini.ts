@@ -113,9 +113,35 @@ export type Intent = {
   // TASK-007, optional like the TASK-006 fields.
   /** "rating" when the guest asked for the best rated; otherwise nearest first. */
   sort?: "rating";
+  // TASK-012, optional like the others.
+  /** Things the guest needs that Google has a field for; checked in code. */
+  needs?: NeedField[];
 };
 
 /** The intent used when Gemini is unavailable: the raw text, no filters. */
+/**
+ * What a guest can need from a place that Google answers with a field of its
+ * own (TASK-012): the same attributes the card shows (place-details ATTRIBUTES).
+ * Gemini names needs from this list only; code checks each against Google.
+ */
+export const NEED_FIELDS = [
+  "takeout",
+  "delivery",
+  "dineIn",
+  "servesVegetarianFood",
+  "outdoorSeating",
+  "goodForGroups",
+  "servesBeer",
+  "servesWine",
+] as const;
+export type NeedField = (typeof NEED_FIELDS)[number];
+
+/** Needs from the fixed list only, each once, in the list's own order. */
+function needsOf(v: unknown): NeedField[] {
+  if (!Array.isArray(v)) return [];
+  return NEED_FIELDS.filter((n) => v.includes(n));
+}
+
 export function fallbackIntent(query: string): Intent {
   return { textQuery: query, includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] };
 }
@@ -189,6 +215,7 @@ export function validateIntent(raw: unknown): Intent | null {
   const reference = typeof r.reference === "string" ? phrases([r.reference], MAX_NAME)[0] : undefined;
   const excludeNames = nameKeys(r.excludeNames);
   const altQueries = altTexts(r.altQueries, textQuery);
+  const needs = needsOf(r.needs);
   return {
     textQuery,
     includedType,
@@ -202,6 +229,7 @@ export function validateIntent(raw: unknown): Intent | null {
     ...(excludeNames.length > 0 ? { excludeNames } : {}),
     ...(altQueries.length > 0 ? { altQueries } : {}),
     ...(r.sort === "rating" ? { sort: "rating" as const } : {}),
+    ...(needs.length > 0 ? { needs } : {}),
   };
 }
 
@@ -345,6 +373,7 @@ const INTENT_SCHEMA = {
     excludeNames: { type: "array", items: { type: "string" } },
     altQueries: { type: "array", items: { type: "string" } },
     sort: { type: "string", enum: ["rating"] },
+    needs: { type: "array", items: { type: "string", enum: [...NEED_FIELDS] } },
   },
   // The TASK-006 fields are optional, so Gemini writes less when they don't
   // apply (live, 2026-11-29: the longer answer timed out often).
@@ -366,15 +395,17 @@ Only when they apply (leave them out otherwise):
 - excludeNames: names of specific restaurants or chains the guest does NOT want, e.g. "like Dave's but not Dave's" gives ["Dave's Hot Chicken"]. Never a cuisine or a food (that goes in avoids).
 - altQueries: up to 2 other short Places search texts that would find the same kind of place, using the words restaurants use, e.g. for omakase: "omakase sushi counter", "chef's choice sushi"; leave out if textQuery already says it plainly.
 - sort: "rating" only when they ask for the best, top or highest rated places.
+- needs: only from these names, and only what the guest clearly asked the place to have: "takeout" (to go, to take home), "delivery", "dineIn" (to sit down and eat there), "servesVegetarianFood" (vegetarian options), "outdoorSeating" (a patio, to sit outside), "goodForGroups" (a group, a party), "servesBeer", "servesWine". Never guess one.
 Use what you know about food: omakase is a chef's-choice sushi meal, usually Japanese or sushi places and priced high; ramen is Japanese noodle soup; pho is Vietnamese. Set includedType when the dish clearly belongs to one cuisine.
 Examples (craving -> key fields):
 - "omakase" -> textQuery "omakase sushi", includedType "sushi_restaurant", dishes ["omakase"], altQueries ["omakase sushi counter", "chef's choice sushi"]
-- "something exactly like daves, nashville chicken and fries to take home" -> textQuery "nashville hot chicken", reference "Dave's Hot Chicken", dishes ["nashville hot chicken", "fries"], wants ["takeout"], altQueries ["hot chicken tenders"]
+- "something exactly like daves, nashville chicken and fries to take home" -> textQuery "nashville hot chicken", reference "Dave's Hot Chicken", dishes ["nashville hot chicken", "fries"], wants ["takeout"], needs ["takeout"], altQueries ["hot chicken tenders"]
 - "daves but not daves" (after a hot chicken search) -> keep the hot chicken textQuery, excludeNames ["Dave's Hot Chicken"]
 - "thai food" -> textQuery "thai restaurant", includedType "thai_restaurant"
 - "cheap late-night tacos" -> textQuery "tacos", includedType "mexican_restaurant", priceLevels [1,2], wants ["late-night"]
 - "quiet date spot, not too pricey" -> textQuery "romantic restaurant", priceLevels [1,2], wants ["quiet", "romantic"]
 - "best rated sushi" -> textQuery "sushi", includedType "sushi_restaurant", sort "rating"
+- "thai food with outdoor seating for a group" -> textQuery "thai restaurant", includedType "thai_restaurant", wants ["outdoor seating"], needs ["outdoorSeating", "goodForGroups"]
 If a previous intent is given, the craving refines it: keep what still applies and change only what the refinement asks for. Keep any landmark or neighborhood in the previous textQuery unless the refinement replaces it or drops it (e.g. "anywhere nearby is fine").
 Use the local hour to read phrases like "late-night" or "breakfast".`;
 

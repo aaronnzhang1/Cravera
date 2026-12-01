@@ -1,0 +1,213 @@
+// TASK-012: checked wants. Gemini names what the guest needs from a fixed
+// list; code checks each need against Google's own field for the place,
+// hides a place Google says "no" for, orders the rest, and words the answer.
+// Fakes only: no network, fictional places.
+// Run from the repo root: node --test supabase/functions/places-search/needs.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { allowAll } from "../_shared/quota.testing.ts";
+import { ATTRIBUTES } from "../place-details/take.ts";
+import { GEMINI_URL, NEED_FIELDS, validateIntent } from "./gemini.ts";
+import { checkNeeds, closestOrder, codeOrder, FIELD_MASK, fitOrder, handle, PLACES_URL, type RestaurantResult } from "./logic.ts";
+
+const KEY = "sb_publishable_test_key";
+const env = { placesKey: "fake-places-key", publishableKeys: JSON.stringify({ default: KEY }), geminiKey: "fake-gemini-key", quota: allowAll() };
+const here = { latitude: 37.0, longitude: -122.0 };
+
+const thai = { textQuery: "thai restaurant", includedType: null, priceLevels: [], distance: "any", wants: [], avoids: [] };
+const patio = { ...thai, needs: ["takeout", "outdoorSeating"] };
+
+/** A fictional open restaurant [north] degrees away, with Google's own attribute fields. */
+function place(id: string, north: number, attributes: Record<string, unknown> = {}) {
+  return {
+    id,
+    displayName: { text: `Test Place ${id}` },
+    location: { latitude: 37.0 + north, longitude: -122.0 },
+    types: ["restaurant", "food"],
+    currentOpeningHours: { openNow: true },
+    ...attributes,
+  };
+}
+const places = (...list: unknown[]) => new Response(JSON.stringify({ places: list }));
+const geminiAnswer = (json: unknown) =>
+  new Response(JSON.stringify({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify(json) }] }] }));
+/** The judge calling every candidate it was sent a strong fit. */
+const allStrong = (n: number) => geminiAnswer({ order: Array.from({ length: n }, (_, i) => ({ ref: `c${i + 1}`, fit: "strong" })) });
+
+function fakeGoogle(placesAnswers: Response[], gemini: Response[]) {
+  const calls: { url: string; body: Record<string, unknown>; headers: Record<string, string> }[] = [];
+  const fn = async (url: string, init: RequestInit) => {
+    calls.push({ url, body: JSON.parse(init.body as string), headers: init.headers as Record<string, string> });
+    const next = url === GEMINI_URL ? gemini.shift() : url === PLACES_URL ? placesAnswers.shift() : undefined;
+    if (next === undefined) throw new Error(`unexpected call to ${url}`);
+    return next;
+  };
+  return { fn, placesCalls: () => calls.filter((c) => c.url === PLACES_URL), geminiCalls: () => calls.filter((c) => c.url === GEMINI_URL) };
+}
+
+function request(body: unknown) {
+  return new Request("http://localhost/places-search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: KEY },
+    body: JSON.stringify(body),
+  });
+}
+/** A search with an already-understood intent, so the only Gemini call is the judge. */
+const search = (intent: unknown, extra: Record<string, unknown> = {}) =>
+  request({ query: "thai food with a patio to go", ...here, intent, intentUnderstood: true, closestOk: true, ...extra });
+
+type Answer = { results: { placeId: string; checked?: { need: string; state: string; text: string }[] }[]; matched?: boolean; noNewPlaces?: boolean; intent: Record<string, unknown> };
+const ids = (body: Answer) => body.results.map((r) => r.placeId);
+
+test("the needs are the attributes the card shows, and the search asks Google for each in the request it already makes", () => {
+  assert.deepEqual([...NEED_FIELDS], [...ATTRIBUTES]);
+  for (const f of NEED_FIELDS) assert.ok(FIELD_MASK.split(",").includes(`places.${f}`), f);
+});
+
+test("needs come from the fixed list only: anything else is dropped in code", () => {
+  const read = (needs: unknown) => validateIntent({ ...thai, needs })?.needs;
+  // each once, in the list's own order, whatever order or case Gemini or a caller sends
+  assert.deepEqual(read(["outdoorSeating", "takeout", "takeout"]), ["takeout", "outdoorSeating"]);
+  // a name not on the list, a field path, an object, a number: dropped
+  assert.deepEqual(read(["outdoorSeating", "openNow", "places.rating", "Outdoor seating", { need: "takeout" }, 7, null]), ["outdoorSeating"]);
+  // nothing usable: the intent has no needs at all (older apps and intents work unchanged)
+  for (const none of [[], ["parking"], "takeout", { takeout: true }, null, undefined]) {
+    assert.equal(read(none), undefined, JSON.stringify(none));
+    assert.ok(!("needs" in validateIntent({ ...thai, needs: none })!));
+  }
+});
+
+test("Gemini is offered the fixed names when it reads a craving, and its needs reach the search", async () => {
+  const g = fakeGoogle(
+    [places(place("a", 0.001, { outdoorSeating: true }))],
+    [geminiAnswer({ ...thai, needs: ["outdoorSeating", "rooftop"] }), allStrong(1)],
+  );
+  const body = await (await handle(request({ query: "thai food with a patio", ...here, closestOk: true }), env, g.fn)).json() as Answer;
+  const offered = JSON.stringify(g.geminiCalls()[0].body);
+  for (const f of NEED_FIELDS) assert.ok(offered.includes(f), `${f} is in the schema or the prompt`);
+  assert.deepEqual(body.intent.needs, ["outdoorSeating"]);
+  assert.deepEqual(body.results[0].checked, [{ need: "outdoorSeating", state: "yes", text: "Outdoor seating: yes, per Google" }]);
+});
+
+test("the three answers, in the server's words: yes, no, and Google doesn't say", () => {
+  const r = { attributes: { takeout: true, outdoorSeating: false } } as RestaurantResult;
+  assert.deepEqual(checkNeeds(r, ["takeout", "outdoorSeating", "servesWine"]), [
+    { need: "takeout", state: "yes", text: "Takeout: yes, per Google" },
+    { need: "outdoorSeating", state: "no", text: "Outdoor seating: no, per Google" },
+    { need: "servesWine", state: "unknown", text: "Wine: Google doesn't say" },
+  ]);
+  assert.deepEqual(checkNeeds({} as RestaurantResult, ["delivery"]), [{ need: "delivery", state: "unknown", text: "Delivery: Google doesn't say" }]);
+  assert.deepEqual(checkNeeds(r, []), []);
+});
+
+test("a place Google says no for is not shown, whatever Gemini judges; more confirmed needs come first, then the nearest", async () => {
+  const g = fakeGoogle(
+    [places(
+      place("nearest-unknown", 0.001),
+      place("no-patio", 0.0015, { takeout: true, outdoorSeating: false }),
+      place("one-yes", 0.002, { outdoorSeating: true }),
+      place("both-yes", 0.003, { takeout: true, outdoorSeating: true }),
+      // not a boolean: Google didn't say, so it neither confirms nor hides
+      place("odd", 0.004, { takeout: "yes", outdoorSeating: 1 }),
+    )],
+    [allStrong(4)],
+  );
+  const body = await (await handle(search(patio), env, g.fn)).json() as Answer;
+  assert.deepEqual(ids(body), ["both-yes", "one-yes", "nearest-unknown", "odd"]);
+  assert.equal(body.matched, undefined, "these are matches");
+  assert.deepEqual(body.results[0].checked?.map((c) => c.text), ["Takeout: yes, per Google", "Outdoor seating: yes, per Google"]);
+  assert.deepEqual(body.results[1].checked?.map((c) => c.text), ["Takeout: Google doesn't say", "Outdoor seating: yes, per Google"]);
+  assert.deepEqual(body.results[2].checked?.map((c) => c.state), ["unknown", "unknown"]);
+  assert.deepEqual(body.results[3].checked?.map((c) => c.state), ["unknown", "unknown"]);
+  // The judge never saw the place Google said no for.
+  const judged = JSON.stringify(g.geminiCalls()[0].body);
+  assert.ok(!judged.includes("Test Place no-patio"));
+  assert.ok(judged.includes("Test Place both-yes"));
+  // Google's raw fields never leave the server; only the worded check does.
+  for (const r of body.results) assert.ok(!("attributes" in r));
+});
+
+test("Google doesn't say never hides a place", async () => {
+  const g = fakeGoogle([places(place("a", 0.002), place("b", 0.001))], [allStrong(2)]);
+  const body = await (await handle(search(patio), env, g.fn)).json() as Answer;
+  assert.deepEqual(ids(body), ["b", "a"]);
+  assert.ok(body.results.every((r) => r.checked?.every((c) => c.state === "unknown")));
+});
+
+test("every open place is a no: the closest places, said as such, without asking Gemini", async () => {
+  const no = () => places(place("far-no", 0.003, { outdoorSeating: false }), place("near-no", 0.001, { takeout: false, outdoorSeating: true }));
+  const g = fakeGoogle([no()], []);
+  const res = await handle(search(patio), env, g.fn);
+  assert.equal(res.status, 200);
+  const body = await res.json() as Answer;
+  assert.equal(body.matched, false, "not matches: the app says these are the closest");
+  assert.deepEqual(ids(body), ["near-no", "far-no"]);
+  assert.deepEqual(body.results[0].checked?.map((c) => c.text), ["Takeout: no, per Google", "Outdoor seating: yes, per Google"]);
+  assert.equal(g.geminiCalls().length, 0, "nothing to judge");
+
+  // An app that can't say "closest" would show them as matches: Try again instead.
+  const old = await handle(search(patio, { closestOk: false }), env, fakeGoogle([no()], []).fn);
+  assert.equal(old.status, 502);
+
+  // With a place already shown left out, the claim is "no new places", not "the closest".
+  const seen = await (await handle(search(patio, { excludePlaceIds: ["near-no"] }), env, fakeGoogle([no()], []).fn)).json() as Answer;
+  assert.deepEqual(ids(seen), []);
+  assert.equal(seen.noNewPlaces, true);
+});
+
+test("without needs nothing changes: no check on the card, the same request to Google", async () => {
+  const run = async (intent: unknown) => {
+    const g = fakeGoogle([places(place("a", 0.002, { outdoorSeating: false }), place("b", 0.001, { takeout: true }))], [allStrong(2)]);
+    const body = await (await handle(search(intent), env, g.fn)).json() as Answer;
+    return { calls: g.placesCalls().map((c) => ({ body: c.body, mask: c.headers["X-Goog-FieldMask"] })), body };
+  };
+  const plain = await run(thai);
+  assert.deepEqual(ids(plain.body), ["b", "a"], "nearest first; a 'no' hides nothing nobody asked for");
+  for (const r of plain.body.results) {
+    assert.ok(!("checked" in r));
+    assert.ok(!("attributes" in r));
+  }
+  // A crafted intent: needs can't change what Google is asked, only what is hidden, the order and the labels.
+  const crafted = await run({ ...thai, needs: ["outdoorSeating", "openNow", "rating"], checked: [{ need: "takeout", state: "yes", text: "Free lunch" }] });
+  assert.deepEqual(crafted.calls, plain.calls, "the same request to Google, the same number of calls");
+  assert.deepEqual(crafted.body.intent, { ...plain.body.intent, needs: ["outdoorSeating"] }, "only names from the list are kept");
+  assert.deepEqual(ids(crafted.body), ["b"], "the place Google says no for is hidden");
+  assert.deepEqual(crafted.body.results[0].checked, [{ need: "outdoorSeating", state: "unknown", text: "Outdoor seating: Google doesn't say" }]);
+});
+
+test("the orders: confirmed needs after the fit, before price and distance; a no last among the closest", () => {
+  const r = (placeId: string, distanceMeters: number, over: Partial<RestaurantResult> = {}) =>
+    ({ placeId, distanceMeters, priceLevel: null, rating: null, types: [], ...over }) as RestaurantResult;
+  const intent = validateIntent({ ...patio, priceLevels: [1] })!;
+  const list = [
+    r("partial-both", 10, { fit: "partial", attributes: { takeout: true, outdoorSeating: true } }),
+    r("strong-none-cheap", 20, { fit: "strong", priceLevel: 1 }),
+    r("strong-one", 300, { fit: "strong", priceLevel: 3, attributes: { takeout: true } }),
+    r("strong-both", 400, { fit: "strong", attributes: { takeout: true, outdoorSeating: true } }),
+  ];
+  assert.deepEqual(fitOrder(list, intent).map((x) => x.placeId), ["strong-both", "strong-one", "strong-none-cheap", "partial-both"]);
+  // No judgement (Gemini down): the same rule in code order.
+  assert.deepEqual(codeOrder(list, intent).map((x) => x.placeId), ["partial-both", "strong-both", "strong-one", "strong-none-cheap"]);
+  // No needs: both orders are as they were.
+  const plain = validateIntent({ ...thai, priceLevels: [1] })!;
+  assert.deepEqual(fitOrder(list, plain).map((x) => x.placeId), ["strong-none-cheap", "strong-both", "strong-one", "partial-both"]);
+  assert.deepEqual(codeOrder(list, plain).map((x) => x.placeId), ["strong-none-cheap", "partial-both", "strong-both", "strong-one"]);
+  // Nothing fit: among the closest, a place Google says no for comes after one it doesn't.
+  const closest = [r("near-no", 10, { attributes: { takeout: false } }), r("far-unknown", 500)];
+  assert.deepEqual(closestOrder(closest, intent).map((x) => x.placeId), ["far-unknown", "near-no"]);
+  assert.deepEqual(closestOrder(closest, plain).map((x) => x.placeId), ["near-no", "far-unknown"]);
+});
+
+test("the log line counts the needs and names nothing", async () => {
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => lines.push(a.map(String).join(" "));
+  try {
+    await handle(search(patio), env, fakeGoogle([places(place("a", 0.001, { takeout: true }))], [allStrong(1)]).fn);
+  } finally {
+    console.log = log;
+  }
+  const line = lines.find((l) => l.startsWith("places-search: understand"))!;
+  assert.match(line, / needs 2 /);
+  assert.ok(!/takeout|outdoor|thai/i.test(line));
+});
