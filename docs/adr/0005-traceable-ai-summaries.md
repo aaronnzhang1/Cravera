@@ -13,11 +13,17 @@ The card has two AI parts, kept visibly apart.
 
 **1. Checked facts ("Why this pick").** Gemini returns only references to Places field names from a fixed list (for example `takeout`, `rating`, `priceLevel`). The Edge Function checks each in code: an attribute counts only if Places reports it `true`, a rating only if present, a price only if the guest asked for a price range and it lies inside it (with no requested range, price is never a reason); anything else is ignored. The words come only from the server's template for that field ("Offers takeout", "Rated 4.6 on Google"). Reviews are never reasons (a review can say the opposite of what the guest wants); Gemini may only order the reviews section. If Gemini fails or nothing survives, the Places-only reasons show (Budget-friendly only when the guest asked for a price range and the price is inside it).
 
-**2. Cravera's take.** Gemini writes a short note in Cravera's voice (at most 3 sentences, 280 characters) on how the place fits the craving and what it thinks of it, given only the craving and that place's Places fields and reviews. Guardrails, in code:
+**2. Cravera's take.** Gemini writes two short notes in Cravera's voice, each at most 3 sentences and 280 characters, given only the craving and that place's Places fields and reviews (changed in TASK-008, 2026-11-30; before it, one note of that size):
 
-- The note is labelled as Cravera's AI take on Google data and reviews, and always shows next to the checked facts and Google's own content, never in place of them.
-- It is dropped if it contains any digit or number word, any currency sign or price word (for example dollar, bucks, cents, price), a link, or anything about opening hours or being open. Quantities (rating, price, distance) appear only in the server's wording of checked fields, never in Gemini's prose; open-now comes only from the search, in code.
-- If Gemini fails, times out or the note is dropped, the server builds the take from a template in the same voice, under the same rules (no numbers, prices or hours), from checked fields only ("For your cozy ramen craving, this ramen spot looks like a good fit, and you can eat in."). Quantities and open-now stay in the card's own fact rows.
+- **What it is:** the kind of place, what it is known for and how it feels.
+- **Why it suits you:** how the place answers the craving, in the craving's own words. Only when a craving was sent (a place opened from Saved has none), and Gemini is told to leave it empty when the data doesn't show a fit.
+
+Guardrails, in code:
+
+- The notes are labelled as Cravera's AI take on Google data and reviews, and always show next to the checked facts and Google's own content, never in place of them.
+- A note is dropped if it contains any digit or number word, any currency sign or price word (for example dollar, bucks, cents, price), a link, or anything about opening hours or being open. Quantities (rating, price, distance) appear only in the server's wording of checked fields, never in Gemini's prose; open-now comes only from the search, in code.
+- A note is dropped unless Gemini backs it with evidence the server can find: a passage copied word for word from Google's description, review summary or a review of that place (at least 12 characters and two words). For "Why it suits you" an attribute Places reports `true` also counts. The evidence is never shown. So a place Google says nothing about gets no AI "What it is". A passage shows the note was written from this place's data; it does not prove the note says the same thing (the residual risk below).
+- Each note stands on its own. If Gemini fails or times out, or "What it is" is dropped, the server writes "What it is" from a template in the same voice, under the same rules (no numbers, prices or hours), from checked fields only, with no claim that the place fits the craving ("Here's a ramen restaurant where you can eat in. Have a look at what Google and its reviewers say below."). A dropped "Why it suits you" is left out: the template never judges a fit. Quantities and open-now stay in the card's own fact rows.
 
 Everything else on the card (name, photos, address, price, hours, distance, attributes, Google's summaries, reviews) comes straight from Places.
 
@@ -30,7 +36,7 @@ Cost and data rules (maintainer, 2026-11-27):
 
 ## Residual risk (accepted by the maintainer, 2026-11-27)
 
-The take's wording can still misdescribe something the checks can't catch (a dish, the atmosphere, a review's tone). Mitigations: it may only use the place's own Google data and reviews, it is labelled as an AI take, it sits beside the checked facts and the full reviews, and it can't state numbers, prices or hours at all.
+The take's wording can still misdescribe something the checks can't catch (a dish, the atmosphere, a review's tone). Mitigations: it may only use the place's own Google data and reviews, it is labelled as an AI take, it sits beside the checked facts and the full reviews, and it can't state numbers, prices or hours at all. Since TASK-008 the take is two notes instead of one, so there is up to twice the AI text; each note needs a passage from Google's own text behind it, which ties it to this place's data but not to the truth of each sentence (not yet read by the maintainer: the change was built under his "auto approval" of 2026-11-30).
 
 ## Alternatives
 

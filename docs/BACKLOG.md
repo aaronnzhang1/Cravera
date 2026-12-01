@@ -29,7 +29,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 - **Search anywhere.** "smashburgers in LA" from San Francisco finds nothing: the search is a hard box around the location chip (`logic.ts`, `locationRestriction`) and the intent prompt drops a named city (`gemini.ts`). The maintainer wants to browse places in another area from home. Checked live: plain "smashburgers" returns 20 places in San Francisco, so only the named area fails.
 - **Deeper understanding.** The maintainer wants Cravera to read a craving "like a waiter" (what was meant, not only what was said), beyond simple prompts, and to browse several places, including ones seen on TikTok. Cravera has no TikTok data and restaurant facts stay Google's, so "seen on TikTok" can only mean searching a place by name.
-- **Cravera's take is too generic** (TASK-008). Both picks seen in the app on 2026-11-29 showed the template sentence ("Here's a … restaurant where you can eat in…"), which is the fallback when the AI take fails or is rejected: find out why first (function logs). Wanted: an answer to the craving, for example that reviewers mention the mango sticky rice asked for, still only from that place's Google data (ADR 0005).
+- **Cravera's take is too generic** (TASK-008, built on `feat/task-008-take-advisor`; on 2026-11-30 the cards seen in the app carried Gemini's take, not the template). Both picks seen in the app on 2026-11-29 showed the template sentence ("Here's a … restaurant where you can eat in…"), which is the fallback when the AI take fails or is rejected: find out why first (function logs). Wanted: an answer to the craving, for example that reviewers mention the mango sticky rice asked for, still only from that place's Google data (ADR 0005).
 
 ## Data integrity
 
@@ -39,7 +39,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## App and UI (TASK-UI-5 part 2; each item's PR or reason is in [the plan](plans/v0.4-execution.md), step 3)
 
-- The card body can wait ~9 s on Cravera's take: show the details first. Deferred to TASK-008: both arrive in one server answer, so it needs a server change.
+- The card body can wait ~9 s on Cravera's take: show the details first. Both arrive in one server answer, so it needs a second request per card (or a cache): a cost decision for the maintainer. Not done in TASK-008, whose two notes may make the wait a little longer (watch it in the live check).
 - Very fast tab taps can make a page jump sides as it leaves (#22, round 4).
 - Keyboard: Tab forward does not scroll a page up to a link that is above the view (Flutter reveals downward on Tab, upward on Shift+Tab), so focus can land out of sight on the scrolled card (#57).
 - Place suggestions (#61, adversarial round 13): going back to words already asked for in the same opening of the sheet sends Google the same request again (one more of the sheet's twelve). Fix: remember answers by words for the life of the session token. Bounded by the sheet's cap and the daily ceiling, so not built yet.
