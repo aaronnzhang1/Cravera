@@ -475,6 +475,13 @@ class _SavedControlsState extends State<_SavedControls> with AutomaticKeepAliveC
     if (replace) {
       await _run(() => widget.hub.setNote(placeId, _note.text, expected: conflict));
     } else {
+      // A newer note arrived while the dialog was open: keep the draft, and
+      // the line above the field now shows that note, to choose again.
+      final latest = _conflict;
+      if (latest == null || latest.rowId != conflict.rowId || latest.revision != conflict.revision) {
+        setState(() => _message = 'That note changed again. Check it above, then save.');
+        return;
+      }
       setState(() {
         _note.text = stored;
         _noteBase = conflict;

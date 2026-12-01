@@ -340,6 +340,18 @@ void main() {
     await _settle(tester);
     expect(find.text('Replace the note saved elsewhere?'), findsOneWidget);
     expect(store.rows.single.note, 'From the other phone');
+
+    // A third note arrives while the dialog is open: Keep that note doesn't
+    // bring back the one the dialog showed; the draft stays, with the newest.
+    store.rows[0] = store.rows[0].copyWith(note: 'Third note', revision: 3);
+    await session.saved.load();
+    await _settle(tester);
+    await tester.tap(find.text('Keep that note'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, 'My draft'), findsOneWidget);
+    expect(find.textContaining('changed on another device to: “Third note”'), findsOneWidget);
+    expect(find.text('That note changed again. Check it above, then save.'), findsOneWidget);
+    expect(store.rows.single.note, 'Third note');
   });
 
   testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
