@@ -255,9 +255,12 @@ export function ground(note: string, place: Set<string>, hasCraving: boolean): s
     const ok = words(sentence).every((w) => {
       // Decided before the place's words: a review that says "suits any mood"
       // must not lend those words to a note for a guest who sent no craving.
-      if (CRAVING_WORDS.has(w)) return hasCraving;
-      if (NEUTRAL.has(w)) return true;
-      const found = lemmas(w).find((l) => place.has(l));
+      // The word as written, without a possessive, and without a plural:
+      // "craving's" and "moods" are still craving words.
+      const forms = lemmas(w);
+      if (CRAVING_WORDS.has(w) || forms.some((f) => CRAVING_WORDS.has(f))) return hasCraving;
+      if (NEUTRAL.has(w) || NEUTRAL.has(forms[0])) return true;
+      const found = forms.find((l) => place.has(l));
       if (found === undefined) return false;
       own.add(found);
       return true;

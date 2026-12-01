@@ -250,6 +250,11 @@ test("grounding: a note may name only what this place's own data names (adversar
   const moody = placeWords(rich({ reviews: [review("The cozy ramen spot can suit a quiet mood, whatever you crave or want.")] }));
   assert.equal(ground("This cozy ramen spot will suit the mood you are in. The broth is rich.", moody, false), "The broth is rich.");
   assert.equal(ground("Cozy ramen for whatever you crave.", moody, false), null);
+  // a possessive or a plural is the same word (adversarial round 5 on #63)
+  const craved = placeWords(rich({ reviews: [review("This spicy ramen satisfies a craving, whatever your moods.")] }));
+  assert.equal(ground("A craving's perfect match is this spicy ramen. The broth is rich.", craved, false), "The broth is rich.");
+  assert.equal(ground("Spicy ramen for your moods.", craved, false), null);
+  assert.equal(ground("Reviewers' pick is the spicy ramen.", craved, false), "Reviewers' pick is the spicy ramen.", "a possessive plain word is still plain");
   assert.equal(ground("This cozy ramen spot will suit the mood you are in.", moody, true), "This cozy ramen spot will suit the mood you are in.");
 
   // a place Google says nothing about has only its type and attributes
