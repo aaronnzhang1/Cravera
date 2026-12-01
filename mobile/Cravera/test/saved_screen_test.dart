@@ -574,8 +574,8 @@ void main() {
     await _settle(tester);
     expect(find.text('private note'), findsNothing, reason: "A's search words are gone");
     expect(find.byTooltip('Search your saved places'), findsOneWidget, reason: 'search is closed');
-    final rows = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Mark '));
-    expect(rows, findsNWidgets(2), reason: "B's list is not filtered by A's words");
+    expect(find.text('Fictional Taqueria'), findsOneWidget, reason: "B's list is not filtered by A's words, and B's names load");
+    expect(find.text('Test Noodle House'), findsOneWidget);
   });
 
   testWidgets('Mark as been finishing after Saved was left says nothing on the next screen (TASK-011 PR 2)', (tester) async {

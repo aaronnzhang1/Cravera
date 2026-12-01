@@ -94,6 +94,17 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     final session = AppSessionScope.of(context);
     final hub = session.saved;
     final text = Theme.of(context).textTheme;
+    // Another account: nothing typed or chosen for the previous one stays
+    // (search words can be a note or an address), and its place names are
+    // asked for (once its list has loaded, below).
+    if (_filtersGeneration != hub.generation) {
+      if (_filtersGeneration != null) _asked = false;
+      _filtersGeneration = hub.generation;
+      _search.clear();
+      _searching = false;
+      _city = null;
+      _showMap = false;
+    }
     // The list may finish loading after this screen opened.
     if (!_asked && hub.status == SavedLoadStatus.loaded && hub.items.isNotEmpty) {
       _asked = true;
@@ -101,15 +112,6 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     }
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final bottom = 24 + safeBottom;
-    // Another account: nothing typed or chosen for the previous one stays
-    // (search words can be a note or an address).
-    if (_filtersGeneration != hub.generation) {
-      _filtersGeneration = hub.generation;
-      _search.clear();
-      _searching = false;
-      _city = null;
-      _showMap = false;
-    }
 
     if (!session.isSignedIn) {
       return ListView(
