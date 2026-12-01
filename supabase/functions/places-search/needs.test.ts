@@ -232,6 +232,29 @@ test("the first search finds nothing and the extra search only places Google say
   assert.equal(first.geminiCalls().length, 0);
 });
 
+test("every place a no, and the judge rejects the extra search's places: they are not 'the closest' (adversarial round 4 on #64)", async () => {
+  const thin = { ...patio, altQueries: ["thai patio dining"] };
+  const none = (n: number) => geminiAnswer({ order: Array.from({ length: n }, (_, i) => ({ ref: `c${i + 1}`, fit: "none" })) });
+  const extraNo = () => places(place("extra-no", 0.001, { outdoorSeating: false }), place("extra-no-too", 0.002, { takeout: false }));
+  // Nothing from the first search: nothing is shown, and nothing is claimed about the area.
+  const empty = await handle(search(thin), env, fakeGoogle([places(), extraNo()], [none(2)]).fn);
+  assert.equal(empty.status, 200);
+  const body = await empty.json() as Answer;
+  assert.deepEqual(ids(body), []);
+  assert.equal(body.matched, undefined);
+  assert.equal(body.noNewPlaces, undefined);
+  // A first-search place Google says no for stays the closest; the rejected extra ones go.
+  const firstNo = () => places(place("first-no", 0.003, { outdoorSeating: false }));
+  const mixed = await (await handle(search(thin), env, fakeGoogle([firstNo(), extraNo()], [none(3)]).fn)).json() as Answer;
+  assert.deepEqual([ids(mixed), mixed.matched], [["first-no"], false]);
+  // The same places with the judge unavailable: both searches worked, so the first search's place is the
+  // closest (as with no extra search at all); the extra search's places, unjudged, are never shown.
+  const down = await handle(search(thin), env, fakeGoogle([firstNo(), extraNo()], [new Response("", { status: 500 })]).fn);
+  assert.equal(down.status, 200);
+  const downBody = await down.json() as Answer;
+  assert.deepEqual([ids(downBody), downBody.matched], [["first-no"], false]);
+});
+
 test("a want that repeats a checked need stays out of the judge, for a fresh craving and a reused intent (adversarial round 3 on #64)", async () => {
   const wants = ["outdoor seating", "quiet", "to go", "Take-out", "a patio"];
   const judgedIntent = (g: ReturnType<typeof fakeGoogle>) => JSON.parse(String(g.geminiCalls().at(-1)!.body.input)).intent;
