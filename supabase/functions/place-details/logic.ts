@@ -129,12 +129,11 @@ export function webUrl(value: unknown): string | null {
   }
 }
 
-export function mapDetails(data: unknown, placeId: string): Details {
-  const d = (data ?? {}) as Record<string, unknown>;
-
+/** Google's `photos`, at most [max], each with a valid name and its authors. */
+export function mapPhotos(raw: unknown, max: number): DetailPhoto[] {
   const photos: DetailPhoto[] = [];
-  for (const p of Array.isArray(d.photos) ? d.photos : []) {
-    if (photos.length >= MAX_PHOTOS) break;
+  for (const p of Array.isArray(raw) ? raw : []) {
+    if (photos.length >= max) break;
     const name = (p as { name?: unknown })?.name;
     if (typeof name !== "string" || !PHOTO_NAME.test(name)) continue;
     // Google requires crediting the photo's authors; a photo without one isn't shown.
@@ -142,6 +141,13 @@ export function mapDetails(data: unknown, placeId: string): Details {
     if (authors.length === 0) continue;
     photos.push({ name, authors, mapsUri: httpsUrl((p as { googleMapsUri?: unknown }).googleMapsUri, GOOGLE_HOSTS) });
   }
+  return photos;
+}
+
+export function mapDetails(data: unknown, placeId: string): Details {
+  const d = (data ?? {}) as Record<string, unknown>;
+
+  const photos = mapPhotos(d.photos, MAX_PHOTOS);
 
   const reviews: DetailReview[] = [];
   for (const r of Array.isArray(d.reviews) ? d.reviews : []) {

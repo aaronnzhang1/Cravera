@@ -6,16 +6,18 @@
 // token, so RLS decides which places are looked up, and only signed-in people
 // with saved places can spend Places quota. One Place Details request per
 // place with a small field mask (Google's Pro tier: name, address, location,
-// address parts), at most 50, within a deadline shorter than the app's
+// address parts, the type's display name, and photo references, which are in
+// the free "IDs Only" tier, so the request stays Pro), at most 50, within a deadline shorter than the app's
 // timeout; full details load only when a place is tapped (place-details).
 
 import { parsePublishableKeys } from "../places-search/logic.ts";
-import { cleanText, PLACE_ID } from "../place-details/logic.ts";
+import { cleanText, type DetailPhoto, mapPhotos, PLACE_ID } from "../place-details/logic.ts";
 import { bearer } from "../delete-account/logic.ts";
 import { enforce, type Quota } from "../_shared/quota.ts";
 
 export const MAX_PLACES = 50;
-export const FIELD_MASK = "id,displayName,formattedAddress,location,addressComponents";
+// No hours or price level: either would make every lookup Enterprise (TASK-011 PR 2's plan).
+export const FIELD_MASK = "id,displayName,formattedAddress,location,addressComponents,primaryTypeDisplayName,photos";
 const UPSTREAM_TIMEOUT_MS = 8000;
 /** The whole answer, under the app's 15 s timeout: unfinished places come back unavailable. */
 export const DEADLINE_MS = 10_000;
@@ -32,7 +34,18 @@ export type Env = {
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export type Basics =
-  | { placeId: string; name: string; address: string | null; city: string | null; latitude: number | null; longitude: number | null }
+  | {
+    placeId: string;
+    name: string;
+    address: string | null;
+    city: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    /** Google's display name of the place's main type, e.g. "Thai Restaurant". */
+    cuisine: string | null;
+    /** The first photo with its authors (the image itself comes from place-photo). */
+    photo: DetailPhoto | null;
+  }
   | { placeId: string; error: "not_found" | "unavailable" };
 
 function json(status: number, body: unknown): Response {
@@ -64,6 +77,8 @@ export function mapBasics(data: unknown, placeId: string): Basics {
     city: cityOf(d.addressComponents),
     latitude: lat !== null && lng !== null ? lat : null,
     longitude: lat !== null && lng !== null ? lng : null,
+    cuisine: cleanText((d.primaryTypeDisplayName as { text?: unknown })?.text, 60),
+    photo: mapPhotos(d.photos, 1)[0] ?? null,
   };
 }
 

@@ -68,7 +68,7 @@ test("reads only the caller's own rows with their token; IDs in the body are ign
     assert.ok(!c.url.includes("fake-places-key"));
   }
   const { places } = await res.json();
-  assert.deepEqual(places[0], { placeId: "a", name: "Test Place a", address: "1 Fictional St, Testville", city: "Testville", latitude: 10, longitude: 20 });
+  assert.deepEqual(places[0], { placeId: "a", name: "Test Place a", address: "1 Fictional St, Testville", city: "Testville", latitude: 10, longitude: 20, cuisine: null, photo: null });
   assert.deepEqual(places[1], { placeId: "gone", error: "not_found" });
   assert.deepEqual(places[2], { placeId: "down", error: "unavailable" });
 });
@@ -95,8 +95,33 @@ test("a deadline returns the finished places; stalled ones come back unavailable
   assert.deepEqual(places[1], { placeId: "stuck", error: "unavailable" });
 });
 
-test("the field mask stays basic: no ratings, photos, reviews or hours", () => {
-  for (const f of ["rating", "photos", "reviews", "regularOpeningHours", "priceLevel"]) assert.ok(!FIELD_MASK.includes(f), f);
+test("the field mask stays in the Pro tier: photo references and the type's name, no ratings, reviews, hours or price", () => {
+  const fields = FIELD_MASK.split(",");
+  for (const f of ["photos", "primaryTypeDisplayName"]) assert.ok(fields.includes(f), f);
+  // Each of these is Enterprise (or above) and would raise the price of every lookup.
+  for (const f of ["rating", "userRatingCount", "reviews", "regularOpeningHours", "currentOpeningHours", "priceLevel", "websiteUri"]) {
+    assert.ok(!fields.includes(f), f);
+  }
+});
+
+test("mapping: the type's display name and the first photo that credits its authors", () => {
+  const photo = (name: string, authors: unknown[]) => ({ name, authorAttributions: authors, googleMapsUri: "https://maps.google.com/fake" });
+  const m = mapBasics({
+    displayName: { text: "Test Noodle House" },
+    primaryTypeDisplayName: { text: "Ramen Restaurant" },
+    photos: [
+      photo("not a photo name", [{ displayName: "Test Author" }]),
+      photo("places/p1/photos/no-author", []),
+      photo("places/p1/photos/ok", [{ displayName: "Test Author", uri: "https://maps.google.com/contrib/1" }]),
+      photo("places/p1/photos/second", [{ displayName: "Second Author" }]),
+    ],
+  }, "p1") as { cuisine: unknown; photo: { name: string; authors: { name: string }[] } | null };
+  assert.equal(m.cuisine, "Ramen Restaurant");
+  assert.equal(m.photo?.name, "places/p1/photos/ok");
+  assert.deepEqual(m.photo?.authors.map((a) => a.name), ["Test Author"]);
+
+  const none = mapBasics({ displayName: { text: "N" }, primaryTypeDisplayName: { text: 5 }, photos: "x" }, "p1") as { cuisine: unknown; photo: unknown };
+  assert.deepEqual([none.cuisine, none.photo], [null, null]);
 });
 
 test("mapping: no name is unavailable; bad coordinates are dropped together", () => {
