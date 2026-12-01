@@ -8,11 +8,14 @@ import 'dart:typed_data';
 import 'package:cravera/core/session.dart';
 import 'package:cravera/main.dart';
 import 'package:cravera/models/place_details.dart';
+import 'package:cravera/models/restaurant.dart' show PhotoAuthor;
 import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/location_service.dart' show SearchLocation;
 import 'package:cravera/services/place_viewer.dart';
 import 'package:cravera/services/saved_hub.dart';
 import 'package:cravera/services/saved_places_service.dart';
 import 'package:cravera/widgets/place_details_section.dart';
+import 'package:cravera/widgets/glass.dart' show Glass;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -28,12 +31,15 @@ class _Api extends FakePlaces {
   bool basicsFail = false;
   int basicsCalls = 0;
 
+  /// Replaces the basics below, when set.
+  List<SavedBasics>? basicsAnswer;
+
   @override
   Future<List<SavedBasics>?> savedBasics({required String accessToken}) async {
     basicsCalls++;
     await basicsGate?.future;
     if (basicsFail) return null;
-    return const [
+    return basicsAnswer ?? const [
       SavedBasics(placeId: 'p1', name: 'Test Noodle House', address: '1 Example St, Testville', city: 'Testville', latitude: 10, longitude: 20),
       SavedBasics(placeId: 'p2', name: 'Fictional Taqueria', address: '2 Sample Ave, Testburg', city: 'Testburg'),
       SavedBasics(placeId: 'gone', missing: true),
@@ -246,17 +252,19 @@ void main() {
     await _settle(tester);
     expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, 4);
     expect(session.saved.items.firstWhere((p) => p.placeId == 'p1').rating, 4);
-    expect(find.text('Your rating'), findsOneWidget);
-    expect(find.bySemanticsLabel('Your rating: 4 out of 5'), findsOneWidget);
-    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
-    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(1));
+    // In the sheet (the Been card behind it now shows the same rating).
+    Finder inSheet(Finder f) => find.descendant(of: find.byType(BottomSheet), matching: f);
+    expect(inSheet(find.text('Your rating')), findsOneWidget);
+    expect(inSheet(find.bySemanticsLabel('Your rating: 4 out of 5')), findsOneWidget);
+    expect(inSheet(find.byIcon(Icons.star_rounded)), findsNWidgets(4));
+    expect(inSheet(find.byIcon(Icons.star_outline_rounded)), findsNWidgets(1));
     expect(find.text('Saved.'), findsOneWidget);
 
     // Tapping the star you gave takes the rating away.
     await tester.tap(find.byTooltip('Remove your rating'));
     await _settle(tester);
     expect(store.rows.firstWhere((r) => r.placeId == 'p1').rating, isNull);
-    expect(find.byIcon(Icons.star_outline_rounded), findsNWidgets(5));
+    expect(inSheet(find.byIcon(Icons.star_outline_rounded)), findsNWidgets(5));
     handle.dispose();
   });
 
@@ -352,6 +360,263 @@ void main() {
     expect(find.textContaining('changed on another device to: “Third note”'), findsOneWidget);
     expect(find.text('That note changed again. Check it above, then save.'), findsOneWidget);
     expect(store.rows.single.note, 'Third note');
+  });
+
+  group('Saved v2 (TASK-011 PR 2)', () {
+    DetailPhoto photoOf(String id) => DetailPhoto(name: 'places/$id/photos/a', authors: const [PhotoAuthor(name: 'Test Author')]);
+    List<SavedBasics> basics() => [
+          SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville', latitude: 10, longitude: 20.1, cuisine: 'Ramen Restaurant', photo: photoOf('w1')),
+          SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testburg', latitude: 10, longitude: 20.01, cuisine: 'Mexican Restaurant', photo: photoOf('w2')),
+          SavedBasics(placeId: 'w3', name: 'Sample Dumplings', city: 'Testburg', cuisine: 'Dumpling Restaurant'),
+          SavedBasics(placeId: 'b1', name: 'Example Pho', city: 'Testville', latitude: 10, longitude: 20, cuisine: 'Vietnamese Restaurant', photo: photoOf('b1')),
+          SavedBasics(placeId: 'b2', name: 'Fictional Curry', city: 'Testburg', latitude: 10, longitude: 20, photo: photoOf('b2')),
+        ];
+    final rows = [
+      const SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1),
+      const SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      const SavedPlace(placeId: 'w3', rowId: 'r3', revision: 1),
+      SavedPlace(placeId: 'b1', rowId: 'r4', status: SavedStatus.been, beenAt: DateTime.utc(2026, 11, 1), revision: 2),
+      SavedPlace(placeId: 'b2', rowId: 'r5', status: SavedStatus.been, rating: 4, note: 'Get the green curry', beenAt: DateTime.utc(2026, 11, 20), revision: 3),
+    ];
+
+    testWidgets('Want to go: counts, nearest first, city chips, search, no photos, and a one-tap Mark as been', (tester) async {
+      final api = _Api()..basicsAnswer = basics();
+      final (session, _, _, store) = await _openSaved(tester, rows: rows, api: api);
+      expect(find.text('5 places · 2 cities'), findsOneWidget);
+      // Without a location: stored order, no sort choice.
+      expect(find.text('Nearest first'), findsNothing);
+
+      session.useFoundPlace(const SearchLocation(latitude: 10, longitude: 20, label: 'Test spot'));
+      await _settle(tester);
+      expect(find.text('Nearest first'), findsOneWidget);
+      final y = [for (final n in ['Fictional Taqueria', 'Test Noodle House', 'Sample Dumplings']) tester.getTopLeft(find.text(n)).dy];
+      expect(y[0] < y[1] && y[1] < y[2], isTrue, reason: 'nearest first; no location last');
+      expect(find.textContaining('Ramen Restaurant · '), findsOneWidget, reason: 'cuisine and distance');
+      expect(find.text('Dumpling Restaurant · Testburg'), findsOneWidget, reason: 'no location: the city');
+      expect(api.photoRequests, isEmpty, reason: 'Want to go shows no photos (each is a paid call)');
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Testburg · 2'));
+      await _settle(tester);
+      expect(find.text('Test Noodle House'), findsNothing);
+      expect(find.text('Fictional Taqueria'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+      await _settle(tester);
+
+      await tester.tap(find.byTooltip('Search your saved places'));
+      await _settle(tester);
+      await tester.enterText(find.byType(TextField), 'dumpling');
+      await _settle(tester);
+      expect(find.text('Sample Dumplings'), findsOneWidget);
+      expect(find.text('Fictional Taqueria'), findsNothing);
+      await tester.tap(find.byTooltip('Close search'));
+      await _settle(tester);
+
+      await tester.tap(find.byTooltip('Mark Fictional Taqueria as been'));
+      await _settle(tester);
+      expect(store.rows.firstWhere((r) => r.placeId == 'w2').status, SavedStatus.been);
+      expect(find.text('Fictional Taqueria moved to Been.'), findsOneWidget);
+      expect(find.text('Been (3)'), findsOneWidget);
+    });
+
+    testWidgets('Been: totals, top rated first, photos only here and once each, credited; rate and Go again', (tester) async {
+      final handle = tester.ensureSemantics();
+      final api = _Api()
+        ..basicsAnswer = basics()
+        ..photo = (_) => _png;
+      await _openSaved(tester, rows: rows, api: api);
+      await tester.tap(find.text('Been (2)'));
+      await _settle(tester);
+      expect(find.bySemanticsLabel('2 places been'), findsOneWidget);
+      expect(find.bySemanticsLabel('Your average rating: 4.0 out of 5'), findsOneWidget);
+      expect(find.bySemanticsLabel('2 cities'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Fictional Curry')).dy < tester.getTopLeft(find.text('Example Pho')).dy, isTrue, reason: 'your top rated first');
+      expect(find.bySemanticsLabel('Your rating: 4 out of 5'), findsOneWidget);
+      expect(find.text('How was it? Tap to rate'), findsOneWidget);
+      expect(find.textContaining('Get the green curry'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Go again'), findsNWidgets(2));
+      expect(find.text('Photo: Test Author'), findsNWidgets(2), reason: 'each photo credits its author');
+      expect(api.photoRequests.toSet(), {'places/b1/photos/a', 'places/b2/photos/a'});
+      final asked = api.photoRequests.length;
+
+      // Back and forth: kept while the app is open, never asked for again.
+      await tester.tap(find.text('Want to go (3)'));
+      await _settle(tester);
+      await tester.tap(find.text('Been (2)'));
+      await _settle(tester);
+      expect(api.photoRequests, hasLength(asked));
+
+      // Most recent first.
+      await tester.tap(find.byTooltip('Sort: Your top rated'));
+      await _settle(tester);
+      await tester.tap(find.text('Most recent').last);
+      await _settle(tester);
+      expect(tester.getTopLeft(find.text('Fictional Curry')).dy < tester.getTopLeft(find.text('Example Pho')).dy, isTrue);
+
+      // "How was it?" opens the place, where the stars are.
+      await tester.tap(find.text('How was it? Tap to rate'));
+      await _settle(tester);
+      expect(find.text('Your rating · tap a star'), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  testWidgets('a Been photo is asked for only once its card is on screen, not while it waits below (TASK-011 PR 2)', (tester) async {
+    final ids = [for (var i = 1; i <= 6; i++) 'b$i'];
+    final api = _Api()
+      ..photo = ((_) => _png)
+      ..basicsAnswer = [
+        for (final id in ids)
+          SavedBasics(
+            placeId: id,
+            name: 'Test Place $id',
+            city: 'Testville',
+            photo: DetailPhoto(name: 'places/$id/photos/a', authors: const [PhotoAuthor(name: 'Test Author')]),
+          ),
+      ];
+    await _openSaved(tester, rows: [
+      for (final (i, id) in ids.indexed)
+        SavedPlace(placeId: id, rowId: 'r$id', status: SavedStatus.been, beenAt: DateTime.utc(2026, 11, 1 + i), revision: 1),
+    ], api: api);
+    await tester.tap(find.text('Been (6)'));
+    await _settle(tester);
+    // Most recent first is not the default: top rated, then most recent, so b6 is first and b1 last.
+    expect(api.photoRequests, isNot(contains('places/b1/photos/a')), reason: 'the last card is below the screen');
+    expect(api.photoRequests.length, lessThan(ids.length));
+    // Every photo asked for is on a card that is on screen (a list also builds
+    // cards just below it, which must not be charged for).
+    final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+    for (final name in api.photoRequests) {
+      final id = name.split('/')[1];
+      final card = find.ancestor(of: find.text('Test Place $id', skipOffstage: false), matching: find.byType(Glass, skipOffstage: false)).first;
+      expect(tester.getRect(card).overlaps(screen), isTrue, reason: '$id was asked for while off screen');
+    }
+    expect(
+      [
+        for (final id in ids)
+          if (find.text('Test Place $id', skipOffstage: false).evaluate().isNotEmpty &&
+              !tester.getRect(find.text('Test Place $id', skipOffstage: false)).overlaps(screen))
+            id,
+      ],
+      isNotEmpty,
+      reason: 'the test needs a card built below the screen',
+    );
+
+    await tester.scrollUntilVisible(find.text('Test Place b1'), 200, scrollable: find.byType(Scrollable).first);
+    await _settle(tester);
+    expect(api.photoRequests, contains('places/b1/photos/a'));
+    expect(api.photoRequests.toSet(), hasLength(api.photoRequests.length), reason: 'each once');
+  });
+
+  testWidgets('a new sort that brings a card on screen loads its photo, without a scroll (TASK-011 PR 2)', (tester) async {
+    final ids = [for (var i = 1; i <= 4; i++) 'b$i'];
+    final api = _Api()
+      ..photo = ((_) => _png)
+      ..basicsAnswer = [
+        for (final id in ids)
+          SavedBasics(
+            placeId: id,
+            name: 'Test Place $id',
+            city: 'Testville',
+            photo: DetailPhoto(name: 'places/$id/photos/a', authors: const [PhotoAuthor(name: 'Test Author')]),
+          ),
+      ];
+    // b1: not rated (last by your top rated) but marked as been most recently (first by most recent).
+    await _openSaved(tester, rows: [
+      for (final (i, id) in ids.indexed)
+        SavedPlace(
+          placeId: id,
+          rowId: 'r$id',
+          status: SavedStatus.been,
+          rating: id == 'b1' ? null : 5,
+          beenAt: id == 'b1' ? DateTime.utc(2026, 12, 1) : DateTime.utc(2026, 11, 1 + i),
+          revision: 1,
+        ),
+    ], api: api);
+    await tester.tap(find.text('Been (4)'));
+    await _settle(tester);
+    expect(api.photoRequests, isNot(contains('places/b1/photos/a')));
+    // The case that matters: b1's card is already built, just below the screen.
+    final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+    final b1 = find.text('Test Place b1', skipOffstage: false);
+    expect(b1, findsOneWidget, reason: 'built in the area just below the screen');
+    expect(tester.getRect(b1).overlaps(screen), isFalse);
+
+    await tester.tap(find.byTooltip('Sort: Your top rated'));
+    await _settle(tester);
+    await tester.tap(find.text('Most recent').last);
+    await _settle(tester);
+    expect(api.photoRequests, contains('places/b1/photos/a'), reason: 'b1 is now first on screen');
+  });
+
+  testWidgets('another account sees nothing typed or chosen for the previous one (TASK-011 PR 2)', (tester) async {
+    final api = _Api()
+      ..basicsAnswer = const [
+        SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville'),
+        SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testburg'),
+      ];
+    final store = FakeSavedPlaces()
+      ..rows.addAll(const [
+        SavedPlace(placeId: 'w1', rowId: 'r1', note: 'Private note from A', revision: 1),
+        SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      ]);
+    final (_, auth, _, _) = await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.byTooltip('Search your saved places'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'private note');
+    await _settle(tester);
+    expect(find.text('Fictional Taqueria'), findsNothing);
+
+    // B has the same two places saved.
+    store.rows
+      ..clear()
+      ..addAll(const [SavedPlace(placeId: 'w1', rowId: 'b1', revision: 1), SavedPlace(placeId: 'w2', rowId: 'b2', revision: 1)]);
+    auth.switchTo('other-tester@example.test');
+    await _settle(tester);
+    expect(find.text('private note'), findsNothing, reason: "A's search words are gone");
+    expect(find.byTooltip('Search your saved places'), findsOneWidget, reason: 'search is closed');
+    final rows = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Mark '));
+    expect(rows, findsNWidgets(2), reason: "B's list is not filtered by A's words");
+  });
+
+  testWidgets('Mark as been finishing after Saved was left says nothing on the next screen (TASK-011 PR 2)', (tester) async {
+    final api = _Api()..basicsAnswer = const [SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville')];
+    final store = _SlowUpdates()..rows.add(const SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1));
+    await _openSaved(tester, api: api, store: store);
+    await tester.tap(find.byTooltip('Mark Test Noodle House as been'));
+    await tester.pump();
+    await tester.tap(find.text('Profile'));
+    await _settle(tester);
+    store.release();
+    await _settle(tester);
+    expect(store.rows.single.status, SavedStatus.been);
+    expect(find.text('Test Noodle House moved to Been.'), findsNothing, reason: 'not on Profile');
+  });
+
+  testWidgets('the city chips stay while a city is chosen, so All stays in reach (TASK-011 PR 2)', (tester) async {
+    final api = _Api()
+      ..basicsAnswer = const [
+        SavedBasics(placeId: 'w1', name: 'Test Noodle House', city: 'Testville'),
+        SavedBasics(placeId: 'w2', name: 'Fictional Taqueria', city: 'Testburg'),
+        SavedBasics(placeId: 'w3', name: 'Sample Dumplings'),
+      ];
+    final (session, _, _, store) = await _openSaved(tester, rows: const [
+      SavedPlace(placeId: 'w1', rowId: 'r1', revision: 1),
+      SavedPlace(placeId: 'w2', rowId: 'r2', revision: 1),
+      SavedPlace(placeId: 'w3', rowId: 'r3', revision: 1),
+    ], api: api);
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Testburg · 1')); // the chips scroll sideways
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Testburg · 1'));
+    await _settle(tester);
+    expect(find.text('Sample Dumplings'), findsNothing);
+
+    // Testville's only place is marked as been elsewhere: one city is left, still chosen.
+    store.rows[0] = store.rows[0].copyWith(status: SavedStatus.been, beenAt: DateTime.utc(2026, 12, 1), revision: 2);
+    await session.saved.load();
+    await _settle(tester);
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await _settle(tester);
+    expect(find.text('Sample Dumplings'), findsOneWidget);
   });
 
   testWidgets('moving a rated place back to Want to go asks first, since the rating goes with it (TASK-011)', (tester) async {
@@ -541,6 +806,8 @@ void main() {
       final gate = Completer<PlaceDetails?>();
       api.detailsAnswer = (_) => loaded ? _details : gate.future;
       await _openSaved(tester, rows: _rows, api: api, size: const Size(320, 568), textScale: 2);
+      // The list builds rows as they come near the screen: scroll to it first.
+      await tester.scrollUntilVisible(find.text('Test Noodle House'), 100, scrollable: find.byType(Scrollable).first);
       await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
       await _settle(tester);
       await tester.tap(find.text('Test Noodle House'));
@@ -565,6 +832,8 @@ void main() {
       Uint8List? photo = broken ? Uint8List.fromList(const [1, 2, 3]) : null;
       api.photo = (_) => photo;
       await _openSaved(tester, rows: _rows, api: api, textScale: scale);
+      // The list builds rows as they come near the screen: scroll to it first.
+      await tester.scrollUntilVisible(find.text('Test Noodle House'), 100, scrollable: find.byType(Scrollable).first);
       await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
       await _settle(tester);
       await tester.tap(find.text('Test Noodle House'));
@@ -622,6 +891,8 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Mid-screen, clear of the floating nav bar.
+      // The list builds rows as they come near the screen: scroll to it first.
+      await tester.scrollUntilVisible(find.text('Test Noodle House'), 100, scrollable: find.byType(Scrollable).first);
       await tester.runAsync(() => Scrollable.ensureVisible(tester.element(find.text('Test Noodle House')), alignment: 0.3));
       await _settle(tester);
       await tester.tap(find.text('Test Noodle House'));
@@ -681,4 +952,23 @@ void main() {
       expect(api.photoRequests, ['places/p1/photos/0'], reason: 'one request per photo');
     });
   });
+}
+
+/// Updates that answer only when released (a slow network).
+class _SlowUpdates extends FakeSavedPlaces {
+  final _gate = Completer<void>();
+  void release() => _gate.complete();
+
+  @override
+  Future<(SavedOutcome, SavedPlace?)> update(
+    SavedPlace expected, {
+    SavedStatus? status,
+    String? note,
+    bool clearNote = false,
+    int? rating,
+    bool clearRating = false,
+  }) async {
+    await _gate.future;
+    return super.update(expected, status: status, note: note, clearNote: clearNote, rating: rating, clearRating: clearRating);
+  }
 }

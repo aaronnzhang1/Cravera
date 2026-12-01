@@ -108,11 +108,7 @@ class PlaceDetails {
     final whatItIs = take is Map<String, dynamic> ? _text(take['whatItIs']) : null;
     return PlaceDetails(
       placeId: placeId,
-      photos: _list(json['photos'], (p) {
-        final name = _text(p['name']);
-        final authors = _list(p['authors'], _author);
-        return name == null || authors.isEmpty ? null : DetailPhoto(name: name, authors: authors, mapsUri: _text(p['mapsUri']));
-      }),
+      photos: _list(json['photos'], DetailPhoto.fromJson),
       reviews: _list(json['reviews'], (r) {
         final author = _text(r['authorName']);
         final text = _text(r['text']);
@@ -164,6 +160,15 @@ class DetailPhoto {
   final List<PhotoAuthor> authors;
   final String? mapsUri;
   const DetailPhoto({required this.name, required this.authors, this.mapsUri});
+
+  /// Null unless it has a name and at least one author (Google requires
+  /// crediting them; a photo without one isn't shown).
+  static DetailPhoto? fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final name = PlaceDetails._text(json['name']);
+    final authors = PlaceDetails._list(json['authors'], PlaceDetails._author);
+    return name == null || authors.isEmpty ? null : DetailPhoto(name: name, authors: authors, mapsUri: PlaceDetails._text(json['mapsUri']));
+  }
 }
 
 class PlaceReview {

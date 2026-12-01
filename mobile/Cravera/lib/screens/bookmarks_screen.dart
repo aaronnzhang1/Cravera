@@ -7,16 +7,23 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app_colors.dart';
 import '../core/routes.dart';
 import '../core/session.dart';
+import '../core/units.dart';
+import '../models/place_details.dart';
+import '../models/restaurant.dart';
+import '../services/location_service.dart' show SearchLocation;
 import '../services/place_viewer.dart';
 import '../services/saved_hub.dart';
 import '../services/saved_places_service.dart';
 import '../widgets/glass.dart';
 import '../widgets/place_details_section.dart';
 import '../widgets/saved_map.dart';
+import 'home_screen.dart' show directionsUri;
 
-/// Saved (TASK-004): the signed-in person's places, in Want to go and Been,
-/// grouped by city. Each place's name and address are fetched fresh when this
-/// screen opens (Google's terms don't allow storing them).
+/// Saved (TASK-004, redesigned in TASK-011 PR 2): the signed-in person's
+/// places. Want to go: city chips, search, nearest first, a one-tap "Mark as
+/// been". Been: your totals, photos, your rating and note, "Go again".
+/// Each place's name and address are fetched fresh when this screen opens
+/// (Google's terms don't allow storing them).
 class BookmarksScreen extends StatefulWidget {
   const BookmarksScreen({super.key});
 
@@ -24,10 +31,30 @@ class BookmarksScreen extends StatefulWidget {
   State<BookmarksScreen> createState() => _BookmarksScreenState();
 }
 
+enum _WantSort { nearest, newest }
+
+enum _BeenSort { topRated, recent }
+
 class _BookmarksScreenState extends State<BookmarksScreen> {
   SavedStatus _tab = SavedStatus.wantToGo;
   bool _showMap = false;
   bool _asked = false;
+
+  /// Want to go's city chip; null for All.
+  String? _city;
+  bool _searching = false;
+  final _search = TextEditingController();
+  _WantSort _wantSort = _WantSort.nearest;
+  _BeenSort _beenSort = _BeenSort.topRated;
+
+  /// The account the search words and filters were chosen for.
+  int? _filtersGeneration;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -46,6 +73,22 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     }
   }
 
+  /// Metres from where searches happen to [p], when both are known.
+  int? _meters(SearchLocation? from, SavedBasics? b) {
+    final lat = b?.latitude;
+    final lng = b?.longitude;
+    if (from == null || lat == null || lng == null) return null;
+    return metersBetween(from.latitude, from.longitude, lat, lng);
+  }
+
+  /// The search box's words, matched on the phone (no call): name, cuisine,
+  /// address, city or your note.
+  bool _matches(SavedPlace p, SavedBasics? b) {
+    final q = _search.text.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return [b?.name, b?.cuisine, b?.address, b?.city, p.note].any((s) => s != null && s.toLowerCase().contains(q));
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = AppSessionScope.of(context);
@@ -56,7 +99,17 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       _asked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => hub.loadBasics());
     }
-    final bottom = 24 + MediaQuery.paddingOf(context).bottom;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final bottom = 24 + safeBottom;
+    // Another account: nothing typed or chosen for the previous one stays
+    // (search words can be a note or an address).
+    if (_filtersGeneration != hub.generation) {
+      _filtersGeneration = hub.generation;
+      _search.clear();
+      _searching = false;
+      _city = null;
+      _showMap = false;
+    }
 
     if (!session.isSignedIn) {
       return ListView(
@@ -74,39 +127,91 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       );
     }
 
-    final places = hub.byStatus(_tab);
-    final groups = <String, List<SavedPlace>>{};
-    for (final p in places) {
-      final b = hub.basics(p.placeId);
-      groups.putIfAbsent(b?.city ?? (b == null && hub.basicsStatus == SavedLoadStatus.loading ? 'Loading…' : 'Other places'), () => []).add(p);
+    final from = session.searchLocation;
+    final cityCount = {for (final p in hub.items) ?hub.basics(p.placeId)?.city}.length;
+    final inTab = hub.byStatus(_tab);
+    // Want to go's chips: each city with how many places, most first.
+    final cities = <String, int>{};
+    if (_tab == SavedStatus.wantToGo) {
+      for (final p in inTab) {
+        final c = hub.basics(p.placeId)?.city;
+        if (c != null) cities[c] = (cities[c] ?? 0) + 1;
+      }
     }
+    final chips = cities.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final city = cities.containsKey(_city) ? _city : null;
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, bottom),
+    final places = [
+      for (final p in inTab)
+        if (_matches(p, hub.basics(p.placeId)) && (city == null || hub.basics(p.placeId)?.city == city)) p,
+    ];
+    final nearest = from != null && _wantSort == _WantSort.nearest;
+    if (_tab == SavedStatus.wantToGo && nearest) {
+      // Nearest first; places without a location keep their order, after.
+      final order = {for (final (i, p) in places.indexed) p.placeId: i};
+      int key(SavedPlace p) => _meters(from, hub.basics(p.placeId)) ?? 1 << 40;
+      places.sort((a, b) {
+        final byDistance = key(a).compareTo(key(b));
+        return byDistance != 0 ? byDistance : order[a.placeId]!.compareTo(order[b.placeId]!);
+      });
+    } else if (_tab == SavedStatus.been) {
+      final never = DateTime.fromMillisecondsSinceEpoch(0);
+      int recent(SavedPlace a, SavedPlace b) => (b.beenAt ?? never).compareTo(a.beenAt ?? never);
+      places.sort(_beenSort == _BeenSort.recent ? recent : (a, b) {
+        final byRating = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        return byRating != 0 ? byRating : recent(a, b);
+      });
+    }
+    final showMapButton = mapsAvailable && places.isNotEmpty;
+
+    final list = ListView(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + (showMapButton ? 72 : 0)),
       children: [
         PageHeader(
           title: 'Saved',
-          subtitle: hub.items.isEmpty ? 'Places you save show up here.' : '${hub.items.length} ${hub.items.length == 1 ? 'place' : 'places'}',
+          subtitle: hub.items.isEmpty
+              ? 'Places you save show up here.'
+              : [
+                  '${hub.items.length} ${hub.items.length == 1 ? 'place' : 'places'}',
+                  if (cityCount > 0) '$cityCount ${cityCount == 1 ? 'city' : 'cities'}',
+                ].join(' · '),
+          trailing: hub.items.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: _searching ? 'Close search' : 'Search your saved places',
+                  icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+                  onPressed: () => setState(() {
+                    _searching = !_searching;
+                    if (!_searching) _search.clear();
+                  }),
+                ),
         ),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextField(
+              controller: _search,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Name, cuisine, city or note',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
+            ),
+          ),
         SegmentedButton<SavedStatus>(
           segments: [
             ButtonSegment(value: SavedStatus.wantToGo, label: Text('Want to go (${hub.byStatus(SavedStatus.wantToGo).length})')),
             ButtonSegment(value: SavedStatus.been, label: Text('Been (${hub.byStatus(SavedStatus.been).length})')),
           ],
           selected: {_tab},
-          onSelectionChanged: (s) => setState(() => _tab = s.first),
+          onSelectionChanged: (s) => setState(() {
+            _tab = s.first;
+            _showMap = false;
+          }),
         ),
-        if (mapsAvailable && places.isNotEmpty)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _showMap = !_showMap),
-              icon: Icon(_showMap ? Icons.view_list_rounded : Icons.map_outlined),
-              label: Text(_showMap ? 'Show list' : 'Show map'),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-            ),
-          ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         if (hub.status == SavedLoadStatus.loading && hub.items.isEmpty)
           const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
         else if (hub.status == SavedLoadStatus.failed && hub.items.isEmpty)
@@ -116,17 +221,54 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
             body: 'Check your connection and try again.',
             action: OutlinedButton(onPressed: hub.load, child: const Text('Try again')),
           )
-        else if (places.isEmpty)
+        else if (inTab.isEmpty)
           _Prompt(
             icon: _tab == SavedStatus.wantToGo ? Icons.bookmark_add_outlined : Icons.check_circle_outline_rounded,
             title: _tab == SavedStatus.wantToGo ? 'Nothing saved yet' : 'No places marked as been',
             body: _tab == SavedStatus.wantToGo
                 ? 'Tap the bookmark on a pick you like.'
-                : 'Open a saved place and mark it as Been after you go.',
+                : 'Tap the check on a place in Want to go after you go.',
           )
-        else if (_showMap && mapsAvailable)
-          SavedMap(places: places, hub: hub, onOpen: (p) => _openPlace(context, p))
         else ...[
+          if (_tab == SavedStatus.been) _BeenTotals(been: inTab, hub: hub),
+          // Also while a city is chosen, so All stays in reach.
+          if (_tab == SavedStatus.wantToGo && (chips.length > 1 || city != null))
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (label, value) in [('All', null), for (final c in chips) ('${c.key} · ${c.value}', c.key)])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(label),
+                        selected: city == value,
+                        showCheckmark: false,
+                        // Dark when chosen, with light text, for contrast.
+                        selectedColor: AppColors.textPrimary,
+                        labelStyle: TextStyle(color: city == value ? AppColors.background : AppColors.textPrimary),
+                        onSelected: (_) => setState(() => _city = value),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          _ListHeading(
+            title: _tab == SavedStatus.wantToGo ? 'Your list' : "Places you've been",
+            sort: _tab == SavedStatus.wantToGo
+                ? (from == null
+                    ? null
+                    : _SortMenu(
+                        label: nearest ? 'Nearest first' : 'Newest first',
+                        options: const ['Nearest first', 'Newest first'],
+                        onSelected: (i) => setState(() => _wantSort = _WantSort.values[i]),
+                      ))
+                : _SortMenu(
+                    label: _beenSort == _BeenSort.topRated ? 'Your top rated' : 'Most recent',
+                    options: const ['Your top rated', 'Most recent'],
+                    onSelected: (i) => setState(() => _beenSort = _BeenSort.values[i]),
+                  ),
+          ),
           if (hub.basicsStatus == SavedLoadStatus.failed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -137,17 +279,37 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                 ],
               ),
             ),
-          for (final entry in groups.entries) ...[
+          if (places.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
-              child: Text(entry.key, style: text.titleMedium),
-            ),
-            for (final p in entry.value)
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text('No saved places match.', textAlign: TextAlign.center, style: text.bodyLarge?.copyWith(color: AppColors.textSecondary)),
+            )
+          else if (_showMap && mapsAvailable)
+            SavedMap(
+              // A new set of places (a city chip, a search) is a new map, which
+              // fits its pins as it opens; a new order or other rebuilds keep
+              // the camera.
+              key: ValueKey((places.map((p) => p.placeId).toList()..sort()).join(',')),
+              places: places,
+              hub: hub,
+              onOpen: (p) => _openPlace(context, p),
+            )
+          else
+            for (final p in places)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _SavedRow(place: p, basics: hub.basics(p.placeId), onTap: () => _openPlace(context, p)),
+                // Keyed by place, so a row's state (a pending Mark as been)
+                // stays with its place when the list is filtered or re-sorted.
+                key: ValueKey(p.placeId),
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _tab == SavedStatus.wantToGo
+                    ? _WantRow(
+                        place: p,
+                        basics: hub.basics(p.placeId),
+                        meters: _meters(from, hub.basics(p.placeId)),
+                        onTap: () => _openPlace(context, p),
+                      )
+                    : _BeenCard(place: p, basics: hub.basics(p.placeId), hub: hub, onOpen: () => _openPlace(context, p)),
               ),
-          ],
           // Places data outside a Google map needs Google's credit.
           Padding(
             padding: const EdgeInsets.only(top: 12, left: 4),
@@ -162,6 +324,30 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
             ),
           ),
         ],
+      ],
+    );
+    if (!showMapButton) return list;
+    return Stack(
+      children: [
+        Positioned.fill(child: list),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 16 + safeBottom,
+          child: Center(
+            child: FilledButton.icon(
+              onPressed: () => setState(() => _showMap = !_showMap),
+              icon: Icon(_showMap ? Icons.view_list_rounded : Icons.map_outlined),
+              label: Text(_showMap ? 'List' : 'Map'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.textPrimary,
+                foregroundColor: AppColors.background,
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -321,54 +507,439 @@ class _Prompt extends StatelessWidget {
   }
 }
 
-class _SavedRow extends StatelessWidget {
+/// A list's heading with its sort menu, when it has one.
+class _ListHeading extends StatelessWidget {
+  final String title;
+  final Widget? sort;
+  const _ListHeading({required this.title, required this.sort});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 0, 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+          ?sort,
+        ],
+      ),
+    );
+  }
+}
+
+class _SortMenu extends StatelessWidget {
+  final String label;
+  final List<String> options;
+  final ValueChanged<int> onSelected;
+  const _SortMenu({required this.label, required this.options, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<int>(
+      tooltip: 'Sort: $label',
+      onSelected: onSelected,
+      itemBuilder: (_) => [for (final (i, o) in options.indexed) PopupMenuItem(value: i, child: Text(o))],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.accent)),
+            const Icon(Icons.expand_more_rounded, color: AppColors.accent),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The title of a saved place's row: its name, or why there is none.
+String _titleOf(SavedBasics? b, SavedHub hub) => b == null
+    ? (hub.basicsStatus == SavedLoadStatus.loading || hub.basicsStatus == SavedLoadStatus.idle
+        ? 'Loading…'
+        : 'Name not loaded: Saved shows names for your newest ${SavedHub.maxPlaces} places')
+    : b.missing
+        ? 'No longer on Google Maps'
+        : b.name ?? "Couldn't load this place";
+
+/// A plain tile where a photo would be (Want to go rows have none, by the
+/// maintainer's choice: each photo is a paid call).
+class _PlainTile extends StatelessWidget {
+  final double size;
+  const _PlainTile({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(16)),
+      child: const Icon(Icons.restaurant_rounded, color: AppColors.textMuted),
+    );
+  }
+}
+
+/// A Want to go row: name, cuisine and distance (or city), your note, and a
+/// one-tap "Mark as been".
+class _WantRow extends StatefulWidget {
   final SavedPlace place;
   final SavedBasics? basics;
+  final int? meters;
   final VoidCallback onTap;
-  const _SavedRow({required this.place, required this.basics, required this.onTap});
+  const _WantRow({required this.place, required this.basics, required this.meters, required this.onTap});
+
+  @override
+  State<_WantRow> createState() => _WantRowState();
+}
+
+class _WantRowState extends State<_WantRow> {
+  bool _busy = false;
+
+  Future<void> _markBeen(SavedHub hub, String name) async {
+    final messenger = ScaffoldMessenger.of(context);
+    // Saved's page and the account at the tap: the answer is told only there
+    // (the row itself is gone after a move, so `mounted` can't say).
+    final route = ModalRoute.of(context);
+    final generation = hub.generation;
+    setState(() => _busy = true);
+    // Sent against the row this button was drawn with.
+    final outcome = await hub.setStatus(widget.place.placeId, SavedStatus.been, expected: widget.place);
+    if (mounted) setState(() => _busy = false);
+    if (hub.generation != generation || (route != null && !route.isCurrent)) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(outcome == SavedOutcome.ok ? '$name moved to Been.' : savedMessage(outcome))));
+  }
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final b = basics;
     final hub = AppSessionScope.of(context).saved;
-    final title = b == null
-        ? (hub.basicsStatus == SavedLoadStatus.loading || hub.basicsStatus == SavedLoadStatus.idle
-            ? 'Loading…'
-            : 'Name not loaded: Saved shows names for your newest ${SavedHub.maxPlaces} places')
-        : b.missing
-            ? 'No longer on Google Maps'
-            : b.name ?? "Couldn't load this place";
+    final b = widget.basics;
+    final title = _titleOf(b, hub);
+    final meters = widget.meters;
+    final details = [?b?.cuisine, meters != null ? formatDistance(meters) : b?.city].nonNulls.join(' · ');
     return Glass(
       padding: EdgeInsets.zero,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
+        onTap: widget.onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
           child: Row(
             children: [
-              Icon(place.status == SavedStatus.been ? Icons.check_circle_rounded : Icons.bookmark_rounded,
-                  color: place.status == SavedStatus.been ? AppColors.sage : AppColors.accent),
+              const _PlainTile(size: 56),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: text.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    if (b?.address != null)
-                      Text(b!.address!, style: text.bodySmall?.copyWith(color: AppColors.textMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    if (place.note != null) ...[
+                    if (details.isNotEmpty)
+                      Text(
+                        details,
+                        style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        semanticsLabel: [?b?.cuisine, meters != null ? spokenDistance(meters) : b?.city].nonNulls.join(', '),
+                      ),
+                    if (widget.place.note != null) ...[
                       const SizedBox(height: 4),
-                      Text(place.note!, style: text.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Text(widget.place.note!, style: text.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                     ],
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              IconButton(
+                tooltip: 'Mark ${b?.name ?? 'this place'} as been',
+                onPressed: _busy ? null : () => _markBeen(hub, b?.name ?? 'This place'),
+                icon: const Icon(Icons.check_rounded),
+                color: AppColors.accent,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  side: BorderSide(color: AppColors.accent.withValues(alpha: 0.45), width: 1.5),
+                  backgroundColor: AppColors.accent.withValues(alpha: 0.08),
+                ),
+              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Been's three totals, from the stored rows only: places been, your average
+/// rating (of the places you rated), and cities.
+class _BeenTotals extends StatelessWidget {
+  final List<SavedPlace> been;
+  final SavedHub hub;
+  const _BeenTotals({required this.been, required this.hub});
+
+  @override
+  Widget build(BuildContext context) {
+    final rated = [for (final p in been) ?p.rating];
+    final average = rated.isEmpty ? null : rated.reduce((a, b) => a + b) / rated.length;
+    final cities = {for (final p in been) ?hub.basics(p.placeId)?.city}.length;
+    final tiles = [
+      ('${been.length}', 'places been', '${been.length} places been'),
+      (average == null ? '–' : average.toStringAsFixed(1), 'your average',
+          average == null ? 'No ratings yet' : 'Your average rating: ${average.toStringAsFixed(1)} out of ${SavedPlace.maxRating}'),
+      ('$cities', cities == 1 ? 'city' : 'cities', '$cities ${cities == 1 ? 'city' : 'cities'}'),
+    ];
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          for (final (i, (value, label, spoken)) in tiles.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: Semantics(
+                container: true,
+                label: spoken,
+                excludeSemantics: true,
+                child: Glass(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(value, style: text.headlineSmall),
+                      Text(label, style: text.bodySmall?.copyWith(color: AppColors.textSecondary)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A Been card: the place's photo (credited), name, cuisine and city, your
+/// rating (labelled as yours), your note, "Go again" and "Edit note".
+class _BeenCard extends StatelessWidget {
+  final SavedPlace place;
+  final SavedBasics? basics;
+  final SavedHub hub;
+  final VoidCallback onOpen;
+  const _BeenCard({required this.place, required this.basics, required this.hub, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final b = basics;
+    final photo = b?.photo;
+    final rating = place.rating;
+    final lat = b?.latitude;
+    final lng = b?.longitude;
+    final directions = lat == null || lng == null
+        ? null
+        : directionsUri(Restaurant(placeId: place.placeId, name: b?.name ?? '', latitude: lat, longitude: lng));
+    return Glass(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  photo == null ? const _PlainTile(size: 84) : _CardPhoto(photo: photo, hub: hub),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_titleOf(b, hub), style: text.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        if ([?b?.cuisine, ?b?.city].isNotEmpty)
+                          Text([?b?.cuisine, ?b?.city].join(' · '),
+                              style: text.bodySmall?.copyWith(color: AppColors.textSecondary), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 4),
+                        if (rating != null)
+                          Semantics(
+                            container: true,
+                            label: 'Your rating: $rating out of ${SavedPlace.maxRating}',
+                            excludeSemantics: true,
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                for (var i = 1; i <= SavedPlace.maxRating; i++)
+                                  Icon(i <= rating ? Icons.star_rounded : Icons.star_outline_rounded, size: 20, color: AppColors.gold),
+                                const SizedBox(width: 6),
+                                Text('Your rating', style: text.labelMedium?.copyWith(color: AppColors.textSecondary)),
+                              ],
+                            ),
+                          )
+                        else
+                          TextButton(
+                            onPressed: onOpen,
+                            style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero, alignment: Alignment.centerLeft),
+                            child: const Text('How was it? Tap to rate'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              // Google requires each photo's authors credited with it.
+              if (photo != null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final (i, a) in photo.authors.indexed)
+                      LinkText(label: i == 0 ? 'Photo: ${a.name}' : a.name, uri: a.uri, style: text.labelSmall),
+                  ],
+                ),
+              if (place.note != null) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(14)),
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: 'Your note · ', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
+                      TextSpan(text: place.note),
+                    ]),
+                    style: text.bodyMedium,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: directions == null
+                          ? null
+                          : () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              if (!await launchUrl(directions, mode: LaunchMode.externalApplication)) {
+                                messenger.showSnackBar(const SnackBar(content: Text('Could not open navigation app.')));
+                              }
+                            },
+                      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                      child: const Text('Go again'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: onOpen,
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      child: Text(place.note == null ? 'Add a note' : 'Edit note'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A Been card's photo, asked for only once the card is on screen (a list
+/// builds cards a little before they scroll into view, and each photo is a
+/// paid call), then kept in the hub while the app is open.
+class _CardPhoto extends StatefulWidget {
+  final DetailPhoto photo;
+  final SavedHub hub;
+  const _CardPhoto({required this.photo, required this.hub});
+
+  @override
+  State<_CardPhoto> createState() => _CardPhotoState();
+}
+
+class _CardPhotoState extends State<_CardPhoto> {
+  ScrollPosition? _position;
+
+  bool _checkScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _position?.removeListener(_scheduleCheck);
+    _position = Scrollable.maybeOf(context)?.position;
+    _position?.addListener(_scheduleCheck);
+    _scheduleCheck();
+  }
+
+  /// Every rebuild of the card, too: a new sort can move it on screen
+  /// without any scroll (cheap; at most once a frame).
+  @override
+  void didUpdateWidget(_CardPhoto old) {
+    super.didUpdateWidget(old);
+    _scheduleCheck();
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_scheduleCheck);
+    super.dispose();
+  }
+
+  /// Checks after the next layout, when the card's position is current (a
+  /// scroll notifies before the list has moved its cards).
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      _check();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Asks for the photo once any of it is inside the list's visible area.
+  void _check() {
+    if (!mounted) return;
+    final name = widget.photo.name;
+    if (widget.hub.photo(name) != null || widget.hub.photoFailed(name)) return;
+    final box = context.findRenderObject();
+    final view = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final visible = view is RenderBox && view.attached && view.hasSize
+        ? view.localToGlobal(Offset.zero) & view.size
+        : Offset.zero & MediaQuery.sizeOf(context);
+    if ((box.localToGlobal(Offset.zero) & box.size).overlaps(visible)) widget.hub.loadPhoto(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hub = widget.hub;
+    final photo = widget.photo;
+    final bytes = hub.photo(photo.name);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        width: 84,
+        height: 84,
+        color: AppColors.surface2,
+        child: bytes != null
+            ? Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                semanticLabel: 'Photo of this place',
+                errorBuilder: (_, _, _) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) => hub.photoBroken(photo.name));
+                  return const SizedBox.shrink();
+                },
+              )
+            : hub.photoFailed(photo.name)
+                ? IconButton(
+                    tooltip: 'Photo didn’t load. Try again',
+                    onPressed: () => hub.loadPhoto(photo.name, retry: true),
+                    icon: const Icon(Icons.refresh_rounded, color: AppColors.textMuted),
+                  )
+                : const Icon(Icons.restaurant_rounded, color: AppColors.textMuted),
       ),
     );
   }

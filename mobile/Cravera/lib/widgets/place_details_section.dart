@@ -535,7 +535,7 @@ class _Thumb extends StatelessWidget {
   /// credits, wrapped at the current text size, each at least a 48 dp tap
   /// target. Measured, never capped, so no author is ever cut off.
   static double height(BuildContext context, List<DetailPhoto> photos) {
-    // The style the credit is drawn in (_LinkText), bold when the system asks.
+    // The style the credit is drawn in (LinkText), bold when the system asks.
     var style = DefaultTextStyle.of(context).style.merge(Theme.of(context).textTheme.labelMedium);
     if (MediaQuery.boldTextOf(context)) style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
     final scaler = MediaQuery.textScalerOf(context);
@@ -608,7 +608,7 @@ class _Thumb extends StatelessWidget {
           ),
           // Google requires each author with the photo, each linking to their page.
           if (bytes != null)
-            for (final (i, author) in photo.authors.indexed) _LinkText(label: credits[i], uri: author.uri),
+            for (final (i, author) in photo.authors.indexed) LinkText(label: credits[i], uri: author.uri),
         ],
       ),
     );
@@ -644,7 +644,7 @@ class _ReviewTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Expanded(child: _LinkText(label: review.authorName, uri: review.authorUri, style: text.titleSmall)),
+              Expanded(child: LinkText(label: review.authorName, uri: review.authorUri, style: text.titleSmall)),
             ],
           ),
           // Stars and date wrap onto two lines at large text sizes.
@@ -665,7 +665,7 @@ class _ReviewTile extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(review.text, style: text.bodyMedium),
-          if (review.mapsUri != null) _LinkText(label: 'View on Google Maps', uri: review.mapsUri),
+          if (review.mapsUri != null) LinkText(label: 'View on Google Maps', uri: review.mapsUri),
         ],
       ),
     );
@@ -673,11 +673,11 @@ class _ReviewTile extends StatelessWidget {
 }
 
 /// A text link that opens outside the app, at least 48 dp tall; plain text without a link.
-class _LinkText extends StatelessWidget {
+class LinkText extends StatelessWidget {
   final String label;
   final String? uri;
   final TextStyle? style;
-  const _LinkText({required this.label, required this.uri, this.style});
+  const LinkText({super.key, required this.label, required this.uri, this.style});
 
   @override
   Widget build(BuildContext context) {

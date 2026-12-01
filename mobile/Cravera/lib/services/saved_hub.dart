@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/place_details.dart';
 import 'places_service.dart';
 import 'saved_places_service.dart';
 
@@ -10,7 +11,17 @@ enum SavedLoadStatus { idle, loading, loaded, failed }
 /// Fresh basics for one saved place, from the `saved-places` function. Never
 /// stored: fetched each time Saved opens (Google's terms).
 class SavedBasics {
-  const SavedBasics({required this.placeId, this.name, this.address, this.city, this.latitude, this.longitude, this.missing = false});
+  const SavedBasics({
+    required this.placeId,
+    this.name,
+    this.address,
+    this.city,
+    this.latitude,
+    this.longitude,
+    this.cuisine,
+    this.photo,
+    this.missing = false,
+  });
 
   final String placeId;
   final String? name;
@@ -18,6 +29,14 @@ class SavedBasics {
   final String? city;
   final double? latitude;
   final double? longitude;
+
+  /// Google's name for the place's main type ("Thai Restaurant"); null from
+  /// an older server.
+  final String? cuisine;
+
+  /// The place's first photo with its authors; the image comes from
+  /// `place-photo` and is fetched only where it is shown.
+  final DetailPhoto? photo;
 
   /// Google no longer knows this place (closed for good or removed).
   final bool missing;
@@ -84,6 +103,45 @@ class SavedHub extends ChangeNotifier {
   SavedLoadStatus _basicsStatus = SavedLoadStatus.idle;
   SavedLoadStatus get basicsStatus => _basicsStatus;
 
+  /// Photo images for Been cards (TASK-011 PR 2), by photo name: kept while
+  /// the app is open, so each is asked for once (each is a paid Google call),
+  /// and only when its card is shown.
+  final Map<String, Uint8List> _photos = {};
+  final Set<String> _photoLoading = {};
+  final Set<String> _photoFailed = {};
+
+  Uint8List? photo(String name) => _photos[name];
+  bool photoFailed(String name) => _photoFailed.contains(name);
+
+  /// Asks for [name]'s image unless it is here, on its way, or failed (a
+  /// failed one only on [retry]).
+  void loadPhoto(String name, {bool retry = false}) {
+    final p = places;
+    if (p == null || _photos.containsKey(name) || _photoLoading.contains(name)) return;
+    if (_photoFailed.contains(name) && !retry) return;
+    _photoFailed.remove(name);
+    _photoLoading.add(name);
+    final generation = _generation;
+    p.photoBytes(name).then((bytes) {
+      if (generation != _generation) return;
+      _photoLoading.remove(name);
+      bytes == null ? _photoFailed.add(name) : _photos[name] = bytes;
+      notifyListeners();
+    }, onError: (_) {
+      if (generation != _generation) return;
+      _photoLoading.remove(name);
+      _photoFailed.add(name);
+      notifyListeners();
+    });
+  }
+
+  /// A photo whose bytes aren't a readable image: shown as failed.
+  void photoBroken(String name) {
+    if (_photos.remove(name) == null) return;
+    _photoFailed.add(name);
+    notifyListeners();
+  }
+
   /// The most places the list fetches basics for (the function's limit).
   static const maxPlaces = 50;
 
@@ -97,6 +155,9 @@ class SavedHub extends ChangeNotifier {
     _unresolved = 0;
     _items = const [];
     _basics.clear();
+    _photos.clear();
+    _photoLoading.clear();
+    _photoFailed.clear();
     _status = SavedLoadStatus.idle;
     _basicsStatus = SavedLoadStatus.idle;
     notifyListeners();
