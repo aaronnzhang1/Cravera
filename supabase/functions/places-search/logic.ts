@@ -944,11 +944,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
         // at one price, and not the places already shown): Try again instead.
         if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
         if (seenSome()) results = [];
-        // Every place was a "no", and the judge was asked for the extra
-        // search's places (TASK-012): it found none of them relevant, so they
-        // are not "the closest". The first search's places stay; with none
-        // left, the answer is the plain "this search found no open match".
-        else if (needsDenied) results = results.filter((r) => !altOnly.has(r.placeId));
+        // With needs checked (TASK-012), an extra-search place the judge
+        // found irrelevant is never "the closest": it is neither what the
+        // first search found nor a fit. The first search's places stay; if
+        // none are left, the ones the needs check set aside (Google says no)
+        // are the closest; with none of those either, the answer is the
+        // plain "this search found no open match".
+        else if (needs.length > 0) {
+          const first = results.filter((r) => !altOnly.has(r.placeId));
+          results = first.length > 0 ? first : deniedFirst;
+        }
       }
     }
   }

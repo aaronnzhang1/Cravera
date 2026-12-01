@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowAll } from "../_shared/quota.testing.ts";
 import { ATTRIBUTES } from "../place-details/take.ts";
-import { GEMINI_URL, NEED_FIELDS, validateIntent } from "./gemini.ts";
+import { GEMINI_URL, NEED_FIELDS, validateIntent, withoutNeedWords } from "./gemini.ts";
 import { checkNeeds, closestOrder, codeOrder, FIELD_MASK, fitOrder, handle, PLACES_URL, type RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
@@ -253,6 +253,60 @@ test("every place a no, and the judge rejects the extra search's places: they ar
   assert.equal(down.status, 200);
   const downBody = await down.json() as Answer;
   assert.deepEqual([ids(downBody), downBody.matched], [["first-no"], false]);
+});
+
+test("the first search's place is a no, and the judge rejects the extra search's place: the first search's place is the closest, not the rejected one (adversarial round 5 on #64)", async () => {
+  const thin = { ...patio, altQueries: ["thai patio dining"] };
+  const none = (n: number) => geminiAnswer({ order: Array.from({ length: n }, (_, i) => ({ ref: `c${i + 1}`, fit: "none" })) });
+  const two = () => [places(place("first-no", 0.002, { outdoorSeating: false })), places(place("extra-unknown", 0.001))];
+  const body = await (await handle(search(thin), env, fakeGoogle(two(), [none(1)]).fn)).json() as Answer;
+  assert.deepEqual([ids(body), body.matched], [["first-no"], false]);
+  assert.deepEqual(body.results[0].checked?.map((c) => c.text), ["Takeout: Google doesn't say", "Outdoor seating: no, per Google"]);
+  // An app that can't say "closest" gets Try again; with a place already shown left out, "no new places".
+  assert.equal((await handle(search(thin, { closestOk: false }), env, fakeGoogle(two(), [none(1)]).fn)).status, 502);
+  const seen = await (await handle(search(thin, { excludePlaceIds: ["old"] }), env, fakeGoogle([places(place("old", 0.003), place("first-no", 0.002, { outdoorSeating: false })), places(place("extra-unknown", 0.001))], [none(1)]).fn)).json() as Answer;
+  assert.deepEqual([ids(seen), seen.noNewPlaces], [[], true]);
+  // A first-search place Google doesn't deny, judged none too, is the closest as before; the rejected extra one still goes.
+  const mixed = () => [places(place("first-unknown", 0.003), place("first-no", 0.002, { outdoorSeating: false })), places(place("extra-unknown", 0.001))];
+  const kept = await (await handle(search(thin), env, fakeGoogle(mixed(), [none(2)]).fn)).json() as Answer;
+  assert.deepEqual([ids(kept), kept.matched], [["first-unknown"], false]);
+  // Nothing from the first search at all, and the judge rejects the extra place: the plain empty answer.
+  const empty = await (await handle(search(thin), env, fakeGoogle([places(), places(place("extra-unknown", 0.001))], [none(1)]).fn)).json() as Answer;
+  assert.deepEqual([ids(empty), empty.matched, empty.noNewPlaces], [[], undefined, undefined]);
+});
+
+test("the judge's copy of the intent carries no wording of a checked need; the search itself is unchanged (adversarial round 5 on #64)", async () => {
+  assert.equal(withoutNeedWords("Thai restaurant with outdoor seating", ["outdoorSeating"]), "Thai restaurant");
+  assert.equal(withoutNeedWords("vegetarian ramen to go", ["takeout", "servesVegetarianFood"]), "ramen");
+  assert.equal(withoutNeedWords("tacos and beer on a patio for a big group", ["servesBeer", "outdoorSeating", "goodForGroups"]), "tacos");
+  assert.equal(withoutNeedWords("outdoor seating", ["outdoorSeating"]), "");
+  assert.equal(withoutNeedWords("Thai restaurant with outdoor seating", []), "Thai restaurant with outdoor seating");
+  // A need takes only its own wording.
+  assert.equal(withoutNeedWords("wine bar with outdoor seating", ["outdoorSeating"]), "wine bar");
+
+  const worded = { ...patio, textQuery: "Thai restaurant with outdoor seating to go", dishes: ["pad thai", "outdoor seating", "takeout curry"], wants: ["patio"] };
+  const judgedIntent = (g: ReturnType<typeof fakeGoogle>) => JSON.parse(String(g.geminiCalls().at(-1)!.body.input)).intent;
+  // A reused intent.
+  const reused = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  const body = await (await handle(search(worded), env, reused.fn)).json() as Answer;
+  assert.equal(judgedIntent(reused).textQuery, "Thai restaurant");
+  assert.deepEqual(judgedIntent(reused).dishes, ["pad thai", "curry"]);
+  assert.deepEqual(judgedIntent(reused).wants, []);
+  // Google is still asked with the guest's own search text, and the answer's intent keeps it.
+  assert.equal(reused.placesCalls()[0].body.textQuery, "Thai restaurant with outdoor seating to go");
+  assert.equal(body.intent.textQuery, "Thai restaurant with outdoor seating to go");
+  // A fresh craving: Gemini's own intent.
+  const fresh = fakeGoogle([places(place("a", 0.001))], [geminiAnswer(worded), allStrong(1)]);
+  await handle(request({ query: "thai with a patio to go", ...here, closestOk: true }), env, fresh.fn);
+  assert.equal(judgedIntent(fresh).textQuery, "Thai restaurant");
+  // Only a need's words: the judge still gets a kind of place to judge against.
+  const bare = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...patio, textQuery: "outdoor seating" }), env, bare.fn);
+  assert.equal(judgedIntent(bare).textQuery, "restaurant");
+  // Without needs the judge's intent is the intent, as before.
+  const plain = fakeGoogle([places(place("a", 0.001))], [allStrong(1)]);
+  await handle(search({ ...thai, textQuery: "Thai restaurant with outdoor seating" }), env, plain.fn);
+  assert.equal(judgedIntent(plain).textQuery, "Thai restaurant with outdoor seating");
 });
 
 test("a want that repeats a checked need stays out of the judge, for a fresh craving and a reused intent (adversarial round 3 on #64)", async () => {

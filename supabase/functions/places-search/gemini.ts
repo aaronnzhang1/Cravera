@@ -165,14 +165,33 @@ export function needAnswer(need: NeedField, value: unknown): { state: "yes" | "n
  */
 const NEED_WORDS: Record<NeedField, RegExp> = {
   takeout: /take[ -]?out|take[ -]?away|to[ -]go|carry[ -]?out|take (?:it )?home|pick[ -]?up/i,
-  delivery: /deliver/i,
+  delivery: /deliver(?:y|ed|s)?/i,
   dineIn: /dine[ -]?in|eat[ -]in|sit[ -]?down|dining in/i,
-  servesVegetarianFood: /vegetarian|veggie/i,
-  outdoorSeating: /outdoor|outside|patio|terrace|al ?fresco/i,
-  goodForGroups: /group|party|parties/i,
-  servesBeer: /beer/i,
-  servesWine: /wine/i,
+  servesVegetarianFood: /(?:vegetarian|veggie)(?:[ -](?:options?|food|dishes|friendly))?/i,
+  outdoorSeating: /(?:outdoor|outside|patio|terrace|al ?fresco)(?:[ -](?:seating|dining|tables?|area|space))?/i,
+  goodForGroups: /(?:(?:big|large|good for) )?(?:groups?|party|parties)/i,
+  servesBeer: /beers?/i,
+  servesWine: /wines?/i,
 };
+
+/** Words left dangling when a need's wording is taken out of a phrase. */
+const DANGLING = /^(?:with|and|or|for|plus|that|has|have|on|in|at|to|of|a|an|the|,|&)$/i;
+
+/**
+ * [text] without the wording of the checked [needs], for the judge only:
+ * "Thai restaurant with outdoor seating" becomes "Thai restaurant". Google's
+ * own field answers a need; the judge sees no such field, so it must not be
+ * left to infer the answer from a review and hide a place over it.
+ */
+export function withoutNeedWords(text: string, needs: NeedField[]): string {
+  let t = text;
+  for (const n of needs) t = t.replace(new RegExp(NEED_WORDS[n].source, "gi"), " ");
+  const kept = t.split(/\s+/).filter(Boolean);
+  // Connecting words that now join nothing, at either end.
+  while (kept.length > 0 && DANGLING.test(kept[kept.length - 1])) kept.pop();
+  while (kept.length > 0 && DANGLING.test(kept[0])) kept.shift();
+  return kept.join(" ");
+}
 
 /** Needs from the fixed list only, each once, in the list's own order. */
 function needsOf(v: unknown): NeedField[] {
@@ -513,10 +532,21 @@ export async function judge(
   // against. Needs too (TASK-012): code checks them against Google's own
   // fields, which the judge doesn't see, so it must not guess at them and
   // hide a place Google never said no for.
-  const { altQueries: _alt, sort: _sort, needs, ...rest } = intent;
-  // A want that repeats a need ("outdoor seating" beside outdoorSeating) goes
-  // too: the judge would weigh it from review text, against Google's field.
-  const asked = { ...rest, wants: rest.wants.filter((w) => !(needs ?? []).some((n) => NEED_WORDS[n].test(w))) };
+  const { altQueries: _alt, sort: _sort, needs = [], ...rest } = intent;
+  // The judge's copy of the intent says nothing of a checked need, wherever
+  // the wording sits: a want that repeats it ("outdoor seating" beside
+  // outdoorSeating) goes, and so does its wording inside the search text and
+  // the dishes. Otherwise the judge would weigh it from review text, against
+  // Google's field. The search itself still uses the intent as it is.
+  const mentions = (w: string) => needs.some((n) => NEED_WORDS[n].test(w));
+  const dishes = rest.dishes?.map((d) => withoutNeedWords(d, needs)).filter((d) => d !== "");
+  const asked = {
+    ...rest,
+    // The kind of place, if taking the need's words out leaves nothing else.
+    textQuery: withoutNeedWords(rest.textQuery, needs) || "restaurant",
+    wants: rest.wants.filter((w) => !mentions(w)),
+    ...(dishes && dishes.length > 0 ? { dishes } : { dishes: undefined }),
+  };
   const input = JSON.stringify({ intent: asked, candidates });
   const raw = await callGemini(config, JUDGE_SYSTEM, input, JUDGEMENT_SCHEMA, 1200, timeoutMs, JUDGE_TIMEOUT_MS);
   return validateJudgement(raw, candidates.map((c) => c.ref));
