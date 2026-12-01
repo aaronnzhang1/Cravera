@@ -246,6 +246,11 @@ test("grounding: a note may name only what this place's own data names (adversar
   assert.equal(ground(wish, place, true), wish);
   assert.equal(ground(wish, place, false), null);
   assert.equal(ground("A cozy ramen spot. It suits your mood.", place, false), "A cozy ramen spot.");
+  // even when a review of the place uses those words (adversarial round 4 on #63)
+  const moody = placeWords(rich({ reviews: [review("The cozy ramen spot can suit a quiet mood, whatever you crave or want.")] }));
+  assert.equal(ground("This cozy ramen spot will suit the mood you are in. The broth is rich.", moody, false), "The broth is rich.");
+  assert.equal(ground("Cozy ramen for whatever you crave.", moody, false), null);
+  assert.equal(ground("This cozy ramen spot will suit the mood you are in.", moody, true), "This cozy ramen spot will suit the mood you are in.");
 
   // a place Google says nothing about has only its type and attributes
   const bare = placeWords(details({ editorialSummary: null, reviewSummary: null, reviews: [] }));
@@ -384,6 +389,11 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   ]) {
     assert.equal((await explain(answering(ok), rich(), saved, 5000)).take.source, "ai", ok);
   }
+
+  // A review's own craving words don't lend themselves to a saved place's note; the rest of the note stays (adversarial round 4 on #63).
+  const moody = rich({ reviews: [review("The cozy ramen spot can suit a quiet mood.")] });
+  const fromSaved = await explain(answering("This cozy ramen spot will suit the mood you are in. The broth is rich."), moody, saved, 5000);
+  assert.deepEqual(fromSaved.take, { text: "The broth is rich.", source: "ai", whatItIs: "The broth is rich.", whyItSuitsYou: null });
 
   // With a craving, mentioning it is fine and the usual prompt is sent.
   const withCraving = await explain(answering("This ramen spot with rich broth is the answer to your craving."), rich(), noRange, 5000);

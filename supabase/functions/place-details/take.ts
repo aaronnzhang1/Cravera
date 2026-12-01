@@ -203,7 +203,8 @@ const NEUTRAL = new Set(
 );
 
 /** Words about what the guest wants: plain only when the guest sent a craving.
- * From Saved there is none, so a note that speaks of one loses that sentence. */
+ * From Saved there is none, so a note that speaks of one loses that sentence,
+ * even when a review of the place uses the same words. */
 const CRAVING_WORDS = new Set("want wants wanted wish crave craves craving cravings mood ask asks asked looking suit suits suited answer answers".split(" "));
 
 /** A note's words: lower case, straight apostrophes, letters only (a hyphen splits a word). */
@@ -252,7 +253,10 @@ export function ground(note: string, place: Set<string>, hasCraving: boolean): s
   for (const sentence of note.split(/(?<=[.!?])\s+/)) {
     const own = new Set<string>();
     const ok = words(sentence).every((w) => {
-      if (NEUTRAL.has(w) || (hasCraving && CRAVING_WORDS.has(w))) return true;
+      // Decided before the place's words: a review that says "suits any mood"
+      // must not lend those words to a note for a guest who sent no craving.
+      if (CRAVING_WORDS.has(w)) return hasCraving;
+      if (NEUTRAL.has(w)) return true;
       const found = lemmas(w).find((l) => place.has(l));
       if (found === undefined) return false;
       own.add(found);
