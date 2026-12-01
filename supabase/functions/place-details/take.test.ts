@@ -74,6 +74,16 @@ test("take: anything we can't check is dropped", () => {
     "Grab a bite any time.",
     "See https://example.com for the menu.", // link
     "Menu at example.com.",
+    "More at example.dev today.", // a bare domain
+    "There are a couple of tables.", // a quantity without a number word (adversarial round 1 on #63)
+    "Go as a pair.",
+    "Try the double burger.",
+    "The meal is complimentary.", // a price without a price word
+    "Kids eat free.",
+    "Dessert is on the house.",
+    "You pay at the counter.",
+    "Service runs from dusk to dawn.", // hours without an hours word
+    "Fresh bread daily.",
     "A. B. C. D.", // too many sentences
     "x".repeat(281), // too long
     "",
@@ -82,6 +92,8 @@ test("take: anything we can't check is dropped", () => {
   ]) {
     assert.equal(checkTake(bad), null, String(bad));
   }
+  // "free" after a hyphen is a diet, not a price.
+  assert.equal(checkTake("Lots of gluten-free options."), "Lots of gluten-free options.");
 });
 
 test("template take: checked fields only, no numbers, prices or hours, and no claim of a fit", () => {
@@ -115,12 +127,23 @@ function geminiAnswer(payload: unknown) {
   }));
 }
 
-/** A Gemini answer with both notes backed by the fictional place's own text. */
+const review = (text: string) => ({ authorName: "A", authorUri: null, authorPhotoUri: null, rating: 4, relativeTime: null, text, mapsUri: null });
+
+/** The fictional place with enough of Google's text to write a note from. */
+const rich = (over: Partial<Details> = {}): Details =>
+  details({
+    editorialSummary: "A fictional ramen spot with a rich broth and a cozy, lively room.",
+    reviews: [
+      review("Great broth and friendly staff. The spicy miso is the one to get."),
+      review("Too salty for me, but the crispy tofu with tangy slaw was a comforting, quick lunch in a quiet corner."),
+    ],
+    ...over,
+  });
+
+/** A Gemini answer with both notes written in the fictional place's own words. */
 const notes = (over: Record<string, unknown> = {}) => ({
-  whatItIs: "A small ramen spot with a rich broth.",
-  whatItIsEvidence: ["A fictional ramen spot"],
-  whyItSuitsYou: "You wanted cozy ramen, and you can eat in here.",
-  whyEvidence: ["dineIn"],
+  whatItIs: "A cozy ramen spot known for its rich broth.",
+  whyItSuitsYou: "You wanted cozy ramen, and reviewers praise the broth here.",
   facts: [],
   reviewOrder: [],
   ...over,
@@ -130,66 +153,75 @@ const gemini = (payload: unknown) => ({ key: "fake-gemini", model: "gemini-3.5-f
 
 test("explain: a checked Gemini answer is used; a bad take falls back to the template", async () => {
   const good = gemini(notes({ facts: ["dineIn", "takeout"], reviewOrder: [2] }));
-  const r = await explain(good, details(), noRange, 5000);
+  const r = await explain(good, rich(), noRange, 5000);
   assert.deepEqual(r.take, {
     // one text with both notes, for an app built before TASK-008
-    text: "A small ramen spot with a rich broth. You wanted cozy ramen, and you can eat in here.",
+    text: "A cozy ramen spot known for its rich broth. You wanted cozy ramen, and reviewers praise the broth here.",
     source: "ai",
-    whatItIs: "A small ramen spot with a rich broth.",
-    whyItSuitsYou: "You wanted cozy ramen, and you can eat in here.",
+    whatItIs: "A cozy ramen spot known for its rich broth.",
+    whyItSuitsYou: "You wanted cozy ramen, and reviewers praise the broth here.",
   });
   assert.deepEqual(r.why.map((f) => f.field), ["dineIn"]);
 
   const bad = gemini(notes({ whatItIs: "Open till midnight, mains 15.", whyItSuitsYou: "It costs 20 and closes late." }));
-  assert.deepEqual((await explain(bad, details(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null });
+  assert.deepEqual((await explain(bad, rich(), noRange, 5000)).take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null });
 
   const down = { ...good, fetchFn: async () => new Response("", { status: 503 }) };
-  const f = await explain(down, details(), noRange, 5000);
+  const f = await explain(down, rich(), noRange, 5000);
   assert.equal(f.take.source, "template");
   assert.deepEqual(f.why, []);
 
   // no time left: Gemini isn't called
   let called = false;
-  await explain({ ...good, fetchFn: async () => { called = true; return geminiAnswer({}); } }, details(), noRange, 100);
+  await explain({ ...good, fetchFn: async () => { called = true; return geminiAnswer({}); } }, rich(), noRange, 100);
   assert.equal(called, false);
 });
 
-test("evidence: a note counts only with a passage from Google's own text about this place", async () => {
-  const { backed, googleTexts } = await import("./take.ts");
-  const d = details({
-    editorialSummary: "A fictional ramen spot.",
-    reviewSummary: { text: "People mention the “slow-cooked” pork broth.", disclosure: null },
-    reviews: [{ authorName: "A", authorUri: null, authorPhotoUri: null, rating: 5, relativeTime: null, text: "The  spicy miso\nis the one to get.", mapsUri: null }],
-  });
-  assert.equal(googleTexts(d).length, 3);
-  // word for word, whatever the case, quote marks, spacing, or an ellipsis around it
-  for (const real of ["a fictional ramen spot", "\"A fictional ramen spot.\"", "the \"slow-cooked\" pork broth", "…spicy miso is the one to get…", "The spicy miso is the one"]) {
-    assert.equal(backed([real], d, false), true, real);
+test("grounding: a note may name only what this place's own data names (adversarial round 1 on #63)", async () => {
+  const { ground, placeWords, stem } = await import("./take.ts");
+  // endings don't matter
+  for (const [a, b] of [["noodles", "noodle"], ["grilled", "grill"], ["chopped", "chop"], ["spicy", "spice"], ["friendly", "friend"], ["chef's", "chef"], ["Dishes".toLowerCase(), "dish"]]) {
+    assert.equal(stem(a), stem(b), `${a} / ${b}`);
   }
-  for (const fake of [
-    "a famous tonkotsu broth", // not in the text
-    "ramen", // one word
-    "spicy miso", // too short to show anything
-    "ramen spot. People mention", // spans two separate texts
-    "",
-    7,
-    null,
-    { text: "A fictional ramen spot" },
+  const place = placeWords(rich());
+
+  // every describing word is Google's: kept whole
+  for (const ok of [
+    "A cozy ramen spot known for its rich broth.",
+    "Reviewers love the spicy miso and the friendly staff.",
+    "It's a lively room, and people praise the crispy tofu with tangy slaw!",
+    "You can eat in, and the broth is rich.", // "eat in" is our wording of dineIn, which Places reports true
+    "They deliver ramen.", // delivery is true
   ]) {
-    assert.equal(backed([fake], d, false), false, String(fake));
+    assert.equal(ground(ok, place), ok, ok);
   }
-  assert.equal(backed("A fictional ramen spot", d, false), false, "not a list");
-  assert.equal(backed([], d, false), false);
-  // only the first three items are read
-  assert.equal(backed(["no", "nope", "never", "A fictional ramen spot"], d, false), false);
-  // an attribute counts only where allowed ("Why it suits you"), and only when Places reports it true
-  assert.equal(backed(["dineIn"], d, true), true);
-  assert.equal(backed(["dineIn"], d, false), false);
-  assert.equal(backed(["takeout"], d, true), false, "reported false");
-  assert.equal(backed(["outdoorSeating"], d, true), false, "not reported");
-  assert.equal(backed(["rating"], d, true), false, "a quantity is never evidence");
-  // a place Google says nothing about: no passage can exist
-  assert.equal(backed(["A fictional ramen spot"], details({ editorialSummary: null, reviews: [] }), false), false);
+
+  // a word Google's text doesn't have: that sentence goes, the others stay
+  assert.equal(
+    ground("A cozy spot with a rich broth. The staff keep a dedicated gluten-free fryer. Reviewers love the spicy miso.", place),
+    "A cozy spot with a rich broth. Reviewers love the spicy miso.",
+  );
+  for (const invented of [
+    "The staff keep a dedicated gluten-free fryer.", // the reviewer's example
+    "A cozy ramen spot with a famous tonkotsu broth.",
+    "Rich broth, a lively room and a huge patio.",
+    "A cozy ramen spot with takeout.", // Places reports takeout false, and no review mentions it
+    "A cozy ramen spot with outdoor seating.", // not reported at all
+    "A romantic ramen spot with rich broth.", // a feeling nobody described
+  ]) {
+    assert.equal(ground(invented, place), null, invented);
+  }
+  // an attribute's words count only when Places reports it true
+  assert.equal(ground("A cozy ramen spot with takeout.", placeWords(rich({ attributes: { takeout: true } }))), "A cozy ramen spot with takeout.");
+
+  // nothing of the place in it: an opinion about nothing isn't a note
+  assert.equal(ground("A great spot you will really love.", place), null);
+  assert.equal(ground("A great ramen spot.", place), null, "a single word of the place's is too little");
+
+  // a place Google says nothing about has only its type and attributes
+  const bare = placeWords(details({ editorialSummary: null, reviewSummary: null, reviews: [] }));
+  assert.equal(ground("A cozy ramen spot known for its rich broth.", bare), null);
+  assert.equal(ground("A ramen restaurant where they deliver.", bare), "A ramen restaurant where they deliver.");
 });
 
 test("explain: each note stands or falls on its own checks", async () => {
@@ -197,43 +229,45 @@ test("explain: each note stands or falls on its own checks", async () => {
   const orig = console.error;
   console.error = (...a: unknown[]) => logged.push(...a);
   try {
-    // "What it is" without real evidence: the template; a good "Why it suits you" stays, and the label says AI.
-    const noQuote = await explain(gemini(notes({ whatItIsEvidence: ["a famous tonkotsu broth"] })), details(), noRange, 5000);
-    assert.deepEqual(noQuote.take, {
-      text: `${TEMPLATE} You wanted cozy ramen, and you can eat in here.`,
+    // "What it is" names something Google's text doesn't: the template; a good "Why it suits you" stays, and the label says AI.
+    const invented = await explain(gemini(notes({ whatItIs: "A famous spot for tonkotsu." })), rich(), noRange, 5000);
+    assert.deepEqual(invented.take, {
+      text: `${TEMPLATE} You wanted cozy ramen, and reviewers praise the broth here.`,
       source: "ai",
       whatItIs: TEMPLATE,
-      whyItSuitsYou: "You wanted cozy ramen, and you can eat in here.",
+      whyItSuitsYou: "You wanted cozy ramen, and reviewers praise the broth here.",
     });
-    // an attribute is not evidence for "What it is"
-    assert.equal((await explain(gemini(notes({ whatItIsEvidence: ["dineIn"] })), details(), noRange, 5000)).take.whatItIs, TEMPLATE);
 
-    // "Why it suits you" that breaks a word rule, or has no real evidence, is left out; "What it is" stays.
-    for (const over of [
-      { whyItSuitsYou: "It is cheap and open late." },
-      { whyEvidence: ["takeout"] }, // Places reports takeout false
-      { whyEvidence: ["they have a huge patio"] },
-      { whyEvidence: [] },
-      { whyEvidence: null },
-      { whyItSuitsYou: 5 },
+    // "Why it suits you" that breaks a word rule, or names what the data doesn't, is left out; "What it is" stays.
+    for (const whyItSuitsYou of [
+      "It is cheap and open late.",
+      "You wanted vegan ramen, and this spot has vegan broth.", // "vegan" is only in the craving
+      "You will love the huge patio.",
+      "A great pick for you.", // says nothing about the place
+      5,
     ]) {
-      const r = await explain(gemini(notes(over)), details(), noRange, 5000);
-      assert.deepEqual(r.take, { text: "A small ramen spot with a rich broth.", source: "ai", whatItIs: "A small ramen spot with a rich broth.", whyItSuitsYou: null }, JSON.stringify(over));
+      const r = await explain(gemini(notes({ whyItSuitsYou })), rich(), { craving: "vegan ramen", priceLevels: [] }, 5000);
+      assert.deepEqual(r.take, { text: "A cozy ramen spot known for its rich broth.", source: "ai", whatItIs: "A cozy ramen spot known for its rich broth.", whyItSuitsYou: null }, String(whyItSuitsYou));
     }
+
+    // One invented sentence is removed; the rest of the note is kept.
+    const part = await explain(gemini(notes({ whyItSuitsYou: "Reviewers praise the rich broth. There is a dedicated gluten-free fryer." })), rich(), noRange, 5000);
+    assert.equal(part.take.whyItSuitsYou, "Reviewers praise the rich broth.");
 
     // Gemini may say the data shows no fit: no "Why it suits you", and nothing is logged as dropped.
     logged.length = 0;
-    const noFit = await explain(gemini(notes({ whyItSuitsYou: "  ", whyEvidence: [] })), details(), noRange, 5000);
+    const noFit = await explain(gemini(notes({ whyItSuitsYou: "  " })), rich(), noRange, 5000);
     assert.equal(noFit.take.whyItSuitsYou, null);
     assert.equal(noFit.take.source, "ai");
     assert.deepEqual(logged, []);
 
-    // A place Google says nothing about gets no AI "What it is", whatever Gemini writes.
+    // A place Google says nothing about gets no AI note in words it has no data for.
     const bare = details({ editorialSummary: null, reviews: [] });
     const r = await explain(gemini(notes()), bare, noRange, 5000);
-    assert.equal(r.take.whatItIs, TEMPLATE);
+    assert.deepEqual(r.take, { text: TEMPLATE, source: "template", whatItIs: TEMPLATE, whyItSuitsYou: null });
     // Dropped notes are logged as labels only, never the words.
-    assert.ok(logged.length > 0 && logged.every((v) => /^place-details: (what-it-is|why-it-suits-you) dropped by checks$/.test(String(v))));
+    assert.equal(logged.length, 2);
+    assert.ok(logged.every((v) => /^place-details: (what-it-is|why-it-suits-you) dropped by checks$/.test(String(v))));
   } finally {
     console.error = orig;
   }
@@ -285,7 +319,7 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   });
   const saved = { craving: null, priceLevels: [] };
 
-  const clean = await explain(answering("A cozy ramen spot with a rich broth."), details(), saved, 5000);
+  const clean = await explain(answering("A cozy ramen spot with a rich broth."), rich(), saved, 5000);
   assert.deepEqual(clean.take, {
     text: "A cozy ramen spot with a rich broth.",
     source: "ai",
@@ -296,30 +330,30 @@ test("explain without a craving: the prompt asks for no craving, and a take that
   assert.ok(!sent[0].includes("suits the guest's craving"), "the craving prompt is not");
 
   for (const claim of [
-    "This spot will satisfy your craving.",
-    "This spot is exactly what you were looking for.",
-    "It matches your mood with its warm room.",
-    "Just what you wanted on a cold night.",
-    "A perfect fit for you with its rich broth.",
+    // each would pass the grounding check: only the craving claim stops it
+    "This ramen spot with rich broth is the answer to your craving.",
+    "This cozy ramen spot is exactly what you were looking for.",
+    "It matches your mood with its cozy room and rich broth.",
+    "Rich broth and a cozy room, just what you wanted.",
+    "A perfect fit for you with its rich broth and cozy room.",
   ]) {
-    const claims = await explain(answering(claim), details(), saved, 5000);
+    const claims = await explain(answering(claim), rich(), saved, 5000);
     assert.equal(claims.take.source, "template", `a claim about a request nobody made is dropped: ${claim}`);
   }
   // Ordinary descriptions still pass.
   for (const ok of [
     "Known for a rich broth and a lively room.",
     "Locals like it for quick lunches and friendly staff.",
-    "The broth is rich and your order arrives quickly.",
     "A cozy spot if you are looking for a quiet lunch.",
     "The crispy tofu is a perfect match for the tangy slaw.",
     "Try the rich broth if you crave something comforting.",
   ]) {
-    assert.equal((await explain(answering(ok), details(), saved, 5000)).take.source, "ai", ok);
+    assert.equal((await explain(answering(ok), rich(), saved, 5000)).take.source, "ai", ok);
   }
 
   // With a craving, mentioning it is fine and the usual prompt is sent.
-  const withCraving = await explain(answering("This spot will satisfy your craving."), details(), noRange, 5000);
-  assert.equal(withCraving.take.whatItIs, "This spot will satisfy your craving.");
-  assert.equal(withCraving.take.whyItSuitsYou, "You wanted cozy ramen, and you can eat in here.");
+  const withCraving = await explain(answering("This ramen spot with rich broth is the answer to your craving."), rich(), noRange, 5000);
+  assert.equal(withCraving.take.whatItIs, "This ramen spot with rich broth is the answer to your craving.");
+  assert.equal(withCraving.take.whyItSuitsYou, "You wanted cozy ramen, and reviewers praise the broth here.");
   assert.ok(sent[sent.length - 1].includes("suits the guest's craving"));
 });
