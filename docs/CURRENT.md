@@ -1,5 +1,15 @@
 # Handoff
 
+## READ FIRST (2026-12-01, the session ended early on the usage limit)
+
+- **You are on `feat/task-011-ratings` (from `main`): work in progress, pushed, no PR yet.** It is PR 1 of the Saved plan the maintainer approved on 2026-12-01 (three PRs: 1 ratings, the "been on" date and a revision; 2 the new Saved layout, mockups "Saved v2" in the artifact; 3 "Open now from your list", live hours for the 3 nearest places only, his choice). The plan is not yet in `docs/plans/v0.4-execution.md`: add it with PR 1.
+- **Done:** the migration `supabase/migrations/20261201090000_saved_places_ratings.sql` and its database tests (`supabase test db` on the local stack: 91 passed). **Written but not finished:** the app's model, service, hub, the stars in the saved place sheet, and tests. `flutter analyze` clean; `flutter test`: 392 passed, **1 failing**: `saved_screen_test.dart`, "your rating: stars on a place you have been to…" (a finder finds nothing; most likely `find.bySemanticsLabel('Your rating: not rated yet')` against `_YourRating` in `bookmarks_screen.dart`). Fix that first.
+- **Not applied to the hosted database:** the migration needs the maintainer's word. Docker Desktop was started on the PC for the local stack.
+- **Then:** the draft PR (L3), local Codex adversarial review, cloud Codex.
+- **#64 (TASK-012) is still open** on `feat/task-012-checked-wants`: six adversarial rounds, round 6's fix unreviewed; `places-search` v61 on the hosted project is its branch deploy; a daytime run of `thai-patio` and `taiwanese` is owed; the maintainer has not said to merge it.
+- **Merged this session:** #62, #63, #65 (Home v2). The emulator holds a Home v2 build.
+- Everything below is the handoff as written on #64's branch.
+
 ## v0.4 · TASK-012 checked wants, draft #64; TASK-008 merged (#63) (release v0.4.0)
 
 - **Order (maintainer, 2026-11-29):** step 3 (TASK-UI-5 part 2) → step 2 rate limits → TASK-009a address suggestions → TASK-007 → 008 → 010 → 011 → location privacy grid → TASK-009b saved addresses → release gates. Criteria: [v0.4 execution plan](plans/v0.4-execution.md).
