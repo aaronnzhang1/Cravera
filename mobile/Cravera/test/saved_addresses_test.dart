@@ -314,6 +314,45 @@ void main() {
     expect(store.rows, isEmpty);
   });
 
+  test('a late save answer does not bring back a place removed meanwhile', () async {
+    final store = FakeAddresses();
+    final session = AppSession(auth: FakeAuth(), addresses: store);
+    store.listGate = Completer<void>();
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    // Stored, answer held back; a list read shows it, and it is removed.
+    store.addGate = Completer<void>();
+    final saving = session.saveAddress(AddressKind.home, 'Home', 'fake-home');
+    await pumpEventQueue();
+    store.listGate!.complete();
+    await pumpEventQueue();
+    final shown = session.savedAddresses.single;
+    expect(await session.removeAddress(shown.id), AddressOutcome.ok);
+    store.addGate!.complete();
+    await saving;
+    await pumpEventQueue();
+    expect(session.savedAddresses, isEmpty);
+  });
+
+  testWidgets('the save dialog fits a small phone with the keyboard up', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _open(tester);
+    await _openSheet(tester);
+    await _pickExample(tester);
+    await tester.ensureVisible(find.text('Save this place'));
+    await tester.tap(find.text('Save this place'));
+    await _settle(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.tap(find.text('Another place'));
+    await _settle(tester);
+    await tester.ensureVisible(find.widgetWithText(TextField, 'Name'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Gym');
+    await _settle(tester);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+  });
+
   test('another account never sees the previous one’s saved places, even from a late answer', () async {
     final store = FakeAddresses()..rows.add(const SavedAddress(id: 'h', kind: AddressKind.home, label: 'Home', placeId: 'fake-home'));
     final auth = FakeAuth();

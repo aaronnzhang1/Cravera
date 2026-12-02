@@ -1503,6 +1503,8 @@ class _SaveAddressDialogState extends State<_SaveAddressDialog> {
   Widget build(BuildContext context) {
     final name = _name.text.trim();
     return AlertDialog(
+      // Scrolls on a small phone with the keyboard up, or with large text.
+      scrollable: true,
       title: const Text('Save this place'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
