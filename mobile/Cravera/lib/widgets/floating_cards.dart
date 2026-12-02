@@ -80,9 +80,20 @@ class _FloatingCardsState extends State<FloatingCards> with SingleTickerProvider
                 animation: _time,
                 builder: (context, _) {
                   final t = _time.value;
-                  return Stack(
-                    clipBehavior: Clip.hardEdge,
-                    children: [for (var i = 0; i < _cards.length; i++) _place(i, cards[i], t, box.biggest)],
+                  // Cards fade out as they reach the top, so none is seen cut
+                  // in half by the edge of the screen.
+                  return ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.white],
+                      stops: [0.06, 0.2],
+                    ).createShader(bounds),
+                    child: Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [for (var i = 0; i < _cards.length; i++) _place(i, cards[i], t, box.biggest)],
+                    ),
                   );
                 },
               );

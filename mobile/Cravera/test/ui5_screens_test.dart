@@ -336,7 +336,7 @@ void main() {
     await _guestHome(tester, FakePlaces((q) => q == 'ramen' ? [_place('a', 'Test Noodle House')] : []));
     await _searchFor(tester, 'ramen');
     expect(find.text('Test Noodle House'), findsOneWidget);
-    await _tapVisible(tester, find.text('New craving'));
+    await _tapVisible(tester, find.byTooltip('New craving'));
     expect(find.text('What are you craving?'), findsOneWidget);
     expect(_cravingText(tester), isEmpty, reason: 'after New craving');
 
@@ -381,7 +381,7 @@ void main() {
 
       final card = find.descendant(of: find.byType(SwipeDecision), matching: find.byType(Scrollable)).first;
       final toolbar = find.byKey(const Key('card-toolbar'));
-      final controls = [find.text('New craving'), find.byTooltip('Bookmark')];
+      final controls = [find.byTooltip('New craving'), find.byTooltip('Bookmark')];
       void expectToolbarAboveCard(String when) {
         final bar = tester.getRect(toolbar);
         expect(bar.bottom, lessThanOrEqualTo(tester.getRect(card).top), reason: '$when: the card starts where the toolbar ends');
@@ -440,7 +440,7 @@ void main() {
       await _settle(tester);
       expectToolbarAboveCard('upright again');
 
-      await tester.tap(find.text('New craving'));
+      await tester.tap(find.byTooltip('New craving'));
       await _settle(tester);
       expect(find.text('What are you craving?'), findsOneWidget);
     });

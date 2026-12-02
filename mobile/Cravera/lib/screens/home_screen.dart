@@ -918,17 +918,13 @@ class _PickView extends StatelessWidget {
         // Read the keyboard from the view: Scaffold hides it from the body's MediaQuery.
         final typing = View.of(context).viewInsets.bottom > 0;
         final toolbar = _CardToolbar(
-          leading: TextButton.icon(
+          leading: _RoundIcon(
+            icon: Icons.arrow_back_rounded,
+            color: AppColors.textPrimary,
+            tooltip: 'New craving',
             onPressed: onNewCraving,
-            icon: const Icon(Icons.arrow_back_rounded, size: 20),
-            label: const Text('New craving'),
-            style: TextButton.styleFrom(
-              backgroundColor: AppColors.background,
-              foregroundColor: AppColors.textPrimary,
-              side: const BorderSide(color: AppColors.glassEdge),
-              minimumSize: const Size(48, 44),
-            ),
           ),
+          title: session.search.query,
           trailing: _RoundIcon(
             icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
             color: saved ? AppColors.accent : AppColors.textPrimary,
@@ -1201,7 +1197,9 @@ class _LocationChip extends StatelessWidget {
                           // A name picked from Google's suggestions is Google's
                           // text: it is credited wherever it is shown (in a
                           // space this small, Google allows its name in words).
-                          byGoogle ? 'Searching near · Google\u00A0Maps' : 'Searching near',
+                          byGoogle ? 'Searching near · Google\u00A0Maps'
+                              // "Near you" already says "near".
+                              : (location?.isDevice == true && !session.isLocating ? 'Searching' : 'Searching near'),
                           // The credit is never cut: with it, the line wraps
                           // instead (the two words of the name stay together).
                           maxLines: byGoogle ? null : 1,
@@ -2292,14 +2290,16 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
-/// The pick's toolbar: "New craving" on the left, the bookmark on the right.
+/// The pick's toolbar: a round back arrow ("New craving") on the left, the
+/// craving itself as the title, the bookmark on the right.
 /// It sits above the card (fixed, outside its scroll view) or is the card's
 /// first row; either way nothing lies over the card, so no text, link or
 /// focused control can end up behind it.
 class _CardToolbar extends StatelessWidget {
   final Widget leading;
+  final String title;
   final Widget trailing;
-  const _CardToolbar({required this.leading, required this.trailing});
+  const _CardToolbar({required this.leading, required this.title, required this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -2313,8 +2313,18 @@ class _CardToolbar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(
           children: [
-            Expanded(child: Align(alignment: Alignment.centerLeft, child: leading)),
-            const SizedBox(width: 8),
+            leading,
+            const SizedBox(width: 12),
+            // What the guest asked for, so the pick reads as the answer to it.
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(width: 12),
             trailing,
           ],
         ),
@@ -3305,7 +3315,7 @@ class _RoundIcon extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      // An outlined round button, matching "New craving" beside it.
+      // An outlined round button, like the back arrow across the toolbar.
       style: IconButton.styleFrom(
         backgroundColor: AppColors.background,
         foregroundColor: color,

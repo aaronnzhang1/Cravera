@@ -604,7 +604,8 @@ class _ListHeading extends StatelessWidget {
         children: [
           Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
           // Both wrap at large text sizes on narrow phones.
-          if (sort != null) Flexible(child: sort!),
+          // Held to the right edge, in line with the cards below.
+          if (sort != null) Flexible(child: Align(alignment: Alignment.centerRight, child: sort!)),
         ],
       ),
     );
