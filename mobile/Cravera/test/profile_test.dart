@@ -342,9 +342,10 @@ void profileScreenTests() {
       expect(find.text(gone), findsNothing);
     }
     expect(find.text(FakeAuth.knownEmail), findsOneWidget);
-    await tester.ensureVisible(find.text('Help'));
-    expect(find.text('Help'), findsOneWidget);
+    await tester.ensureVisible(find.text('Search distance'));
     expect(find.text('3.1 mi'), findsOneWidget, reason: 'the default distance (5 km) shows in miles on a US phone');
+    await tester.scrollUntilVisible(find.text('Help'), 200, scrollable: find.byType(Scrollable).last);
+    expect(find.text('Help'), findsOneWidget);
   });
 
   testWidgets('editing the name saves it and shows it', (tester) async {
@@ -394,6 +395,9 @@ void profileScreenTests() {
     final session = await _openProfile(tester, profiles);
     await tester.ensureVisible(find.text('Distance units'));
     expect(find.text('Miles'), findsOneWidget, reason: 'the test phone is in the US');
+    // Clear of the floating nav bar.
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -250));
+    await _settle(tester);
     await tester.tap(find.text('Distance units'));
     await _settle(tester);
     await tester.tap(find.text('Kilometres'));

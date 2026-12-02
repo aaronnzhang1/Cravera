@@ -8,6 +8,7 @@ import '../core/units.dart';
 import '../services/saved_places_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_service.dart';
+import '../services/saved_addresses_service.dart';
 import '../widgets/glass.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -170,6 +171,28 @@ class ProfileScreen extends StatelessWidget {
                 value: profile == null ? null : formatRadius(profile.defaultRadiusMeters),
                 onTap: canEdit ? () => _editRadius(context, session) : null,
                 enabled: canEdit,
+              ),
+              const _RowDivider(),
+              _Row(
+                icon: Icons.bookmark_rounded,
+                title: 'Places to search from',
+                // Its own table: shown for anyone signed in, whether or not the profile has loaded.
+                // A failed read is never shown as "None yet": a tap reads again.
+                value: !session.isSignedIn
+                    ? null
+                    : session.addressesLoadFailed
+                        ? "Couldn't load your places. Tap to try again"
+                        : session.savedAddresses.isEmpty
+                            ? 'None yet. Save one in the location sheet'
+                            : session.savedAddresses.map((a) => a.label).join(', '),
+                onTap: !session.isSignedIn
+                    ? null
+                    : session.addressesLoadFailed
+                        ? session.reloadAddresses
+                        : session.savedAddresses.isNotEmpty
+                            ? () => _editAddresses(context, session)
+                            : null,
+                enabled: session.isSignedIn,
               ),
               const _RowDivider(),
               _Row(
@@ -589,6 +612,72 @@ class _RadiusSliderState extends State<_RadiusSlider> {
       ),
     );
   }
+}
+
+/// The person's saved places to search from (TASK-009b): remove them here;
+/// they are saved from the location sheet.
+Future<void> _editAddresses(BuildContext context, AppSession session) async {
+  ScaffoldMessenger.of(context).clearSnackBars();
+  await showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    builder: (sheetContext) => ListenableBuilder(
+      listenable: session,
+      builder: (sheetContext, _) {
+        final text = Theme.of(sheetContext).textTheme;
+        final saved = session.savedAddresses;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+                child: Text('Places to search from', style: text.titleLarge),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  'Only each name and Google’s place ID are kept, with your account.',
+                  style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                ),
+              ),
+              if (saved.isEmpty)
+                const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 16), child: Text('Nothing saved.')),
+              // Scrolls inside the sheet, so with all ten saved every Remove
+              // stays in reach (this is the only place to remove one).
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+              for (final a in saved)
+                ListTile(
+                  leading: Icon(switch (a.kind) {
+                    AddressKind.home => Icons.home_rounded,
+                    AddressKind.work => Icons.work_rounded,
+                    AddressKind.other => Icons.place_rounded,
+                  }),
+                  title: Text(a.label),
+                  trailing: IconButton(
+                    tooltip: 'Remove ${a.label}',
+                    icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final outcome = await session.removeAddress(a.id);
+                      if (outcome != AddressOutcome.ok) messenger.showSnackBar(SnackBar(content: Text(addressMessage(outcome))));
+                    },
+                  ),
+                ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }
 
 /// Miles or kilometres, kept on the profile (TASK-010).

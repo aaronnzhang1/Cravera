@@ -176,7 +176,8 @@ void main() {
     await _settle(tester);
     expect(find.text(FakeAuth.knownEmail), findsOneWidget, reason: 'Profile shows the account email');
 
-    await tester.ensureVisible(find.text('Delete account'));
+    // Profile builds rows as they come near the screen: scroll until it is there.
+    await tester.scrollUntilVisible(find.text('Delete account'), 200, scrollable: find.byType(Scrollable).last);
     // Scroll to the end: just in view, the row sits under the floating nav bar.
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pump();
@@ -187,7 +188,8 @@ void main() {
     expect(auth.deleteCalls, 0);
     expect(session.isSignedIn, isTrue);
 
-    await tester.ensureVisible(find.text('Delete account'));
+    // Profile builds rows as they come near the screen: scroll until it is there.
+    await tester.scrollUntilVisible(find.text('Delete account'), 200, scrollable: find.byType(Scrollable).last);
     // Scroll to the end: just in view, the row sits under the floating nav bar.
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pump();
@@ -207,7 +209,8 @@ void main() {
     await _signIn(tester, FakeAuth.knownEmail, FakeAuth.knownPassword);
     await tester.tap(find.text('Profile'));
     await _settle(tester);
-    await tester.ensureVisible(find.text('Delete account'));
+    // Profile builds rows as they come near the screen: scroll until it is there.
+    await tester.scrollUntilVisible(find.text('Delete account'), 200, scrollable: find.byType(Scrollable).last);
     // Scroll to the end: just in view, the row sits under the floating nav bar.
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pump();
@@ -266,7 +269,8 @@ void main() {
     await _signIn(tester, FakeAuth.knownEmail, FakeAuth.knownPassword);
     await tester.tap(find.text('Profile'));
     await _settle(tester);
-    await tester.ensureVisible(find.text('Delete account'));
+    // Profile builds rows as they come near the screen: scroll until it is there.
+    await tester.scrollUntilVisible(find.text('Delete account'), 200, scrollable: find.byType(Scrollable).last);
     // Scroll to the end: just in view, the row sits under the floating nav bar.
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pump();
