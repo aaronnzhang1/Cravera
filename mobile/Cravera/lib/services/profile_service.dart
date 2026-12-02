@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' show ClientException;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../core/units.dart' show DistanceUnit;
+import '../core/units.dart' show DistanceUnit, maxRadiusMeters;
 
 /// The signed-in person's own settings, from their `profiles` row.
 class Profile {
@@ -88,7 +88,7 @@ class ProfileChange {
       out['dietary_preferences'] = [for (final d in Profile.dietaryChoices) if (dietaryPreferences!.contains(d)) d];
     }
     if (defaultRadiusMeters != null) {
-      if (defaultRadiusMeters! < 500 || defaultRadiusMeters! > 20000) return null;
+      if (defaultRadiusMeters! < 500 || defaultRadiusMeters! > maxRadiusMeters) return null;
       out['default_radius_m'] = defaultRadiusMeters;
     }
     if (distanceUnit != null) out['distance_unit'] = distanceUnit!.column;

@@ -54,7 +54,8 @@ export const FIELD_MASK = [
 
 export const DEFAULT_RADIUS_M = 5000;
 export const MIN_RADIUS_M = 500;
-export const MAX_RADIUS_M = 20000;
+// Google's own limit for a search area (maintainer, 2026-12-01: up to 50 km).
+export const MAX_RADIUS_M = 50000;
 export const MAX_QUERY_LENGTH = 200;
 export const MAX_ABS_LATITUDE = 85;
 /** At most this many place IDs to leave out (places already shown; TASK-005). */

@@ -585,6 +585,20 @@ class _RadiusSliderState extends State<_RadiusSlider> {
             semanticFormatterCallback: (v) => formatRadius(_stops[v.round()]),
             onChanged: (v) => setState(() => _index = v.round()),
           ),
+          // The range at each end, so the far stops are known before dragging.
+          // Read from the slider itself by screen readers, so skipped here.
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final m in [_stops.first, _stops.last])
+                    Text(formatRadius(m), style: text.labelMedium?.copyWith(color: AppColors.textMuted)),
+                ],
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: FilledButton(
