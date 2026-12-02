@@ -365,13 +365,20 @@ class AppSession extends ChangeNotifier {
     _addresses = [...list]..sort((a, b) => rank(a).compareTo(rank(b)));
   }
 
+  /// Counts saves and removals, at their start and their end. A list read
+  /// that overlaps one may be older than it, so it is asked again instead.
+  int _addressWrites = 0;
+
   Future<void> _loadAddresses() async {
     final service = addresses;
     if (service == null || _accountId == null) return;
     final generation = accountGeneration;
+    final writes = _addressWrites;
     final list = await service.list();
     // The answer belongs to the person it was asked for.
     if (list == null || generation != accountGeneration || _accountId == null) return;
+    // A save or removal ran meanwhile: this answer may not have it.
+    if (writes != _addressWrites) return _loadAddresses();
     _setAddresses(list);
     notifyListeners();
   }
@@ -381,7 +388,9 @@ class AppSession extends ChangeNotifier {
     final service = addresses;
     if (service == null || _accountId == null) return AddressOutcome.failed;
     final generation = accountGeneration;
+    _addressWrites++;
     final (outcome, row) = await service.add(kind, label, placeId);
+    _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
     if (row != null) _setAddresses([..._addresses, row]);
     notifyListeners();
@@ -392,7 +401,9 @@ class AppSession extends ChangeNotifier {
     final service = addresses;
     if (service == null || _accountId == null) return AddressOutcome.failed;
     final generation = accountGeneration;
+    _addressWrites++;
     final outcome = await service.remove(id);
+    _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
     if (outcome == AddressOutcome.ok) _setAddresses([for (final a in _addresses) if (a.id != id) a]);
     notifyListeners();

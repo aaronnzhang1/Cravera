@@ -152,6 +152,15 @@ void main() {
     await _settle(tester);
     expect(find.text('Home (already saved)'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Work'), findsOneWidget, reason: 'Work is the first free choice');
+    // Another place: Google's title here is a street address, and no address
+    // text may be stored, so the name starts empty and Save waits for one.
+    await tester.tap(find.text('Another place'));
+    await _settle(tester);
+    expect(find.widgetWithText(TextField, '1 Example Street'), findsNothing);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Gym');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNotNull);
     await tester.tap(find.text('Cancel'));
     await _settle(tester);
 
@@ -194,6 +203,44 @@ void main() {
     await tester.tap(find.byTooltip('Remove Office'));
     await _settle(tester);
     expect(store.rows.map((r) => r.label), ['Home']);
+    expect(session.savedAddresses.map((a) => a.label), ['Home']);
+  });
+
+  testWidgets('with all ten saved, on a small phone, the last one can still be removed', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = FakeAddresses()
+      ..rows.addAll([for (var i = 1; i <= SavedAddress.maxAddresses; i++) SavedAddress(id: 'p$i', kind: AddressKind.other, label: 'Place $i', placeId: 'fake-$i')]);
+    final (session, _, _, _) = await _open(tester, store: store);
+    await tester.tap(find.text('Profile'));
+    await _settle(tester);
+    await tester.scrollUntilVisible(find.text('Places to search from'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
+    await _settle(tester);
+    await tester.tap(find.text('Places to search from'));
+    await _settle(tester);
+    final last = find.byTooltip('Remove Place 10');
+    // Built a little past the sheet's edge, so scrolled to, then fully in view.
+    await tester.scrollUntilVisible(last, 100, scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)));
+    await tester.ensureVisible(last);
+    await _settle(tester);
+    await tester.tap(last);
+    await _settle(tester);
+    expect(store.rows, hasLength(SavedAddress.maxAddresses - 1));
+    expect(session.savedAddresses.map((a) => a.label), isNot(contains('Place 10')));
+  });
+
+  test('a save is not undone by an older list answer that arrives after it', () async {
+    final store = FakeAddresses();
+    final session = AppSession(auth: FakeAuth(), addresses: store);
+    store.listGate = Completer<void>();
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    // The first list read saw an empty table; it answers only after the save.
+    expect(await session.saveAddress(AddressKind.home, 'Home', 'fake-home'), AddressOutcome.ok);
+    store.listGate!.complete();
+    await pumpEventQueue();
     expect(session.savedAddresses.map((a) => a.label), ['Home']);
   });
 

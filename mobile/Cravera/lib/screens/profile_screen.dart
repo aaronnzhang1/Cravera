@@ -635,6 +635,12 @@ Future<void> _editAddresses(BuildContext context, AppSession session) async {
               ),
               if (saved.isEmpty)
                 const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 16), child: Text('Nothing saved.')),
+              // Scrolls inside the sheet, so with all ten saved every Remove
+              // stays in reach (this is the only place to remove one).
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
               for (final a in saved)
                 ListTile(
                   leading: Icon(switch (a.kind) {
@@ -653,6 +659,9 @@ Future<void> _editAddresses(BuildContext context, AppSession session) async {
                     },
                   ),
                 ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 8),
             ],
           ),

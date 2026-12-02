@@ -1473,10 +1473,11 @@ class _PlaceChoice {
 
 /// Save a place as Home, Work or a name of the person's own (TASK-009b).
 /// Home and Work already saved can't be chosen again.
+/// "Another place" starts empty: Google's title for the place can be a street
+/// address, and no address text may be stored, so the name is the person's own.
 class _SaveAddressDialog extends StatefulWidget {
-  final String suggested;
   final Set<AddressKind> taken;
-  const _SaveAddressDialog({required this.suggested, required this.taken});
+  const _SaveAddressDialog({required this.taken});
 
   @override
   State<_SaveAddressDialog> createState() => _SaveAddressDialogState();
@@ -1489,9 +1490,7 @@ class _SaveAddressDialogState extends State<_SaveAddressDialog> {
   String _defaultName(AddressKind k) => switch (k) {
         AddressKind.home => 'Home',
         AddressKind.work => 'Work',
-        AddressKind.other => widget.suggested.length > SavedAddress.maxLabelLength
-            ? widget.suggested.substring(0, SavedAddress.maxLabelLength)
-            : widget.suggested,
+        AddressKind.other => '',
       };
 
   @override
@@ -1534,7 +1533,7 @@ class _SaveAddressDialogState extends State<_SaveAddressDialog> {
           TextField(
             controller: _name,
             maxLength: SavedAddress.maxLabelLength,
-            decoration: const InputDecoration(labelText: 'Name'),
+            decoration: const InputDecoration(labelText: 'Name', hintText: 'Your own name for it, like Gym'),
             onChanged: (_) => setState(() {}),
           ),
           Text(
@@ -1769,7 +1768,7 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     final taken = {for (final a in widget.session.savedAddresses) a.kind};
     final choice = await showDialog<(AddressKind, String)>(
       context: context,
-      builder: (_) => _SaveAddressDialog(suggested: match.label, taken: taken),
+      builder: (_) => _SaveAddressDialog(taken: taken),
     );
     if (choice == null || !_live) return;
     final outcome = await widget.session.saveAddress(choice.$1, choice.$2, placeId);
