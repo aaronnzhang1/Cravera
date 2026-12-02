@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cravera/core/session.dart';
+import 'package:cravera/core/units.dart';
 import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/profile_service.dart';
@@ -43,6 +44,7 @@ class FakeProfiles implements ProfileService {
       homeCity: columns.containsKey('home_city') ? columns['home_city'] as String? : old.homeCity,
       dietaryPreferences: columns.containsKey('dietary_preferences') ? columns['dietary_preferences']! as List<String> : old.dietaryPreferences,
       defaultRadiusMeters: columns.containsKey('default_radius_m') ? columns['default_radius_m']! as int : old.defaultRadiusMeters,
+      distanceUnit: columns.containsKey('distance_unit') ? DistanceUnit.fromColumn(columns['distance_unit']) : old.distanceUnit,
     );
     rows[userId] = stored;
     return (ProfileSaveOutcome.ok, stored);
@@ -362,17 +364,45 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('2 mi'));
+    await tester.tap(find.text('Short drive · 5 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 3219, reason: '2 miles, stored in meters');
+    expect(session.profile?.defaultRadiusMeters, 8047, reason: '5 miles, stored in meters');
+
+    // The slider: let go at the far end, the largest stop (12 mi, inside the 20 km limit).
+    await tester.tap(find.text('Search distance'));
+    await _settle(tester);
+    await tester.drag(find.byType(Slider), const Offset(600, 0));
+    await _settle(tester);
+    expect(session.profile?.defaultRadiusMeters, 19312);
 
     profiles.saveAnswer = ProfileSaveOutcome.network;
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('10 mi'));
+    await tester.tap(find.text('Walking distance · 0.5 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 3219);
+    expect(session.profile?.defaultRadiusMeters, 19312);
     expect(find.text(profileSaveMessage(ProfileSaveOutcome.network)), findsOneWidget);
+  });
+
+  testWidgets('miles or kilometres: saved on the profile, used for every distance, the phone’s region again after signing out (TASK-010)', (tester) async {
+    addTearDown(() => chosenUnit = null);
+    final profiles = FakeProfiles();
+    final session = await _openProfile(tester, profiles);
+    await tester.ensureVisible(find.text('Distance units'));
+    expect(find.text('Miles'), findsOneWidget, reason: 'the test phone is in the US');
+    await tester.tap(find.text('Distance units'));
+    await _settle(tester);
+    await tester.tap(find.text('Kilometres'));
+    await _settle(tester);
+    expect(session.profile?.distanceUnit, DistanceUnit.km);
+    expect(profiles.saves.last.$2, {'distance_unit': 'km'}, reason: 'only the unit is sent');
+    expect(find.text('Kilometres'), findsOneWidget);
+    expect(find.text('5 km'), findsOneWidget, reason: 'the search distance in km now');
+    expect(formatDistance(1609), '1.6 km', reason: 'every distance in the app');
+
+    session.signOut();
+    await _settle(tester);
+    expect(chosenUnit, isNull, reason: 'the next person gets the phone’s region');
   });
 
   testWidgets('dietary choices save as picked', (tester) async {
@@ -411,10 +441,10 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    expect(find.text('10 mi'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
     auth.switchTo('third@example.test');
     await _settle(tester);
-    expect(find.text('10 mi'), findsNothing);
+    expect(find.byType(Slider), findsNothing);
     expect(profiles.saves, isEmpty, reason: 'nothing was saved by closing them');
   });
 

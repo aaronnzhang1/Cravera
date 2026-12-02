@@ -1,10 +1,24 @@
 import 'dart:math' as math;
 import 'dart:ui' show Locale, PlatformDispatcher;
 
-/// Miles or kilometres, from the phone's region (maintainer, 2026-11-29:
-/// "miles or depending on country"). A setting to change it comes with
-/// TASK-010; until then the region decides.
-enum DistanceUnit { miles, km }
+/// Miles or kilometres: the person's own choice on their profile (TASK-010),
+/// else the phone's region (maintainer, 2026-11-29: "miles or depending on
+/// country").
+enum DistanceUnit {
+  miles('miles'),
+  km('km');
+
+  const DistanceUnit(this.column);
+
+  /// The value stored in `profiles.distance_unit`.
+  final String column;
+
+  static DistanceUnit? fromColumn(Object? v) => switch (v) {
+        'miles' => DistanceUnit.miles,
+        'km' => DistanceUnit.km,
+        _ => null,
+      };
+}
 
 const _metersPerMile = 1609.344;
 
@@ -14,8 +28,12 @@ const _mileRegions = {'US', 'GB', 'LR', 'MM'};
 DistanceUnit unitFor(Locale locale) =>
     _mileRegions.contains(locale.countryCode?.toUpperCase()) ? DistanceUnit.miles : DistanceUnit.km;
 
-/// The unit for this phone.
-DistanceUnit get deviceUnit => unitFor(PlatformDispatcher.instance.locale);
+/// The signed-in person's own choice (TASK-010), set by the session from
+/// their profile; null for guests, signed out, or no choice made.
+DistanceUnit? chosenUnit;
+
+/// The unit in use: the person's choice, else the phone's region.
+DistanceUnit get deviceUnit => chosenUnit ?? unitFor(PlatformDispatcher.instance.locale);
 
 /// A number with at most one decimal, without a trailing ".0".
 String _short(double value) =>
@@ -57,11 +75,27 @@ String formatRadius(int meters, [DistanceUnit? unit]) {
   return '${_short((meters / _metersPerMile * 10).round() / 10)} mi';
 }
 
-/// The search distances offered in Profile, in meters (the server accepts
-/// 500 to 20,000). Round numbers in the person's own unit.
+/// The stops of Profile's distance slider, in meters (the server accepts 500
+/// to 20,000; the maintainer kept that limit, 2026-12-01). Round numbers in
+/// the person's own unit.
 List<int> radiusChoices([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles
-    ? const [0.5, 1, 2, 3, 5, 10].map((mi) => (mi * _metersPerMile).round()).toList()
-    : const [1000, 2000, 5000, 10000];
+    ? const [0.5, 1, 2, 3, 5, 8, 10, 12].map((mi) => (mi * _metersPerMile).round()).toList()
+    : const [1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000];
+
+/// The slider's presets: "Walking distance" and "Short drive".
+int walkingRadius([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles ? (0.5 * _metersPerMile).round() : 1000;
+int shortDriveRadius([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles ? (5 * _metersPerMile).round() : 8000;
+
+/// The stop nearest [meters] (a distance saved in the other unit, or before
+/// these stops, still shows near where it was).
+int nearestRadiusStop(int meters, [DistanceUnit? unit]) {
+  final stops = radiusChoices(unit);
+  var best = 0;
+  for (var i = 1; i < stops.length; i++) {
+    if ((stops[i] - meters).abs() < (stops[best] - meters).abs()) best = i;
+  }
+  return best;
+}
 
 /// Straight-line distance in metres between two points (haversine), for
 /// sorting and labelling saved places; not a route.

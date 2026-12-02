@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:http/http.dart' show ClientException;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/units.dart' show DistanceUnit;
+
 /// The signed-in person's own settings, from their `profiles` row.
 class Profile {
   const Profile({
@@ -11,12 +13,16 @@ class Profile {
     this.homeCity,
     this.dietaryPreferences = const [],
     this.defaultRadiusMeters = Profile.defaultRadius,
+    this.distanceUnit,
   });
 
   final String displayName;
   final String? homeCity;
   final List<String> dietaryPreferences;
   final int defaultRadiusMeters;
+
+  /// Miles or km as the person chose (TASK-010); null: the phone's region.
+  final DistanceUnit? distanceUnit;
 
   /// Same limits as the `profiles` table checks.
   static const maxNameLength = 60;
@@ -42,16 +48,17 @@ class Profile {
       other.displayName == displayName &&
       other.homeCity == homeCity &&
       other.defaultRadiusMeters == defaultRadiusMeters &&
+      other.distanceUnit == distanceUnit &&
       other.dietaryPreferences.join('|') == dietaryPreferences.join('|');
 
   @override
-  int get hashCode => Object.hash(displayName, homeCity, defaultRadiusMeters, dietaryPreferences.join('|'));
+  int get hashCode => Object.hash(displayName, homeCity, defaultRadiusMeters, distanceUnit, dietaryPreferences.join('|'));
 }
 
 /// One edit to a profile: only the fields set here are sent, so a save from
 /// a phone with an older copy can't overwrite the other settings.
 class ProfileChange {
-  const ProfileChange({this.displayName, this.homeCity, this.dietaryPreferences, this.defaultRadiusMeters});
+  const ProfileChange({this.displayName, this.homeCity, this.dietaryPreferences, this.defaultRadiusMeters, this.distanceUnit});
 
   final String? displayName;
 
@@ -59,6 +66,7 @@ class ProfileChange {
   final String? homeCity;
   final List<String>? dietaryPreferences;
   final int? defaultRadiusMeters;
+  final DistanceUnit? distanceUnit;
 
   /// The columns to update, checked against the table rules; null if a value
   /// breaks a rule or nothing is set.
@@ -83,6 +91,7 @@ class ProfileChange {
       if (defaultRadiusMeters! < 500 || defaultRadiusMeters! > 20000) return null;
       out['default_radius_m'] = defaultRadiusMeters;
     }
+    if (distanceUnit != null) out['distance_unit'] = distanceUnit!.column;
     return out.isEmpty ? null : out;
   }
 }
@@ -113,7 +122,7 @@ class SupabaseProfileService implements ProfileService {
   SupabaseProfileService(this._client);
   final SupabaseClient _client;
 
-  static const _columns = 'display_name, home_city, dietary_preferences, default_radius_m';
+  static const _columns = 'display_name, home_city, dietary_preferences, default_radius_m, distance_unit';
 
   /// A profile from a table row, or null if the row is unusable.
   static Profile? _fromRow(Map<String, dynamic>? row) {
@@ -129,6 +138,7 @@ class SupabaseProfileService implements ProfileService {
       // Keep only choices this app knows.
       dietaryPreferences: diet is List ? [for (final d in diet) if (d is String && Profile.dietaryChoices.contains(d)) d] : const [],
       defaultRadiusMeters: radius is int ? radius : Profile.defaultRadius,
+      distanceUnit: DistanceUnit.fromColumn(row['distance_unit']),
     );
   }
 
@@ -146,7 +156,7 @@ class SupabaseProfileService implements ProfileService {
     final columns = change.toColumns();
     if (columns == null) return (ProfileSaveOutcome.invalid, null);
     try {
-      // Only the edited columns (the table grants update on just these four).
+      // Only the edited columns (the table grants update on just these).
       final rows = await _client.from('profiles').update(columns).eq('id', userId).select(_columns);
       // No row back: not this person's row (RLS) or it no longer exists.
       final stored = rows.isEmpty ? null : _fromRow(rows.first);

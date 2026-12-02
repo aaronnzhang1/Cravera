@@ -1,4 +1,4 @@
-import 'dart:ui' show Locale;
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -37,6 +37,23 @@ void main() {
       }
     }
     expect(radiusChoices(DistanceUnit.miles).map((m) => formatRadius(m, DistanceUnit.miles)),
-        ['0.5 mi', '1 mi', '2 mi', '3 mi', '5 mi', '10 mi']);
+        ['0.5 mi', '1 mi', '2 mi', '3 mi', '5 mi', '8 mi', '10 mi', '12 mi']);
+    expect(radiusChoices(DistanceUnit.km).map((m) => formatRadius(m, DistanceUnit.km)),
+        ['1 km', '2 km', '3 km', '5 km', '8 km', '10 km', '15 km', '20 km']);
+    // The presets are stops; a distance saved in the other unit lands on the nearest one.
+    for (final unit in DistanceUnit.values) {
+      expect(radiusChoices(unit), containsAll([walkingRadius(unit), shortDriveRadius(unit)]));
+    }
+    expect(formatRadius(radiusChoices(DistanceUnit.miles)[nearestRadiusStop(5000, DistanceUnit.miles)], DistanceUnit.miles), '3 mi');
+  });
+
+  test('the person\u2019s own unit wins over the phone\u2019s region, and goes when cleared', () {
+    addTearDown(() => chosenUnit = null);
+    chosenUnit = DistanceUnit.km;
+    expect(formatDistance(1609), '1.6 km');
+    chosenUnit = DistanceUnit.miles;
+    expect(formatDistance(1609), '1.0 mi');
+    chosenUnit = null;
+    expect(deviceUnit, unitFor(PlatformDispatcher.instance.locale));
   });
 }

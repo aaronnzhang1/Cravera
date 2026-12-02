@@ -171,6 +171,14 @@ class ProfileScreen extends StatelessWidget {
                 onTap: canEdit ? () => _editRadius(context, session) : null,
                 enabled: canEdit,
               ),
+              const _RowDivider(),
+              _Row(
+                icon: Icons.straighten_rounded,
+                title: 'Distance units',
+                value: profile == null ? null : (deviceUnit == DistanceUnit.miles ? 'Miles' : 'Kilometres'),
+                onTap: canEdit ? () => _editUnit(context, session) : null,
+                enabled: canEdit,
+              ),
             ],
           ),
         ),
@@ -490,15 +498,13 @@ Future<void> _editRadius(BuildContext context, AppSession session) async {
                   style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
                 ),
               ),
-              // Round numbers in the phone's unit; a saved distance from the
-              // other unit (5 km is 3.1 mi) stays listed so it shows as chosen.
-              for (final m in ({...radiusChoices(), current.defaultRadiusMeters}.toList()..sort()))
-                ListTile(
-                  title: Text(formatRadius(m)),
-                  trailing: m == current.defaultRadiusMeters ? const Icon(Icons.check_rounded, color: AppColors.accent) : null,
-                  selected: m == current.defaultRadiusMeters,
-                  onTap: () => Navigator.of(sheetContext).pop(m),
-                ),
+              // Stops in the person's unit; a saved distance between stops (5 km
+              // is 3.1 mi) starts at the nearest. Saved when the slider is let
+              // go, or when a preset is tapped.
+              _RadiusSlider(
+                initial: current.defaultRadiusMeters,
+                onChosen: (m) => Navigator.of(sheetContext).pop(m),
+              ),
             ],
           ),
         ),
@@ -509,6 +515,99 @@ Future<void> _editRadius(BuildContext context, AppSession session) async {
   // still be saving, and the last pick must win.
   if (chosen == null || !context.mounted) return;
   await _saveEdit(context, session, account, ProfileChange(defaultRadiusMeters: chosen));
+}
+
+/// The search distance as a slider over round stops, with two presets.
+class _RadiusSlider extends StatefulWidget {
+  final int initial;
+  final ValueChanged<int> onChosen;
+  const _RadiusSlider({required this.initial, required this.onChosen});
+
+  @override
+  State<_RadiusSlider> createState() => _RadiusSliderState();
+}
+
+class _RadiusSliderState extends State<_RadiusSlider> {
+  late final List<int> _stops = radiusChoices();
+  late int _index = nearestRadiusStop(widget.initial);
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(formatRadius(_stops[_index]), style: text.headlineSmall),
+          ),
+          Slider(
+            value: _index.toDouble(),
+            min: 0,
+            max: (_stops.length - 1).toDouble(),
+            divisions: _stops.length - 1,
+            label: formatRadius(_stops[_index]),
+            semanticFormatterCallback: (v) => formatRadius(_stops[v.round()]),
+            onChanged: (v) => setState(() => _index = v.round()),
+            onChangeEnd: (v) => widget.onChosen(_stops[v.round()]),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (label, meters) in [('Walking distance', walkingRadius()), ('Short drive', shortDriveRadius())])
+                  ActionChip(
+                    label: Text('$label · ${formatRadius(meters)}'),
+                    onPressed: () => widget.onChosen(meters),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Miles or kilometres, kept on the profile (TASK-010).
+Future<void> _editUnit(BuildContext context, AppSession session) async {
+  ScaffoldMessenger.of(context).clearSnackBars();
+  final current = session.profile;
+  if (current == null) return;
+  final account = session.accountId;
+  final chosen = await showModalBottomSheet<DistanceUnit>(
+    context: context,
+    useRootNavigator: true,
+    builder: (sheetContext) {
+      final text = Theme.of(sheetContext).textTheme;
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Text('Distance units', style: text.titleLarge),
+            ),
+            for (final (unit, label) in [(DistanceUnit.miles, 'Miles'), (DistanceUnit.km, 'Kilometres')])
+              ListTile(
+                title: Text(label),
+                trailing: unit == deviceUnit ? const Icon(Icons.check_rounded, color: AppColors.accent) : null,
+                selected: unit == deviceUnit,
+                onTap: () => Navigator.of(sheetContext).pop(unit),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+  if (chosen == null || !context.mounted) return;
+  await _saveEdit(context, session, account, ProfileChange(distanceUnit: chosen));
 }
 
 void _showHelp(BuildContext context) {

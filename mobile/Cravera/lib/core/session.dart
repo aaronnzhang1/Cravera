@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'units.dart' show chosenUnit;
 import '../models/restaurant.dart';
 import '../services/auth_service.dart';
 import '../services/profile_service.dart';
@@ -80,8 +81,16 @@ class AppSession extends ChangeNotifier {
   final ProfileService? profiles;
 
   /// The signed-in person's profile, once loaded; null for guests.
-  Profile? _profile;
-  Profile? get profile => _profile;
+  Profile? _profileValue;
+  Profile? get profile => _profileValue;
+  Profile? get _profile => _profileValue;
+
+  /// Every change of profile also sets the unit the whole app shows
+  /// distances in (TASK-010): theirs, or the phone's region without one.
+  set _profile(Profile? p) {
+    _profileValue = p;
+    chosenUnit = p?.distanceUnit;
+  }
 
   /// True when the profile couldn't be loaded; [retryProfileLoad] tries again.
   bool _profileLoadFailed = false;
