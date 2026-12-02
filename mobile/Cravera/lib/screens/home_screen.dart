@@ -2008,8 +2008,8 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               // Say where the text goes before it is sent (Android's geocoder may use the network).
               Text(
                 widget.session.canSuggestPlaces
-                    ? 'What you type goes to Google for suggestions, and to your phone\'s map service for "Find". Nothing is saved.'
-                    : "Your phone's map service looks up what you type. Nothing is saved.",
+                    ? 'What you type goes to Google for suggestions, and to your phone\'s map service for "Find". The text itself is not kept.'
+                    : "Your phone's map service looks up what you type. The text itself is not kept.",
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: AppColors.textMuted),
               ),
