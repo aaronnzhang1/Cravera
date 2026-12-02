@@ -392,7 +392,11 @@ class AppSession extends ChangeNotifier {
     final (outcome, row) = await service.add(kind, label, placeId);
     _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
-    if (row != null) _setAddresses([..._addresses, row]);
+    // By ID: a list read may already have brought this row.
+    if (row != null) _setAddresses([for (final a in _addresses) if (a.id != row.id) a, row]);
+    // Not confirmed (or refused because one is there): the list is read
+    // again, so a row that did save shows up and can be removed.
+    if (row == null && outcome != AddressOutcome.invalid) unawaited(_loadAddresses());
     notifyListeners();
     return outcome;
   }
@@ -405,7 +409,11 @@ class AppSession extends ChangeNotifier {
     final outcome = await service.remove(id);
     _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
-    if (outcome == AddressOutcome.ok) _setAddresses([for (final a in _addresses) if (a.id != id) a]);
+    if (outcome == AddressOutcome.ok) {
+      _setAddresses([for (final a in _addresses) if (a.id != id) a]);
+    } else {
+      unawaited(_loadAddresses()); // it may have gone through
+    }
     notifyListeners();
     return outcome;
   }

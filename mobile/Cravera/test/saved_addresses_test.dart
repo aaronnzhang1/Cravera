@@ -45,6 +45,12 @@ class _Google extends PlacesService {
 class FakeAddresses implements SavedAddressesService {
   final rows = <SavedAddress>[];
   Completer<void>? listGate;
+
+  /// Holds a save's answer back (the row is already stored).
+  Completer<void>? addGate;
+
+  /// The row is stored, but the answer is lost on the way back.
+  bool loseAddAnswer = false;
   int _ids = 0;
 
   @override
@@ -60,6 +66,8 @@ class FakeAddresses implements SavedAddressesService {
     if (rows.length >= SavedAddress.maxAddresses) return (AddressOutcome.full, null);
     final row = SavedAddress(id: 'fake-address-${++_ids}', kind: kind, label: label.trim(), placeId: placeId);
     rows.add(row);
+    await addGate?.future;
+    if (loseAddAnswer) return (AddressOutcome.network, null);
     return (AddressOutcome.ok, row);
   }
 
@@ -240,6 +248,39 @@ void main() {
     // The first list read saw an empty table; it answers only after the save.
     expect(await session.saveAddress(AddressKind.home, 'Home', 'fake-home'), AddressOutcome.ok);
     store.listGate!.complete();
+    await pumpEventQueue();
+    expect(session.savedAddresses.map((a) => a.label), ['Home']);
+  });
+
+  test('a list read that already has the new row does not show it twice', () async {
+    final store = FakeAddresses();
+    final session = AppSession(auth: FakeAuth(), addresses: store);
+    store.listGate = Completer<void>();
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    // The save is stored, but its answer waits; meanwhile the first list read
+    // answers, is asked again, and the second read already has the row.
+    store.addGate = Completer<void>();
+    final saving = session.saveAddress(AddressKind.home, 'Home', 'fake-home');
+    await pumpEventQueue();
+    store.listGate!.complete();
+    await pumpEventQueue();
+    store.addGate!.complete();
+    expect(await saving, AddressOutcome.ok);
+    expect(session.savedAddresses.map((a) => a.label), ['Home']);
+  });
+
+  test('a save whose answer is lost still shows up, so it can be removed', () async {
+    final store = FakeAddresses()..loseAddAnswer = true;
+    final session = AppSession(auth: FakeAuth(), addresses: store);
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    expect(await session.saveAddress(AddressKind.home, 'Home', 'fake-home'), AddressOutcome.network);
+    await pumpEventQueue();
+    expect(session.savedAddresses.map((a) => a.label), ['Home'], reason: 'the list is read again');
+    // Trying again says Home is taken; the list still shows it, with Remove in Profile.
+    store.loseAddAnswer = false;
+    expect(await session.saveAddress(AddressKind.home, 'Home', 'fake-home'), AddressOutcome.taken);
     await pumpEventQueue();
     expect(session.savedAddresses.map((a) => a.label), ['Home']);
   });
