@@ -22,16 +22,19 @@ class FakeFriends implements FriendsService {
   FriendOutcome answer = FriendOutcome.sent;
   FriendOutcome usernameAnswer = FriendOutcome.ok;
   Completer<void>? gate;
+  Completer<void>? listGate;
+  FriendOutcome respondAnswer = FriendOutcome.accepted;
 
   @override
   Future<List<FriendEntry>?> list() async {
     calls.add('list');
+    await listGate?.future;
     return entries == null ? null : List.of(entries!);
   }
 
   @override
-  Future<FriendOutcome> setUsername(String? username) async {
-    calls.add('username $username');
+  Future<FriendOutcome> setUsername(String? username, {required String? expected}) async {
+    calls.add('username $username expected $expected');
     await gate?.future;
     return usernameAnswer;
   }
@@ -45,7 +48,7 @@ class FakeFriends implements FriendsService {
   @override
   Future<FriendOutcome> respond(String id, {required bool accept}) async {
     calls.add('${accept ? 'accept' : 'decline'} $id');
-    return accept ? FriendOutcome.accepted : FriendOutcome.declined;
+    return accept ? respondAnswer : FriendOutcome.declined;
   }
 
   @override
@@ -151,7 +154,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
     await _settle(tester);
 
-    expect(friends.calls, contains('username test_diner'), reason: 'sent trimmed and lowercase');
+    expect(friends.calls, contains('username test_diner expected null'), reason: 'sent trimmed and lowercase');
     expect(session.profile?.username, 'test_diner');
     expect(find.text('You’re @test_diner'), findsOneWidget);
     expect(find.text('Add a friend'), findsOneWidget);
@@ -206,6 +209,42 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await _settle(tester);
     expect(friends.calls, contains('remove f-out'));
+  });
+
+  testWidgets('a request answered elsewhere says so, and buttons wait for the new list', (tester) async {
+    final friends = FakeFriends()
+      ..entries = [const FriendEntry(id: 'f-in', kind: FriendKind.incoming, username: 'fake_asker', displayName: 'Fake Asker')]
+      ..respondAnswer = FriendOutcome.gone;
+    await _openFriends(tester, friends: friends, profiles: _withUsername('test_diner'));
+    friends.listGate = Completer<void>();
+    await tester.tap(find.text('Accept'));
+    await tester.pump();
+    expect(find.text(friendMessage(FriendOutcome.gone)), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Accept')).onPressed, isNull,
+        reason: 'no second tap while the list is read again');
+    friends.entries = [];
+    friends.listGate!.complete();
+    await _settle(tester);
+    expect(find.text('Accept'), findsNothing);
+    expect(friends.calls.where((c) => c.startsWith('accept')), hasLength(1));
+  });
+
+  test('a username change sends what this phone last saw, and a "changed" answer reloads it', () async {
+    final profiles = _withUsername('test_diner');
+    final friends = FakeFriends()..usernameAnswer = FriendOutcome.changed;
+    final session = AppSession(
+      search: CravingSearch(places: FakePlaces((_) => [])),
+      auth: FakeAuth(),
+      profiles: profiles,
+      friends: friends,
+    );
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await session.profileReady;
+    // Changed on another phone meanwhile.
+    profiles.rows['fake-user-${FakeAuth.knownEmail}'] = const Profile(displayName: 'Test Diner', username: 'other_phone');
+    expect(await session.setUsername('new_name'), FriendOutcome.changed);
+    expect(friends.calls, contains('username new_name expected test_diner'));
+    expect(session.profile?.username, 'other_phone', reason: 'shows what is stored now');
   });
 
   testWidgets('Add a friend sends the exact username, and only a valid one', (tester) async {

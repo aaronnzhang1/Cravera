@@ -61,6 +61,8 @@ enum FriendOutcome {
   self,
   needUsername,
   taken,
+  changed,
+  gone,
   invalid,
   limited,
   network,
@@ -79,6 +81,8 @@ String friendMessage(FriendOutcome outcome) => switch (outcome) {
   FriendOutcome.self => 'That’s your own username.',
   FriendOutcome.needUsername => 'Pick a username first, so they can see who’s asking.',
   FriendOutcome.taken => 'That username is taken. Try another.',
+  FriendOutcome.changed => 'Your username was changed somewhere else. Showing what’s saved now.',
+  FriendOutcome.gone => 'That request is no longer there.',
   FriendOutcome.invalid => 'Usernames are 3 to 20 letters, numbers or _.',
   FriendOutcome.limited => 'That’s a lot of tries. Wait a while, then try again.',
   FriendOutcome.network => 'Couldn’t confirm that. Try again when you’re online.',
@@ -93,7 +97,9 @@ abstract class FriendsService {
   Future<List<FriendEntry>?> list();
 
   /// Sets the username, or clears it with null.
-  Future<FriendOutcome> setUsername(String? username);
+  /// Only if the stored one is still [expected] (null: none), so a late
+  /// write can't undo a later one.
+  Future<FriendOutcome> setUsername(String? username, {required String? expected});
 
   /// Asks the person with exactly [username].
   Future<FriendOutcome> send(String username);
@@ -122,6 +128,7 @@ class SupabaseFriendsService implements FriendsService {
     'self' => FriendOutcome.self,
     'need_username' => FriendOutcome.needUsername,
     'taken' => FriendOutcome.taken,
+    'changed' => FriendOutcome.changed,
     'invalid' => FriendOutcome.invalid,
     'limited' => FriendOutcome.limited,
     _ => FriendOutcome.failed,
@@ -155,15 +162,20 @@ class SupabaseFriendsService implements FriendsService {
   }
 
   @override
-  Future<FriendOutcome> setUsername(String? username) => _call('set_username', {'p_username': username});
+  Future<FriendOutcome> setUsername(String? username, {required String? expected}) =>
+      _call('set_username', {'p_username': username, 'p_expected': expected});
 
   @override
   Future<FriendOutcome> send(String username) => _call('send_friend_request', {'p_username': username});
 
   @override
   Future<FriendOutcome> respond(String id, {required bool accept}) =>
-      _call('respond_friend_request', {'p_id': id, 'p_accept': accept});
+      _call('respond_friend_request', {'p_id': id, 'p_accept': accept}).then(_gone);
 
   @override
-  Future<FriendOutcome> remove(String id) => _call('remove_friendship', {'p_id': id});
+  Future<FriendOutcome> remove(String id) => _call('remove_friendship', {'p_id': id}).then(_gone);
+
+  /// For a row the person saw on screen, "not found" means it was answered
+  /// or removed meanwhile, not a mistyped username.
+  static FriendOutcome _gone(FriendOutcome o) => o == FriendOutcome.notFound ? FriendOutcome.gone : o;
 }

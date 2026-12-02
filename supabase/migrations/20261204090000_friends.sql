@@ -35,6 +35,9 @@ create table public.friendships (
   requester uuid not null references auth.users (id) on delete cascade,
   addressee uuid not null references auth.users (id) on delete cascade,
   status text not null default 'pending' check (status in ('pending', 'accepted')),
+  -- The username the requester typed. A request they sent shows this, not
+  -- the addressee's current one, so a rename stays private until accepted.
+  requested_as text not null check (requested_as ~ '^[a-z0-9_]{3,20}$'),
   created_at timestamptz not null default now(),
   accepted_at timestamptz,
   constraint friendships_not_self check (requester <> addressee),
@@ -53,7 +56,10 @@ grant select on table public.friendships to authenticated;
 
 create policy "friendships: read own"
   on public.friendships for select to authenticated
-  using ((select auth.uid()) in (requester, addressee));
+  using (
+    (select auth.uid()) in (requester, addressee)
+    and not coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false)
+  );
 
 -- 3. Helpers, in `private` (not exposed by the Data API).
 
@@ -108,9 +114,11 @@ revoke execute on function private.take_quota(text, integer, integer) from publi
 --    supabase/postgres 17.6.1.111, seen 2026-11-27): friends_caller refuses
 --    them as the first statement instead.
 
--- Sets or clears (null or blank) the caller's username.
--- Answers 'ok' | 'invalid' | 'taken' | 'limited'.
-create function public.set_username(p_username text)
+-- Sets or clears (null or blank) the caller's username, only if it is still
+-- p_expected (what the app last saw; null for none). So a write that arrives
+-- late can't undo a later one.
+-- Answers 'ok' | 'invalid' | 'taken' | 'changed' | 'limited'.
+create function public.set_username(p_username text, p_expected text)
 returns text
 language plpgsql
 security definer
@@ -129,7 +137,11 @@ begin
     return 'limited';
   end if;
   begin
-    update public.profiles set username = v_name where id = v_me;
+    update public.profiles set username = v_name
+    where id = v_me and username is not distinct from nullif(lower(btrim(coalesce(p_expected, ''))), '');
+    if not found then
+      return 'changed';
+    end if;
   exception
     when unique_violation then
       return 'taken';
@@ -175,8 +187,11 @@ begin
   -- One request at a time per pair, so two at once can't both insert.
   perform pg_advisory_xact_lock(hashtextextended(
     'friendships:' || least(v_me, v_them)::text || ':' || greatest(v_me, v_them)::text, 0));
+  -- Locked, so a cancel or an accept at the same moment either happens
+  -- first (and this sees its result) or waits for this.
   select * into v_row from public.friendships f
-  where (f.requester = v_me and f.addressee = v_them) or (f.requester = v_them and f.addressee = v_me);
+  where (f.requester = v_me and f.addressee = v_them) or (f.requester = v_them and f.addressee = v_me)
+  for update;
   if found then
     if v_row.status = 'pending' and v_row.addressee = v_me then
       update public.friendships set status = 'accepted', accepted_at = now() where id = v_row.id;
@@ -184,7 +199,7 @@ begin
     end if;
     return 'already';
   end if;
-  insert into public.friendships (requester, addressee) values (v_me, v_them);
+  insert into public.friendships (requester, addressee, requested_as) values (v_me, v_them, v_name);
   return 'sent';
 end;
 $$;
@@ -236,7 +251,7 @@ $$;
 -- The caller's friends and requests. `kind` is 'friend', 'incoming' or
 -- 'outgoing'. The other person's name is shown only for a friend or someone
 -- who asked the caller; a request the caller sent shows only the username
--- they typed, so sending one reveals nothing more.
+-- they typed (requested_as), so sending one reveals nothing more.
 create function public.list_friends()
 returns table (id uuid, kind text, username text, display_name text, since timestamptz)
 language plpgsql
@@ -252,7 +267,7 @@ begin
   select
     f.id,
     case when f.status = 'accepted' then 'friend' when f.requester = v_me then 'outgoing' else 'incoming' end,
-    p.username,
+    case when f.status = 'pending' and f.requester = v_me then f.requested_as else p.username end,
     case when f.status = 'accepted' or f.addressee = v_me then p.display_name end,
     coalesce(f.accepted_at, f.created_at)
   from public.friendships f

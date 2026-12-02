@@ -9,15 +9,17 @@ Future<void> editUsername(BuildContext context, AppSession session) async {
   final messenger = ScaffoldMessenger.of(context);
   messenger.clearSnackBars();
   final account = session.accountId;
+  final generation = session.accountGeneration;
+  bool sameAccount() => session.accountId == account && session.accountGeneration == generation;
   final current = session.profile?.username;
   final typed = await showDialog<String>(
     context: context,
     builder: (_) => _UsernameDialog(initial: current ?? ''),
   );
-  if (typed == null || !context.mounted || session.accountId != account) return;
+  if (typed == null || !context.mounted || !sameAccount()) return;
   if (normalizeUsername(typed) == (current ?? '')) return;
   final outcome = await session.setUsername(typed);
-  if (!context.mounted) return;
+  if (!context.mounted || !sameAccount()) return;
   final message = outcome == FriendOutcome.ok
       ? (session.profile?.username == null ? 'Username removed.' : 'Username saved.')
       : friendMessage(outcome);

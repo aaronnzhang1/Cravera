@@ -153,10 +153,12 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
     setState(() => _busy = true);
     final outcome = await change();
     if (!mounted) return;
-    setState(() => _busy = false);
     if (outcome == FriendOutcome.sent || outcome == FriendOutcome.accepted) onDone?.call();
     messenger.showSnackBar(SnackBar(content: Text(friendMessage(outcome))));
+    // The buttons wait for the new list, so a row that was just answered
+    // can't be tapped again.
     await _load();
+    if (mounted) setState(() => _busy = false);
   }
 
   void _send() {
@@ -199,6 +201,8 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        // Pull to refresh works even when everything fits on screen.
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: _listPadding(context),
         children: [
           const PageHeader(title: 'Friends', subtitle: 'Food is better shared.'),

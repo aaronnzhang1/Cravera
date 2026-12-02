@@ -170,12 +170,17 @@ class AppSession extends ChangeNotifier {
     if (value != null && !usernameFormat.hasMatch(value)) return FriendOutcome.invalid;
     final generation = _accountGeneration;
     return _inSaveQueue(account, generation, FriendOutcome.failed, () async {
-      final outcome = await service.setUsername(value).timeout(profileWait * 2, onTimeout: () => FriendOutcome.network);
+      // What this phone last saw: the server writes only if it still holds,
+      // so a write that arrives late can't undo a later one.
+      final expected = _profile?.username;
+      final outcome = await service
+          .setUsername(value, expected: expected)
+          .timeout(profileWait * 2, onTimeout: () => FriendOutcome.network);
       if (_accountId != account || _accountGeneration != generation) return FriendOutcome.failed;
       if (outcome == FriendOutcome.ok) {
         _profile = _profile?.withUsername(value);
         notifyListeners();
-      } else if (outcome == FriendOutcome.network) {
+      } else if (outcome == FriendOutcome.network || outcome == FriendOutcome.changed) {
         await _reloadAfterLostAnswer(profileService, account, generation);
       }
       return outcome;
