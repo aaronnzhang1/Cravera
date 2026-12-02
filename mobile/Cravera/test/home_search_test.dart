@@ -180,7 +180,7 @@ void main() {
 
     // A new search with the same words is a new search: the chip can come back,
     // without a draft typed for the old one.
-    await _tapVisible(tester, find.text('New craving'));
+    await _tapVisible(tester, find.byTooltip('New craving'));
     await _settle(tester);
     await _searchFor(tester, 'ramen');
     for (var i = 0; i < CravingSearch.offerRefineAfter; i++) {
@@ -261,7 +261,7 @@ void main() {
     expect(find.text('Test Noodle House'), findsOneWidget);
     expect(find.text('Saved'), findsNothing, reason: 'no nav bar over the pick');
 
-    await _tapVisible(tester, find.text('New craving'));
+    await _tapVisible(tester, find.byTooltip('New craving'));
     await _settle(tester);
     expect(find.text('Saved'), findsOneWidget);
   });
@@ -559,7 +559,7 @@ void main() {
     await _searchFor(tester, 'ramen');
     expect(find.text('Test Noodle House'), findsOneWidget);
 
-    await tester.tap(find.text('New craving'));
+    await tester.tap(find.byTooltip('New craving'));
     await _settle(tester);
 
     expect(find.text('What are you craving?'), findsOneWidget);
