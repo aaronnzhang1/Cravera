@@ -974,7 +974,8 @@ test("Closer asks Google only inside the shown place's distance", async () => {
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here, radiusMeters: 5000 }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  assert.ok(halfHeightM > 1600 && halfHeightM < 1700, String(halfHeightM));
+  // The shown place's distance plus the location grid's fixed padding (under 800 m), far under the 5 km asked.
+  assert.ok(halfHeightM > 1600 && halfHeightM < 1600 + 820, String(halfHeightM));
 });
 
 test("Closer never runs the extra search, even when its smaller area is thin", async () => {
@@ -1026,7 +1027,8 @@ test("Closer from a card under 500 m searches only that close", async () => {
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 100 }, ...here }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  assert.ok(halfHeightM > 100 && halfHeightM < 110, String(halfHeightM));
+  // 100 m plus the location grid's fixed padding (under 800 m).
+  assert.ok(halfHeightM > 100 && halfHeightM < 100 + 820, String(halfHeightM));
 });
 
 // Rate limits (v0.4 step 2): the judge's Gemini call is charged just before it is made.

@@ -6,6 +6,8 @@ import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { MIN_DISPATCH_MS, UNDERSTAND_BUDGET_MS, understandTime } from "./logic.ts";
 import {
   buildRequestBody,
+  GRID_DEG,
+  snapToGrid,
   zoneWall,
   DEFAULT_RADIUS_M,
   distanceMeters,
@@ -170,6 +172,33 @@ test("the box always contains the whole search circle", () => {
     }
   }
   assert.ok(low.latitude < 36.8202);
+});
+
+test("location privacy: Google gets only a snapped centre; two spots in one grid cell send the same box", () => {
+  const a = buildRequestBody({ query: "ramen", latitude: 37.7712, longitude: -122.4131, radiusMeters: 800 });
+  const b = buildRequestBody({ query: "ramen", latitude: 37.7748, longitude: -122.4149, radiusMeters: 800 });
+  assert.deepEqual(a.locationRestriction, b.locationRestriction, "nothing tells the two spots apart");
+  const { low, high } = a.locationRestriction.rectangle;
+  const centre = { latitude: (low.latitude + high.latitude) / 2, longitude: (low.longitude + high.longitude) / 2 };
+  assert.ok(Math.abs(centre.latitude - 37.77) < 1e-9 && Math.abs(centre.longitude - -122.41) < 1e-9, JSON.stringify(centre));
+  assert.equal(GRID_DEG, 0.01);
+  const snapped = snapToGrid(37.7712, -122.4131);
+  assert.ok(snapped.padMeters > 700 && snapped.padMeters < 800, String(snapped.padMeters));
+});
+
+test("location privacy: the padded box still holds the whole exact circle, wherever the spot is in its cell", () => {
+  for (const [lat, lng] of [[37.0049, -122.0049], [37.0051, -121.9951], [-33.8649, 151.2049], [69.0049, 18.0049], [0.0049, 0.0049]]) {
+    for (const radiusMeters of [500, 805, 20000]) {
+      const box = buildRequestBody({ query: "ramen", latitude: lat, longitude: lng, radiusMeters }).locationRestriction.rectangle;
+      // The circle's edge points north, south, east and west.
+      const dLat = (radiusMeters / 6_371_008.8) * (180 / Math.PI);
+      const dLng = dLat / Math.cos((lat * Math.PI) / 180);
+      for (const [pLat, pLng] of [[lat + dLat * 0.999, lng], [lat - dLat * 0.999, lng], [lat, lng + dLng * 0.999], [lat, lng - dLng * 0.999]]) {
+        assert.ok(pLat >= box.low.latitude && pLat <= box.high.latitude, `${lat},${lng} r=${radiusMeters} lat ${pLat}`);
+        assert.ok(pLng >= box.low.longitude && pLng <= box.high.longitude, `${lat},${lng} r=${radiusMeters} lng ${pLng}`);
+      }
+    }
+  }
 });
 
 test("the box stays within Google's 180° width at every allowed latitude", () => {

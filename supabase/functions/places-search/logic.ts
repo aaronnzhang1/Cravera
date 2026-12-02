@@ -255,6 +255,30 @@ function wrapLongitude(lng: number): number {
 }
 
 /**
+ * Location privacy (v0.4 step 8; the maintainer chose "About 1 km",
+ * 2026-12-01): Google never gets the guest's exact spot. The search box is
+ * centred on the spot snapped to a 0.01° grid (about 1.1 km), and padded by
+ * the farthest any spot in that grid cell can be from its centre, a fixed
+ * amount for the cell, so the box still holds the guest's whole circle and
+ * says nothing about where in the cell they are. The exact spot stays here,
+ * for the distance filter and the closest-first order.
+ */
+export const GRID_DEG = 0.01;
+
+export function snapToGrid(latitude: number, longitude: number): { latitude: number; longitude: number; padMeters: number } {
+  const snap = (v: number) => Number((Math.round(v / GRID_DEG) * GRID_DEG).toFixed(6));
+  const lat = Math.max(-90, Math.min(90, snap(latitude)));
+  const lng = wrapLongitude(snap(longitude));
+  // Half a cell each way; longitude degrees are longest at the cell's edge
+  // nearer the equator. 1% margin, as for the box.
+  const half = GRID_DEG / 2;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const halfLatM = EARTH_RADIUS_M * rad(half);
+  const halfLngM = EARTH_RADIUS_M * rad(half) * Math.cos(rad(Math.max(0, Math.abs(lat) - half)));
+  return { latitude: lat, longitude: lng, padMeters: Math.hypot(halfLatM, halfLngM) * 1.01 };
+}
+
+/**
  * Text Search (New) only *restricts* to a rectangle, so we send the box around
  * the circle and then drop anything outside the circle in [mapPlaces].
  */
@@ -268,12 +292,15 @@ const PRICE_NAMES = ["", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE", "PRI
  * if it leaves nothing, so a filter never turns a match into "nothing open".
  */
 export function buildRequestBody(input: SearchInput, intent: Intent = fallbackIntent(input.query), withPrice = false) {
+  // Google sees only the snapped centre, with the box padded to still hold
+  // the exact circle (snapToGrid).
+  const centre = snapToGrid(input.latitude, input.longitude);
   // Same sphere as distanceMeters, plus 1% margin, so the box always holds the
-  // whole circle; mapPlaces then drops the corners.
-  const angular = (input.radiusMeters * 1.01) / EARTH_RADIUS_M;
+  // whole circle; mapPlaces then drops the corners (by the exact spot).
+  const angular = ((input.radiusMeters + centre.padMeters) * 1.01) / EARTH_RADIUS_M;
   const toDeg = (r: number) => (r * 180) / Math.PI;
   const dLat = toDeg(angular);
-  const cosLat = Math.cos((input.latitude * Math.PI) / 180);
+  const cosLat = Math.cos((centre.latitude * Math.PI) / 180);
   const dLng = Math.sin(angular) >= cosLat ? 179 : Math.min(toDeg(Math.asin(Math.sin(angular) / cosLat)), 179);
   return {
     textQuery: intent.textQuery,
@@ -286,12 +313,12 @@ export function buildRequestBody(input: SearchInput, intent: Intent = fallbackIn
     locationRestriction: {
       rectangle: {
         low: {
-          latitude: Math.max(-90, input.latitude - dLat),
-          longitude: wrapLongitude(input.longitude - dLng),
+          latitude: Math.max(-90, centre.latitude - dLat),
+          longitude: wrapLongitude(centre.longitude - dLng),
         },
         high: {
-          latitude: Math.min(90, input.latitude + dLat),
-          longitude: wrapLongitude(input.longitude + dLng),
+          latitude: Math.min(90, centre.latitude + dLat),
+          longitude: wrapLongitude(centre.longitude + dLng),
         },
       },
     },
