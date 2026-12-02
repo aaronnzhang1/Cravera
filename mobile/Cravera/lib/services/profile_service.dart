@@ -10,14 +10,12 @@ import '../core/units.dart' show DistanceUnit, maxRadiusMeters;
 class Profile {
   const Profile({
     required this.displayName,
-    this.homeCity,
     this.dietaryPreferences = const [],
     this.defaultRadiusMeters = Profile.defaultRadius,
     this.distanceUnit,
   });
 
   final String displayName;
-  final String? homeCity;
   final List<String> dietaryPreferences;
   final int defaultRadiusMeters;
 
@@ -26,7 +24,6 @@ class Profile {
 
   /// Same limits as the `profiles` table checks.
   static const maxNameLength = 60;
-  static const maxCityLength = 80;
   static const defaultRadius = 5000;
 
   /// The choices the app offers. Stored as these exact strings.
@@ -46,24 +43,20 @@ class Profile {
   bool operator ==(Object other) =>
       other is Profile &&
       other.displayName == displayName &&
-      other.homeCity == homeCity &&
       other.defaultRadiusMeters == defaultRadiusMeters &&
       other.distanceUnit == distanceUnit &&
       other.dietaryPreferences.join('|') == dietaryPreferences.join('|');
 
   @override
-  int get hashCode => Object.hash(displayName, homeCity, defaultRadiusMeters, distanceUnit, dietaryPreferences.join('|'));
+  int get hashCode => Object.hash(displayName,defaultRadiusMeters, distanceUnit, dietaryPreferences.join('|'));
 }
 
 /// One edit to a profile: only the fields set here are sent, so a save from
 /// a phone with an older copy can't overwrite the other settings.
 class ProfileChange {
-  const ProfileChange({this.displayName, this.homeCity, this.dietaryPreferences, this.defaultRadiusMeters, this.distanceUnit});
+  const ProfileChange({this.displayName, this.dietaryPreferences, this.defaultRadiusMeters, this.distanceUnit});
 
   final String? displayName;
-
-  /// An empty string clears the home city.
-  final String? homeCity;
   final List<String>? dietaryPreferences;
   final int? defaultRadiusMeters;
   final DistanceUnit? distanceUnit;
@@ -77,11 +70,6 @@ class ProfileChange {
       // runes: characters as Postgres char_length counts them (an emoji is one).
       if (name.isEmpty || name.runes.length > Profile.maxNameLength) return null;
       out['display_name'] = name;
-    }
-    if (homeCity != null) {
-      final city = homeCity!.trim();
-      if (city.runes.length > Profile.maxCityLength) return null;
-      out['home_city'] = city.isEmpty ? null : city;
     }
     if (dietaryPreferences != null) {
       if (dietaryPreferences!.any((d) => !Profile.dietaryChoices.contains(d))) return null;
@@ -101,7 +89,7 @@ enum ProfileSaveOutcome { ok, invalid, network, failed }
 /// A plain sentence for each save outcome.
 String profileSaveMessage(ProfileSaveOutcome outcome) => switch (outcome) {
       ProfileSaveOutcome.ok => 'Saved.',
-      ProfileSaveOutcome.invalid => 'Names need 1 to 60 characters, and a home city up to 80.',
+      ProfileSaveOutcome.invalid => 'Names need 1 to 60 characters.',
       ProfileSaveOutcome.network => 'Couldn’t confirm the save: no connection. Showing your settings as last saved.',
       ProfileSaveOutcome.failed => 'Couldn’t save right now. Your old setting is kept.',
     };
@@ -122,19 +110,19 @@ class SupabaseProfileService implements ProfileService {
   SupabaseProfileService(this._client);
   final SupabaseClient _client;
 
-  static const _columns = 'display_name, home_city, dietary_preferences, default_radius_m, distance_unit';
+  // home_city stays in the table but the app no longer reads or writes it
+  // (TASK-013: nothing used it; saved addresses do that job).
+  static const _columns = 'display_name, dietary_preferences, default_radius_m, distance_unit';
 
   /// A profile from a table row, or null if the row is unusable.
   static Profile? _fromRow(Map<String, dynamic>? row) {
     if (row == null) return null;
     final name = row['display_name'];
-    final city = row['home_city'];
     final diet = row['dietary_preferences'];
     final radius = row['default_radius_m'];
     if (name is! String) return null;
     return Profile(
       displayName: name,
-      homeCity: city is String ? city : null,
       // Keep only choices this app knows.
       dietaryPreferences: diet is List ? [for (final d in diet) if (d is String && Profile.dietaryChoices.contains(d)) d] : const [],
       defaultRadiusMeters: radius is int ? radius : Profile.defaultRadius,
