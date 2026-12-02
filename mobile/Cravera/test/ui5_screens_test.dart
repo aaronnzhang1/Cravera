@@ -300,7 +300,7 @@ void main() {
     await tester.tap(find.text('Back'));
     await _settle(tester);
     expect(find.text('Sign in'), findsOneWidget, reason: 'back on the guest Profile');
-    expect(find.text('Sign Out'), findsNothing);
+    expect(find.text('Sign out'), findsNothing);
   });
 
   testWidgets("a guest who signs in from that form is in their account: the guest's draft is gone and Back leads to no sign-in", (tester) async {
@@ -316,11 +316,11 @@ void main() {
     expect(find.text('Back'), findsNothing);
   });
 
-  testWidgets('a guest on Profile is offered Sign in, not Sign Out, and can come back', (tester) async {
+  testWidgets('a guest on Profile is offered Sign in, not Sign out, and can come back', (tester) async {
     final session = await _guestHome(tester);
     await tester.tap(find.descendant(of: find.byType(GlassNav), matching: find.text('Profile')));
     await _settle(tester);
-    expect(find.text('Sign Out'), findsNothing);
+    expect(find.text('Sign out'), findsNothing);
     await _scrollToAndTap(tester, find.text('Sign in'));
     expect(find.text('Don’t have an account? Sign up'), findsOneWidget, reason: 'on sign-in');
     await tester.tap(find.text('Back'));

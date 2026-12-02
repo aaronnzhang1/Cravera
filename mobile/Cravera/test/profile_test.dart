@@ -42,7 +42,6 @@ class FakeProfiles implements ProfileService {
     final old = _row(userId);
     final stored = Profile(
       displayName: columns.containsKey('display_name') ? columns['display_name']! as String : old.displayName,
-      homeCity: columns.containsKey('home_city') ? columns['home_city'] as String? : old.homeCity,
       dietaryPreferences: columns.containsKey('dietary_preferences') ? columns['dietary_preferences']! as List<String> : old.dietaryPreferences,
       defaultRadiusMeters: columns.containsKey('default_radius_m') ? columns['default_radius_m']! as int : old.defaultRadiusMeters,
       distanceUnit: columns.containsKey('distance_unit') ? DistanceUnit.fromColumn(columns['distance_unit']) : old.distanceUnit,
@@ -75,9 +74,9 @@ void main() {
   });
 
   test('signing in loads the profile, and its default distance steers search', () async {
-    profiles.rows[_me] = const Profile(displayName: 'Robin', homeCity: 'Oakland', dietaryPreferences: ['vegan'], defaultRadiusMeters: 2000);
+    profiles.rows[_me] = const Profile(displayName: 'Robin', dietaryPreferences: ['vegan'], defaultRadiusMeters: 2000);
     await signIn();
-    expect(session.profile?.homeCity, 'Oakland');
+    expect(session.profile?.dietaryPreferences, ['vegan']);
     expect(session.displayName, 'Robin');
     expect(session.search.radiusMeters, 2000);
   });
@@ -172,7 +171,7 @@ void main() {
     final before = session.profile;
     for (final answer in [ProfileSaveOutcome.network, ProfileSaveOutcome.failed]) {
       profiles.saveAnswer = answer;
-      expect(await session.updateProfile(const ProfileChange(homeCity: 'Berkeley')), answer);
+      expect(await session.updateProfile(const ProfileChange(displayName: 'Berkeley Diner')), answer);
       expect(session.profile, before);
     }
     expect(profileSaveMessage(ProfileSaveOutcome.failed), contains('old setting is kept'));
@@ -193,7 +192,7 @@ void main() {
     await signIn();
     profiles.saveAnswer = ProfileSaveOutcome.network;
     profiles.loadGate = Completer<void>(); // the re-read never answers
-    final pending = session.updateProfile(const ProfileChange(homeCity: 'Berkeley'));
+    final pending = session.updateProfile(const ProfileChange(displayName: 'Berkeley Diner'));
     await pumpEventQueue();
     expect(session.profileSaving, isTrue);
     expect(await pending, ProfileSaveOutcome.network);
@@ -216,7 +215,7 @@ void main() {
     // Real time: the save gives up after profileWait * 2 (10 s).
     await signIn();
     profiles.saveGate = Completer<void>(); // never answers
-    final pending = session.updateProfile(const ProfileChange(homeCity: 'Berkeley'));
+    final pending = session.updateProfile(const ProfileChange(displayName: 'Berkeley Diner'));
     await pumpEventQueue();
     expect(session.profileSaving, isTrue);
     expect(await pending, ProfileSaveOutcome.network);
@@ -234,8 +233,8 @@ void main() {
     await pumpEventQueue();
     expect(session.profileSaving, isFalse, reason: 'the new account can edit right away');
     profiles.saveGate = null;
-    expect(await session.updateProfile(const ProfileChange(homeCity: 'Oakland')), ProfileSaveOutcome.ok);
-    expect(session.profile?.homeCity, 'Oakland');
+    expect(await session.updateProfile(const ProfileChange(defaultRadiusMeters: 2000)), ProfileSaveOutcome.ok);
+    expect(session.profile?.defaultRadiusMeters, 2000);
     // The old save finishing later changes nothing for the new account.
     firstGate.complete();
     await pending;
@@ -292,8 +291,8 @@ void main() {
   profileScreenTests();
 
   test('a change is checked against the table rules', () {
-    expect(const ProfileChange(homeCity: '  ').toColumns(), {'home_city': null});
-    expect(ProfileChange(homeCity: 'c' * 81).toColumns(), isNull);
+    expect(const ProfileChange(displayName: '  ').toColumns(), isNull);
+    expect(ProfileChange(displayName: 'n' * 61).toColumns(), isNull);
     expect(const ProfileChange(dietaryPreferences: ['raw meat only']).toColumns(), isNull);
     expect(const ProfileChange(defaultRadiusMeters: 50000).toColumns(), {'default_radius_m': 50000});
     expect(const ProfileChange(defaultRadiusMeters: 50001).toColumns(), isNull);
@@ -337,7 +336,7 @@ Future<AppSession> _openProfile(WidgetTester tester, FakeProfiles profiles, {boo
 void profileScreenTests() {
   testWidgets('Profile is in sections with no "coming soon" rows', (tester) async {
     await _openProfile(tester, FakeProfiles());
-    for (final label in ['ACCOUNT', 'PREFERENCES', 'ABOUT']) {
+    for (final label in ['ACCOUNT', 'SEARCH', 'MORE']) {
       expect(find.text(label), findsOneWidget);
     }
     for (final gone in ['Notifications', 'Help & support', 'Location']) {
@@ -478,19 +477,19 @@ void profileScreenTests() {
   });
 
   testWidgets('an open editor or sheet closes when another account takes over', (tester) async {
-    final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'First Person', homeCity: 'Old Town');
+    final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'First Person');
     final session = await _openProfile(tester, profiles);
     final auth = session.auth! as FakeAuth;
 
-    // The home-city editor (a dialog on the app's navigator) shows A's city.
-    await tester.ensureVisible(find.text('Home city'));
-    await tester.tap(find.text('Home city'));
+    // The name editor (a dialog on the app's navigator) shows A's name.
+    await tester.ensureVisible(find.text('Name'));
+    await tester.tap(find.text('Name'));
     await _settle(tester);
-    expect(find.widgetWithText(TextField, 'Old Town'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'First Person'), findsOneWidget);
     auth.switchTo('other@example.test');
     await _settle(tester);
-    expect(find.byType(AlertDialog), findsNothing, reason: 'A\'s city is no longer on screen');
-    expect(find.text('Old Town'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing, reason: 'A\'s name is no longer on screen');
+    expect(find.widgetWithText(TextField, 'First Person'), findsNothing);
 
     // The distance sheet (on the tabs' navigator) closes the same way.
     await tester.ensureVisible(find.text('Search distance'));
@@ -501,6 +500,23 @@ void profileScreenTests() {
     await _settle(tester);
     expect(find.byType(Slider), findsNothing);
     expect(profiles.saves, isEmpty, reason: 'nothing was saved by closing them');
+  });
+
+  testWidgets('Profile reads in groups, with no home city and Delete account last', (tester) async {
+    await _openProfile(tester, FakeProfiles());
+    // A tall screen, so the whole list is built at once.
+    tester.view.physicalSize = const Size(412, 2400);
+    await _settle(tester);
+    expect(find.text('Home city'), findsNothing);
+    final order = ['Name', 'Search distance', 'Distance units', 'Saved addresses', 'Dietary preferences', 'Privacy & data', 'Help', 'Sign out', 'Delete account'];
+    double top(String label) {
+      final f = find.text(label);
+      expect(f, findsOneWidget, reason: label);
+      return tester.getTopLeft(f).dy;
+    }
+    for (var i = 1; i < order.length; i++) {
+      expect(top(order[i]), greaterThan(top(order[i - 1])), reason: '${order[i]} comes after ${order[i - 1]}');
+    }
   });
 
   testWidgets('an empty name says why it can\'t be saved', (tester) async {
