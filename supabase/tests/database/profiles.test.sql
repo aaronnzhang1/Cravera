@@ -1,7 +1,7 @@
 -- Denial-path tests for public.profiles (TASK-003). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users only.
 begin;
-select plan(25);
+select plan(27);
 
 -- Two fictional accounts; the sign-up trigger makes their profiles.
 insert into auth.users (id, email, raw_user_meta_data)
@@ -15,6 +15,9 @@ select is((select display_name from public.profiles where id = '11111111-1111-41
 select is((select display_name from public.profiles where id = '22222222-2222-4222-8222-222222222222'),
   'there', 'missing display name falls back');
 
+select throws_ok($$update public.profiles set home_city = 'Testville'
+  where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'no one can store a home city, not even the owner (TASK-013)');
+
 -- Signed in as A.
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub": "11111111-1111-4111-8111-111111111111", "role": "authenticated"}', true);
@@ -24,7 +27,9 @@ select results_eq('select id from public.profiles',
 select is((select count(*)::int from public.profiles where id = '22222222-2222-4222-8222-222222222222'),
   0, 'A cannot read B by asking for B''s id');
 
-select lives_ok($$update public.profiles set display_name = 'Test A2', home_city = 'Testville'
+select throws_ok($$update public.profiles set home_city = 'Testville'
+  where id = '11111111-1111-4111-8111-111111111111'$$, '42501', null, 'A cannot set a home city (TASK-013: no longer used)');
+select lives_ok($$update public.profiles set display_name = 'Test A2'
   where id = '11111111-1111-4111-8111-111111111111'$$, 'A can update their own profile');
 update public.profiles set display_name = 'hijacked' where id = '22222222-2222-4222-8222-222222222222';
 

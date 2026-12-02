@@ -35,7 +35,6 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## Data integrity
 
-- `profiles.home_city` (TASK-013, #75, local Codex round 1): the app no longer reads or writes it, but older accounts keep any value they set and can't clear it except by deleting the account (Privacy & data says so). Before release: a migration that clears or drops the column, on the maintainer's OK.
 - `profiles` (#35, round 3; since TASK-010 also the distance unit): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
 - `saved_addresses` (#71, local Codex round 2): retrying a named place after its save answer was lost can store it twice (the list is read again, so both show and either can be removed; at most 10). Fix: a per-attempt request ID the insert is unique on.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
