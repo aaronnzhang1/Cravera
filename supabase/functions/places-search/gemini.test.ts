@@ -347,6 +347,21 @@ test("location privacy: the places already shown never change what the judge see
   assert.deepEqual(kept, [["b", "c"], ["a", "c"]], "each answer still leaves out what that guest was shown");
 });
 
+test("location privacy: a failed extra search never lets the exact spot decide whether the judge is called", async () => {
+  // Radius 805 m; "edge" is ~800 m from the cell centre: inside one guest's circle, outside the other's.
+  const edge = place("edge", { location: { latitude: 37.0, longitude: -121.991 } });
+  const judgeCalls = [];
+  for (const guest of [{ latitude: 37.0, longitude: -121.9965 }, { latitude: 37.0, longitude: -122.0035 }]) {
+    const g = fakeGoogle(
+      [new Response(JSON.stringify({ places: [edge] })), new Error("down")],
+      [geminiAnswer({ ...gymIntent, altQueries: ["protein bowls"] }), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
+    );
+    await handle(request({ query: "gym food", ...guest, radiusMeters: 805 }), env, g.fn);
+    judgeCalls.push(g.geminiCalls().length);
+  }
+  assert.equal(judgeCalls[0], judgeCalls[1]);
+});
+
 test("location privacy: Closer from two spots in one cell sends Google the same box", async () => {
   const boxes = [];
   for (const [guest, shown] of [[{ latitude: 37.0031, longitude: -122.0042 }, 1230], [{ latitude: 36.9962, longitude: -121.9971 }, 1480]] as const) {

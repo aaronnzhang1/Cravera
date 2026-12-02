@@ -819,8 +819,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // offer Try again. (Nothing new includes "only places already shown".)
   const incomplete = alt === "failed" || alt === "no-time";
   // The answers below are for the app only, so they count only places it
-  // could be shown: inside the exact circle (and for Closer, nearer).
-  if (incomplete && fresh(found).filter(exactKeep).length === 0) return json(502, { error: "Search failed. Try again." });
+  // could be shown: inside the exact circle (and for Closer, nearer). Each
+  // "Try again" that counts that way waits until after the judge, so whether
+  // Gemini is called never follows the exact spot (step 8).
+  let tryAgain = incomplete && fresh(found).filter(exactKeep).length === 0;
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
@@ -830,7 +832,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // seen every open match". It gets Try again; the current app says only
   // "no new matches found".
   if (results.filter(exactKeep).length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId) && exactKeep(r))) {
-    return json(502, { error: "Search failed. Try again." });
+    tryAgain = true;
   }
   // Google found open places, but all were names the guest left out: this
   // search saw only that page, so it can't say "nothing open nearby". An app
@@ -942,6 +944,8 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // matches": the cuisine asked for, then the nearest.
   // Everything Google and Gemini saw is done: now, for the app only, the
   // guest's exact circle (and Closer's exact check), with exact distances.
+  // A "Try again" decided by the exact circle before the judge (see above).
+  if (tryAgain) return json(502, { error: "Search failed. Try again." });
   // Logged before this cut: a count after it would follow the exact spot.
   const beforeExact = results.length;
   results = results.filter(answerKeep).map((r) => ({ ...r, distanceMeters: r.exactMeters ?? r.distanceMeters }));
