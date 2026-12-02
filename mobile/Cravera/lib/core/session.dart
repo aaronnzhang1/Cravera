@@ -369,6 +369,15 @@ class AppSession extends ChangeNotifier {
   /// that overlaps one may be older than it, so it is asked again instead.
   int _addressWrites = 0;
 
+  bool _addressesFailed = false;
+
+  /// The last read of the saved places failed, so the list shown may be
+  /// missing some: Profile offers to read it again (not "None yet").
+  bool get addressesLoadFailed => _addressesFailed;
+
+  /// Reads the saved places again (Profile's "try again").
+  Future<void> reloadAddresses() => _loadAddresses();
+
   Future<void> _loadAddresses() async {
     final service = addresses;
     if (service == null || _accountId == null) return;
@@ -376,9 +385,15 @@ class AppSession extends ChangeNotifier {
     final writes = _addressWrites;
     final list = await service.list();
     // The answer belongs to the person it was asked for.
-    if (list == null || generation != accountGeneration || _accountId == null) return;
+    if (generation != accountGeneration || _accountId == null) return;
+    if (list == null) {
+      _addressesFailed = true;
+      notifyListeners();
+      return;
+    }
     // A save or removal ran meanwhile: this answer may not have it.
     if (writes != _addressWrites) return _loadAddresses();
+    _addressesFailed = false;
     _setAddresses(list);
     notifyListeners();
   }
@@ -514,6 +529,7 @@ class AppSession extends ChangeNotifier {
   void _clearUserData() {
     _displayName = null;
     _addresses = const [];
+    _addressesFailed = false;
     _profile = null;
     _profileLoadFailed = false;
     // A save from the previous person neither delays nor locks the next one's.

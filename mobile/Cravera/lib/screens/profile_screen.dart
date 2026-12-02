@@ -177,12 +177,21 @@ class ProfileScreen extends StatelessWidget {
                 icon: Icons.bookmark_rounded,
                 title: 'Places to search from',
                 // Its own table: shown for anyone signed in, whether or not the profile has loaded.
+                // A failed read is never shown as "None yet": a tap reads again.
                 value: !session.isSignedIn
                     ? null
-                    : session.savedAddresses.isEmpty
-                        ? 'None yet. Save one in the location sheet'
-                        : session.savedAddresses.map((a) => a.label).join(', '),
-                onTap: session.isSignedIn && session.savedAddresses.isNotEmpty ? () => _editAddresses(context, session) : null,
+                    : session.addressesLoadFailed
+                        ? "Couldn't load your places. Tap to try again"
+                        : session.savedAddresses.isEmpty
+                            ? 'None yet. Save one in the location sheet'
+                            : session.savedAddresses.map((a) => a.label).join(', '),
+                onTap: !session.isSignedIn
+                    ? null
+                    : session.addressesLoadFailed
+                        ? session.reloadAddresses
+                        : session.savedAddresses.isNotEmpty
+                            ? () => _editAddresses(context, session)
+                            : null,
                 enabled: session.isSignedIn,
               ),
               const _RowDivider(),

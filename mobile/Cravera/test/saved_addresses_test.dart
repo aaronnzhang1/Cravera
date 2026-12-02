@@ -51,10 +51,14 @@ class FakeAddresses implements SavedAddressesService {
 
   /// The row is stored, but the answer is lost on the way back.
   bool loseAddAnswer = false;
+
+  /// The list can't be read (offline).
+  bool listFails = false;
   int _ids = 0;
 
   @override
   Future<List<SavedAddress>?> list() async {
+    if (listFails) return null;
     final snapshot = List.of(rows);
     await listGate?.future;
     return snapshot;
@@ -283,6 +287,31 @@ void main() {
     expect(await session.saveAddress(AddressKind.home, 'Home', 'fake-home'), AddressOutcome.taken);
     await pumpEventQueue();
     expect(session.savedAddresses.map((a) => a.label), ['Home']);
+  });
+
+  testWidgets('a list that could not be read says so in Profile; a tap reads it again, and a place can then be removed', (tester) async {
+    final store = FakeAddresses()
+      ..rows.add(const SavedAddress(id: 'h', kind: AddressKind.home, label: 'Home', placeId: 'fake-home'))
+      ..listFails = true;
+    final (session, _, _, _) = await _open(tester, store: store);
+    expect(session.addressesLoadFailed, isTrue);
+    await tester.tap(find.text('Profile'));
+    await _settle(tester);
+    await tester.ensureVisible(find.text('Places to search from'));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
+    await _settle(tester);
+    expect(find.text("Couldn't load your places. Tap to try again"), findsOneWidget);
+    expect(find.text('None yet. Save one in the location sheet'), findsNothing, reason: 'a failed read is not an empty list');
+    store.listFails = false; // back online
+    await tester.tap(find.text('Places to search from'));
+    await _settle(tester);
+    expect(session.addressesLoadFailed, isFalse);
+    expect(session.savedAddresses.map((a) => a.label), ['Home']);
+    await tester.tap(find.text('Places to search from'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Remove Home'));
+    await _settle(tester);
+    expect(store.rows, isEmpty);
   });
 
   test('another account never sees the previous one’s saved places, even from a late answer', () async {
