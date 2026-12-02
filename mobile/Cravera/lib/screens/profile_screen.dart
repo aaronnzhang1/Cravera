@@ -731,8 +731,10 @@ void _showPrivacy(BuildContext context) {
       title: const Text('Privacy & data'),
       content: const SingleChildScrollView(
         child: Text(
-          'With an account, Cravera keeps your email, name, home city, dietary preferences and search distance. '
+          'With an account, Cravera keeps your email, name, search settings, dietary preferences, saved places and saved addresses. '
           'Only you can read or change them, and Delete account removes them for good.\n\n'
+          'Cravera no longer asks for a home city. If you set one before, it is still stored but never used, '
+          'and Delete account removes it too.\n\n'
           'To find a place, your craving and the area you search are sent to Google (Places and Gemini). '
           'Cravera doesn’t keep your searches or your location.',
         ),
