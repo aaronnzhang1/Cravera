@@ -405,6 +405,22 @@ void profileScreenTests() {
     expect(chosenUnit, isNull, reason: 'the next person gets the phone’s region');
   });
 
+  testWidgets('letting the slider go where it started keeps a saved distance between stops (TASK-010)', (tester) async {
+    final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'Test Diner', defaultRadiusMeters: 15000);
+    final session = await _openProfile(tester, profiles);
+    await tester.ensureVisible(find.text('Search distance'));
+    await tester.tap(find.text('Search distance'));
+    await _settle(tester);
+    expect(find.text('10 mi'), findsWidgets, reason: '15 km starts at the nearest stop');
+    // The thumb touched where it sits (stop 6 of 0–7) and let go without moving to another stop.
+    final track = tester.getRect(find.byType(Slider));
+    final left = track.left + 24, right = track.right - 24; // the track inside the thumb's overlay
+    await tester.dragFrom(Offset(left + (right - left) * 6 / 7, track.center.dy), const Offset(2, 0));
+    await _settle(tester);
+    expect(profiles.saves, isEmpty);
+    expect(session.profile?.defaultRadiusMeters, 15000);
+  });
+
   testWidgets('dietary choices save as picked', (tester) async {
     final profiles = FakeProfiles();
     final session = await _openProfile(tester, profiles);

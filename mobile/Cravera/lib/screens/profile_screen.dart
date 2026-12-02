@@ -529,7 +529,12 @@ class _RadiusSlider extends StatefulWidget {
 
 class _RadiusSliderState extends State<_RadiusSlider> {
   late final List<int> _stops = radiusChoices();
-  late int _index = nearestRadiusStop(widget.initial);
+
+  /// Where the slider started: the stop nearest the saved distance. Let go
+  /// there, nothing is saved, so a distance between stops (15 km shown as
+  /// 10 mi) is never replaced without the person choosing another stop.
+  late final int _start = nearestRadiusStop(widget.initial);
+  late int _index = _start;
 
   @override
   Widget build(BuildContext context) {
@@ -551,7 +556,9 @@ class _RadiusSliderState extends State<_RadiusSlider> {
             label: formatRadius(_stops[_index]),
             semanticFormatterCallback: (v) => formatRadius(_stops[v.round()]),
             onChanged: (v) => setState(() => _index = v.round()),
-            onChangeEnd: (v) => widget.onChosen(_stops[v.round()]),
+            onChangeEnd: (v) {
+              if (v.round() != _start) widget.onChosen(_stops[v.round()]);
+            },
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
