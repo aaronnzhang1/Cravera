@@ -125,7 +125,10 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
         ],
-        const _SectionLabel('Preferences'),
+        // What changes your results and differs from person to person
+        // (TASK-013). What the app can infer, or that repeats another
+        // setting, isn't here.
+        const _SectionLabel('Search'),
         if (!canEdit && !session.profileSaving)
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
@@ -150,22 +153,6 @@ class ProfileScreen extends StatelessWidget {
           child: Column(
             children: [
               _Row(
-                icon: Icons.restaurant_menu_rounded,
-                title: 'Dietary preferences',
-                value: profile == null ? null : _dietSummary(profile.dietaryPreferences),
-                onTap: canEdit ? () => _editDiet(context, session) : null,
-                enabled: canEdit,
-              ),
-              const _RowDivider(),
-              _Row(
-                icon: Icons.location_city_rounded,
-                title: 'Home city',
-                value: profile == null ? null : (profile.homeCity ?? 'Not set'),
-                onTap: canEdit ? () => _editCity(context, session) : null,
-                enabled: canEdit,
-              ),
-              const _RowDivider(),
-              _Row(
                 icon: Icons.near_me_rounded,
                 title: 'Search distance',
                 value: profile == null ? null : formatRadius(profile.defaultRadiusMeters),
@@ -174,8 +161,16 @@ class ProfileScreen extends StatelessWidget {
               ),
               const _RowDivider(),
               _Row(
+                icon: Icons.straighten_rounded,
+                title: 'Distance units',
+                value: profile == null ? null : (deviceUnit == DistanceUnit.miles ? 'Miles' : 'Kilometres'),
+                onTap: canEdit ? () => _editUnit(context, session) : null,
+                enabled: canEdit,
+              ),
+              const _RowDivider(),
+              _Row(
                 icon: Icons.bookmark_rounded,
-                title: 'Places to search from',
+                title: 'Saved addresses',
                 // Its own table: shown for anyone signed in, whether or not the profile has loaded.
                 // A failed read is never shown as "None yet": a tap reads again.
                 value: !session.isSignedIn
@@ -196,27 +191,47 @@ class ProfileScreen extends StatelessWidget {
               ),
               const _RowDivider(),
               _Row(
-                icon: Icons.straighten_rounded,
-                title: 'Distance units',
-                value: profile == null ? null : (deviceUnit == DistanceUnit.miles ? 'Miles' : 'Kilometres'),
-                onTap: canEdit ? () => _editUnit(context, session) : null,
+                icon: Icons.restaurant_menu_rounded,
+                title: 'Dietary preferences',
+                value: profile == null ? null : _dietSummary(profile.dietaryPreferences),
+                onTap: canEdit ? () => _editDiet(context, session) : null,
                 enabled: canEdit,
               ),
             ],
           ),
         ),
-        const _SectionLabel('About'),
+        const _SectionLabel('More'),
         Glass(
           child: Column(
             children: [
               _Row(icon: Icons.shield_outlined, title: 'Privacy & data', onTap: () => _showPrivacy(context)),
               const _RowDivider(),
               _Row(icon: Icons.help_outline_rounded, title: 'Help', onTap: () => _showHelp(context)),
+              const _RowDivider(),
+              // A guest has nothing to sign out of: the row offers the account
+              // they may already have (TASK-UI-5). Their search and place are kept.
+              session.isGuest
+                  ? _Row(
+                      icon: Icons.login_rounded,
+                      title: 'Sign in',
+                      onTap: () => context.push(AppRoutes.signIn),
+                    )
+                  : _Row(
+                      icon: Icons.logout_rounded,
+                      title: 'Sign out',
+                      onTap: () {
+                        // Clear any message that might mention the old user's place.
+                        ScaffoldMessenger.of(context).clearSnackBars();
+                        session.signOut();
+                        context.go(AppRoutes.signIn);
+                      },
+                    ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        // The one action that can't be undone sits apart, last.
         if (session.isSignedIn) ...[
+          const SizedBox(height: 24),
           Glass(
             child: _Row(
               icon: Icons.delete_outline_rounded,
@@ -225,29 +240,7 @@ class ProfileScreen extends StatelessWidget {
               onTap: () => _confirmDelete(context, session),
             ),
           ),
-          const SizedBox(height: 12),
         ],
-        Glass(
-          // A guest has nothing to sign out of: the row offers the account
-          // they may already have (TASK-UI-5). Their search and place are kept.
-          child: session.isGuest
-              ? _Row(
-                  icon: Icons.login_rounded,
-                  title: 'Sign in',
-                  onTap: () => context.push(AppRoutes.signIn),
-                )
-              : _Row(
-                  icon: Icons.logout_rounded,
-                  title: 'Sign Out',
-                  color: AppColors.danger,
-                  onTap: () {
-                    // Clear any message that might mention the old user's place.
-                    ScaffoldMessenger.of(context).clearSnackBars();
-                    session.signOut();
-                    context.go(AppRoutes.signIn);
-                  },
-                ),
-        ),
       ],
     );
   }
@@ -322,25 +315,6 @@ Future<void> _editName(BuildContext context, AppSession session) async {
   final name = await _askText(context, title: 'Your name', initial: current.displayName, maxLength: Profile.maxNameLength);
   if (name == null || !context.mounted) return;
   await _saveEdit(context, session, account, ProfileChange(displayName: name));
-}
-
-Future<void> _editCity(BuildContext context, AppSession session) async {
-  // An old "Saved." message would cover the editor's bottom option.
-  ScaffoldMessenger.of(context).clearSnackBars();
-  final current = session.profile;
-  if (current == null) return;
-  final account = session.accountId;
-  final city = await _askText(
-    context,
-    title: 'Home city',
-    initial: current.homeCity ?? '',
-    maxLength: Profile.maxCityLength,
-    hint: 'e.g. Oakland',
-    allowEmpty: true,
-  );
-  if (city == null || !context.mounted) return;
-  final trimmed = city.trim();
-  await _saveEdit(context, session, account, ProfileChange(homeCity: trimmed));
 }
 
 /// A one-field dialog. Returns the text, or null if cancelled.
@@ -647,7 +621,7 @@ Future<void> _editAddresses(BuildContext context, AppSession session) async {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-                child: Text('Places to search from', style: text.titleLarge),
+                child: Text('Saved addresses', style: text.titleLarge),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -757,7 +731,7 @@ void _showPrivacy(BuildContext context) {
       title: const Text('Privacy & data'),
       content: const SingleChildScrollView(
         child: Text(
-          'With an account, Cravera keeps your email, name, home city, dietary preferences and search distance. '
+          'With an account, Cravera keeps your email, name, search settings, dietary preferences, saved places and saved addresses. '
           'Only you can read or change them, and Delete account removes them for good.\n\n'
           'To find a place, your craving and the area you search are sent to Google (Places and Gemini). '
           'Cravera doesn’t keep your searches or your location.',

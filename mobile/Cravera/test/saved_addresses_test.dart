@@ -208,12 +208,12 @@ void main() {
     expect(session.savedAddresses.map((a) => a.label), ['Home', 'Office'], reason: 'Home first, then Work');
     await tester.tap(find.text('Profile'));
     await _settle(tester);
-    await tester.ensureVisible(find.text('Places to search from'));
+    await tester.ensureVisible(find.text('Saved addresses'));
     expect(find.text('Home, Office'), findsOneWidget);
     // Clear of the floating nav bar.
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
     await _settle(tester);
-    await tester.tap(find.text('Places to search from'));
+    await tester.tap(find.text('Saved addresses'));
     await _settle(tester);
     await tester.tap(find.byTooltip('Remove Office'));
     await _settle(tester);
@@ -230,10 +230,10 @@ void main() {
     final (session, _, _, _) = await _open(tester, store: store);
     await tester.tap(find.text('Profile'));
     await _settle(tester);
-    await tester.scrollUntilVisible(find.text('Places to search from'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Saved addresses'), 200, scrollable: find.byType(Scrollable).first);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
     await _settle(tester);
-    await tester.tap(find.text('Places to search from'));
+    await tester.tap(find.text('Saved addresses'));
     await _settle(tester);
     final last = find.byTooltip('Remove Place 10');
     // Built a little past the sheet's edge, so scrolled to, then fully in view.
@@ -300,17 +300,17 @@ void main() {
     expect(session.addressesLoadFailed, isTrue);
     await tester.tap(find.text('Profile'));
     await _settle(tester);
-    await tester.ensureVisible(find.text('Places to search from'));
+    await tester.ensureVisible(find.text('Saved addresses'));
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
     await _settle(tester);
     expect(find.text("Couldn't load your places. Tap to try again"), findsOneWidget);
     expect(find.text('None yet. Save one in the location sheet'), findsNothing, reason: 'a failed read is not an empty list');
     store.listFails = false; // back online
-    await tester.tap(find.text('Places to search from'));
+    await tester.tap(find.text('Saved addresses'));
     await _settle(tester);
     expect(session.addressesLoadFailed, isFalse);
     expect(session.savedAddresses.map((a) => a.label), ['Home']);
-    await tester.tap(find.text('Places to search from'));
+    await tester.tap(find.text('Saved addresses'));
     await _settle(tester);
     await tester.tap(find.byTooltip('Remove Home'));
     await _settle(tester);
