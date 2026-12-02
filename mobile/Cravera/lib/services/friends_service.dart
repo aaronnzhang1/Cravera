@@ -97,9 +97,9 @@ abstract class FriendsService {
   Future<List<FriendEntry>?> list();
 
   /// Sets the username, or clears it with null.
-  /// Only if the stored one is still [expected] (null: none), so a late
-  /// write can't undo a later one.
-  Future<FriendOutcome> setUsername(String? username, {required String? expected});
+  /// Only if the stored revision is still [revision], so a late write can't
+  /// undo a later one. A new name clears the requests waiting for you.
+  Future<FriendOutcome> setUsername(String? username, {required int revision});
 
   /// Asks the person with exactly [username].
   Future<FriendOutcome> send(String username);
@@ -162,8 +162,8 @@ class SupabaseFriendsService implements FriendsService {
   }
 
   @override
-  Future<FriendOutcome> setUsername(String? username, {required String? expected}) =>
-      _call('set_username', {'p_username': username, 'p_expected': expected});
+  Future<FriendOutcome> setUsername(String? username, {required int revision}) =>
+      _call('set_username', {'p_username': username, 'p_revision': revision});
 
   @override
   Future<FriendOutcome> send(String username) => _call('send_friend_request', {'p_username': username});

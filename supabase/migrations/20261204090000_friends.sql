@@ -4,8 +4,9 @@
 -- the users. Friendship is mutual: a request, then accept or decline; either
 -- side can remove it at any time.
 --
--- Deny by default. A person may read only the friendship rows they are in,
--- and may write none directly: every change goes through a function below,
+-- Deny by default. A person reads friendships only through list_friends
+-- (their own rows, without account IDs) and writes none directly: every
+-- change goes through a function below,
 -- which takes the caller from the access token. A friendship ID from the
 -- client grants nothing: each function checks the caller is in that row.
 -- Guests (no token) and anonymous accounts get nothing.
@@ -23,9 +24,13 @@
 -- 1. Usernames: optional, unique, 3-20 of a-z 0-9 _, stored lowercase.
 --    No update grant: set_username (below) is the only way to set one, so
 --    trying names is rate limited like sending requests.
+--    username_rev goes up with every change: set_username writes only if it
+--    still matches what the app last read, so a late write can't undo a
+--    later one (even one that changed the name away and back).
 alter table public.profiles
   add column username text
-    constraint profiles_username_format check (username is null or username ~ '^[a-z0-9_]{3,20}$');
+    constraint profiles_username_format check (username is null or username ~ '^[a-z0-9_]{3,20}$'),
+  add column username_rev integer not null default 0;
 
 create unique index profiles_username_key on public.profiles (username);
 
@@ -51,8 +56,9 @@ create index friendships_addressee_idx on public.friendships (addressee);
 
 alter table public.friendships enable row level security;
 
+-- No grant at all: the app reads through list_friends, which leaves out
+-- both account IDs. The policy below still limits any future grant.
 revoke all on table public.friendships from anon, authenticated;
-grant select on table public.friendships to authenticated;
 
 create policy "friendships: read own"
   on public.friendships for select to authenticated
@@ -114,11 +120,12 @@ revoke execute on function private.take_quota(text, integer, integer) from publi
 --    supabase/postgres 17.6.1.111, seen 2026-11-27): friends_caller refuses
 --    them as the first statement instead.
 
--- Sets or clears (null or blank) the caller's username, only if it is still
--- p_expected (what the app last saw; null for none). So a write that arrives
--- late can't undo a later one.
+-- Sets or clears (null or blank) the caller's username, only if
+-- username_rev is still p_revision (what the app last read), and adds one to
+-- it. A change of name clears the requests waiting for the caller: whoever
+-- sent them knew the old name, and must not learn the new one from them.
 -- Answers 'ok' | 'invalid' | 'taken' | 'changed' | 'limited'.
-create function public.set_username(p_username text, p_expected text)
+create function public.set_username(p_username text, p_revision integer)
 returns text
 language plpgsql
 security definer
@@ -127,25 +134,31 @@ as $$
 declare
   v_me uuid := private.friends_caller();
   v_name text := nullif(lower(btrim(coalesce(p_username, ''))), '');
+  v_old text;
 begin
   if v_name is not null and v_name !~ '^[a-z0-9_]{3,20}$' then
     return 'invalid';
   end if;
-  -- Counted before the update, outside the block below, so a 'taken' try
-  -- still counts (an exception would undo it).
+  -- Counted first, outside the block below, so a 'taken' try still counts
+  -- (an exception would undo it).
   if not private.take_quota('friends.username', 10, 600) then
     return 'limited';
   end if;
+  select username into v_old from public.profiles
+  where id = v_me and username_rev = p_revision
+  for update;
+  if not found then
+    return 'changed';
+  end if;
   begin
-    update public.profiles set username = v_name
-    where id = v_me and username is not distinct from nullif(lower(btrim(coalesce(p_expected, ''))), '');
-    if not found then
-      return 'changed';
-    end if;
+    update public.profiles set username = v_name, username_rev = username_rev + 1 where id = v_me;
   exception
     when unique_violation then
       return 'taken';
   end;
+  if v_old is distinct from v_name then
+    delete from public.friendships where addressee = v_me and status = 'pending';
+  end if;
   return 'ok';
 end;
 $$;

@@ -24,6 +24,7 @@ class FakeFriends implements FriendsService {
   Completer<void>? gate;
   Completer<void>? listGate;
   FriendOutcome respondAnswer = FriendOutcome.accepted;
+  Completer<void>? respondGate;
 
   @override
   Future<List<FriendEntry>?> list() async {
@@ -33,8 +34,8 @@ class FakeFriends implements FriendsService {
   }
 
   @override
-  Future<FriendOutcome> setUsername(String? username, {required String? expected}) async {
-    calls.add('username $username expected $expected');
+  Future<FriendOutcome> setUsername(String? username, {required int revision}) async {
+    calls.add('username $username rev $revision');
     await gate?.future;
     return usernameAnswer;
   }
@@ -48,6 +49,7 @@ class FakeFriends implements FriendsService {
   @override
   Future<FriendOutcome> respond(String id, {required bool accept}) async {
     calls.add('${accept ? 'accept' : 'decline'} $id');
+    await respondGate?.future;
     return accept ? respondAnswer : FriendOutcome.declined;
   }
 
@@ -154,7 +156,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
     await _settle(tester);
 
-    expect(friends.calls, contains('username test_diner expected null'), reason: 'sent trimmed and lowercase');
+    expect(friends.calls, contains('username test_diner rev 0'), reason: 'sent trimmed and lowercase');
     expect(session.profile?.username, 'test_diner');
     expect(find.text('You’re @test_diner'), findsOneWidget);
     expect(find.text('Add a friend'), findsOneWidget);
@@ -241,10 +243,30 @@ void main() {
     await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
     await session.profileReady;
     // Changed on another phone meanwhile.
-    profiles.rows['fake-user-${FakeAuth.knownEmail}'] = const Profile(displayName: 'Test Diner', username: 'other_phone');
+    profiles.rows['fake-user-${FakeAuth.knownEmail}'] =
+        const Profile(displayName: 'Test Diner', username: 'other_phone', usernameRev: 4);
     expect(await session.setUsername('new_name'), FriendOutcome.changed);
-    expect(friends.calls, contains('username new_name expected test_diner'));
+    expect(friends.calls, contains('username new_name rev 0'));
     expect(session.profile?.username, 'other_phone', reason: 'shows what is stored now');
+    expect(session.profile?.usernameRev, 4, reason: 'the next change is based on it');
+
+    // If what is stored can't be read, the answer doesn't claim to show it.
+    profiles.loadFails = true;
+    expect(await session.setUsername('newer_name'), FriendOutcome.network);
+    expect(session.profile?.username, 'other_phone');
+  });
+
+  testWidgets('an answer that arrives after signing out is not shown', (tester) async {
+    final friends = FakeFriends()
+      ..entries = [const FriendEntry(id: 'f-in', kind: FriendKind.incoming, username: 'fake_asker', displayName: 'Fake Asker')]
+      ..respondGate = Completer<void>();
+    final session = await _openFriends(tester, friends: friends, profiles: _withUsername('test_diner'));
+    await tester.tap(find.text('Accept'));
+    await tester.pump();
+    session.signOut();
+    friends.respondGate!.complete();
+    await _settle(tester);
+    expect(find.text(friendMessage(FriendOutcome.accepted)), findsNothing);
   });
 
   testWidgets('Add a friend sends the exact username, and only a valid one', (tester) async {

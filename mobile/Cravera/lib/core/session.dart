@@ -170,18 +170,20 @@ class AppSession extends ChangeNotifier {
     if (value != null && !usernameFormat.hasMatch(value)) return FriendOutcome.invalid;
     final generation = _accountGeneration;
     return _inSaveQueue(account, generation, FriendOutcome.failed, () async {
-      // What this phone last saw: the server writes only if it still holds,
-      // so a write that arrives late can't undo a later one.
-      final expected = _profile?.username;
+      // The revision this phone last read: the server writes only if it
+      // still holds, so a write that arrives late can't undo a later one.
+      final revision = _profile?.usernameRev ?? 0;
       final outcome = await service
-          .setUsername(value, expected: expected)
+          .setUsername(value, revision: revision)
           .timeout(profileWait * 2, onTimeout: () => FriendOutcome.network);
       if (_accountId != account || _accountGeneration != generation) return FriendOutcome.failed;
       if (outcome == FriendOutcome.ok) {
         _profile = _profile?.withUsername(value);
         notifyListeners();
       } else if (outcome == FriendOutcome.network || outcome == FriendOutcome.changed) {
-        await _reloadAfterLostAnswer(profileService, account, generation);
+        final reloaded = await _reloadAfterLostAnswer(profileService, account, generation);
+        // "Showing what's saved now" only when it is.
+        if (!reloaded) return FriendOutcome.network;
       }
       return outcome;
     });
@@ -241,14 +243,15 @@ class AppSession extends ChangeNotifier {
   /// The answer to a save was lost, but the row may have been saved: show
   /// what is stored now (settings and search distance), if it can be read.
   /// Bounded: a read that never answers mustn't keep the editors locked.
-  Future<void> _reloadAfterLostAnswer(ProfileService service, String account, int generation) async {
+  /// True if it was read and shown.
+  Future<bool> _reloadAfterLostAnswer(ProfileService service, String account, int generation) async {
     final now = await service.load(account).timeout(profileWait * 2, onTimeout: () => null);
-    if (now != null && _accountId == account && _accountGeneration == generation) {
-      _profile = now;
-      _displayName = now.displayName;
-      search.radiusMeters = now.defaultRadiusMeters;
-      notifyListeners();
-    }
+    if (now == null || _accountId != account || _accountGeneration != generation) return false;
+    _profile = now;
+    _displayName = now.displayName;
+    search.radiusMeters = now.defaultRadiusMeters;
+    notifyListeners();
+    return true;
   }
 
   /// Finds where to search. Tests pass a fake.

@@ -75,7 +75,10 @@ class _UsernameDialogState extends State<_UsernameDialog> {
             decoration: InputDecoration(
               labelText: 'Username',
               prefixText: '@',
-              helperText: widget.initial.isEmpty ? 'Letters, numbers and _' : 'Leave empty to remove it',
+              helperText: widget.initial.isEmpty
+                  ? 'Letters, numbers and _'
+                  : 'Leave empty to remove it. A change clears requests waiting for you.',
+              helperMaxLines: 2,
               errorText: _value.isEmpty || _ok ? null : '3 to 20 letters, numbers or _',
             ),
             onChanged: (_) => setState(() {}),

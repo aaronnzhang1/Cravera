@@ -123,6 +123,11 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
 
   FriendsService get _service => widget.session.friends!;
 
+  /// The account this page was opened for. The page is rebuilt for a new
+  /// one, but an answer can arrive before that rebuild: it is dropped.
+  late final int _generation = widget.session.accountGeneration;
+  bool get _current => mounted && widget.session.accountGeneration == _generation;
+
   @override
   void initState() {
     super.initState();
@@ -139,7 +144,7 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
     final read = ++_read;
     if (_failed) setState(() => _failed = false);
     final entries = await _service.list();
-    if (!mounted || read != _read) return;
+    if (!_current || read != _read) return;
     setState(() {
       _entries = entries ?? _entries;
       _failed = entries == null;
@@ -148,11 +153,11 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
 
   /// Runs one change, says how it went, and reads the list again.
   Future<void> _act(Future<FriendOutcome> Function() change, {VoidCallback? onDone}) async {
-    if (_busy) return;
+    if (_busy || !_current) return;
     final messenger = ScaffoldMessenger.of(context)..clearSnackBars();
     setState(() => _busy = true);
     final outcome = await change();
-    if (!mounted) return;
+    if (!_current) return;
     if (outcome == FriendOutcome.sent || outcome == FriendOutcome.accepted) onDone?.call();
     messenger.showSnackBar(SnackBar(content: Text(friendMessage(outcome))));
     // The buttons wait for the new list, so a row that was just answered
@@ -184,7 +189,7 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
         ],
       ),
     );
-    if (sure == true && mounted) await _act(() => _service.remove(entry.id));
+    if (sure == true && _current) await _act(() => _service.remove(entry.id));
   }
 
   @override
