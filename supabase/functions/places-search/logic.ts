@@ -695,13 +695,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
   if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
-  // Closer searches only inside the shown place's distance, so Google's page
-  // holds nearer places (same number of calls); the strict check stays.
+  // Closer asks Google for a smaller area, so its page holds nearer places
+  // (same number of calls); the strict check below keeps only places truly
+  // nearer than the shown one, by the exact spot. The area sent is the
+  // shown place's distance rounded up to whole kilometres (at least 1 km,
+  // never above the guest's radius): Google learns no more than the location
+  // grid already gives (about 1 km), never the exact distance (step 8).
   const area: SearchInput = within === null
     ? input
-    // Not floored at MIN_RADIUS_M (that is for the app's radius): a card 100 m
-    // away searches 100 m, so its page can't fill with places 100-500 m away.
-    : { ...input, radiusMeters: Math.min(input.radiusMeters, within) };
+    : { ...input, radiusMeters: Math.min(input.radiusMeters, Math.max(1000, Math.ceil(within / 1000) * 1000)) };
   const relative = (r: RestaurantResult) =>
     (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
     (within === null || r.distanceMeters < within);
@@ -839,13 +841,17 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const mayJudge = gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS &&
     (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
   if (gemini && mayJudge) {
+    // Distances for the judge are from the snapped centre Google already has,
+    // never the exact spot: three known places and their exact distances
+    // would give the guest's position away (step 8).
+    const seen = snapToGrid(input.latitude, input.longitude);
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,
       cuisine: r.cuisine,
       priceLevel: r.priceLevel,
       rating: r.rating,
-      distanceMeters: r.distanceMeters,
+      distanceMeters: Math.round(distanceMeters(seen.latitude, seen.longitude, r.latitude, r.longitude)),
       types: r.types ?? [],
       summary: r.evidence?.summary ?? null,
       reviews: r.evidence?.reviews ?? [],

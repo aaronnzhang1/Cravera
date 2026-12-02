@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { readFileSync } from "node:fs";
 import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
-import { fallbackRefine, fallbackText, fitOrder, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
+import { distanceMeters, fallbackRefine, fallbackText, fitOrder, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
@@ -293,6 +293,33 @@ test("curation reorders results; every field and reason still comes from Places"
   // Gemini saw only refs and Places fields, never place IDs or coordinates.
   const sent = String(g.geminiCalls()[1].body.input);
   assert.ok(!sent.includes('"a"') && !sent.includes("37.001"), sent);
+});
+
+test("location privacy: the judge gets distances from the snapped centre, never the guest's exact spot", async () => {
+  // The guest is 400-odd metres from the cell centre (37.00, -122.00); the place is fixed.
+  const guest = { latitude: 37.0031, longitude: -122.0042 };
+  const spot = { latitude: 37.012, longitude: -122.0 };
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [place("a", { location: spot })] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
+  );
+  await handle(request({ query: "gym food", ...guest }), env, g.fn);
+  const sent = String(g.geminiCalls()[1].body.input);
+  const exact = Math.round(distanceMeters(guest.latitude, guest.longitude, spot.latitude, spot.longitude));
+  const snapped = Math.round(distanceMeters(37.0, -122.0, spot.latitude, spot.longitude));
+  assert.notEqual(exact, snapped);
+  assert.ok(sent.includes(String(snapped)), sent);
+  assert.ok(!sent.includes(String(exact)), "no distance from the exact spot");
+});
+
+test("location privacy: Closer from two spots in one cell sends Google the same box", async () => {
+  const boxes = [];
+  for (const [guest, shown] of [[{ latitude: 37.0031, longitude: -122.0042 }, 1230], [{ latitude: 36.9962, longitude: -121.9971 }, 1480]] as const) {
+    const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
+    await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: shown }, ...guest, radiusMeters: 5000 }), env, g.fn);
+    boxes.push(g.placesCalls()[0].body.locationRestriction);
+  }
+  assert.deepEqual(boxes[0], boxes[1], "the shown distance is rounded up to 2 km for both; the exact cut-offs stay here");
 });
 
 test("a search without a price is one Places call, even when it finds nothing", async () => {
@@ -974,8 +1001,8 @@ test("Closer asks Google only inside the shown place's distance", async () => {
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here, radiusMeters: 5000 }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  // The shown place's distance plus the location grid's fixed padding (under 800 m), far under the 5 km asked.
-  assert.ok(halfHeightM > 1600 && halfHeightM < 1600 + 820, String(halfHeightM));
+  // 1.6 km rounded up to 2 km, plus the location grid's fixed padding (under 800 m), far under the 5 km asked.
+  assert.ok(halfHeightM > 2000 && halfHeightM < 2000 + 820, String(halfHeightM));
 });
 
 test("Closer never runs the extra search, even when its smaller area is thin", async () => {
@@ -1022,13 +1049,13 @@ test("with under the retry reserve left, a priced Closer makes no Places call, l
   }
 });
 
-test("Closer from a card under 500 m searches only that close", async () => {
+test("Closer from a card under 500 m asks Google for 1 km (the grid's precision), and keeps only nearer places", async () => {
   const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 100 }, ...here }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  // 100 m plus the location grid's fixed padding (under 800 m).
-  assert.ok(halfHeightM > 100 && halfHeightM < 100 + 820, String(halfHeightM));
+  // 1 km (never less) plus the location grid's fixed padding (under 800 m).
+  assert.ok(halfHeightM > 1000 && halfHeightM < 1000 + 820, String(halfHeightM));
 });
 
 // Rate limits (v0.4 step 2): the judge's Gemini call is charged just before it is made.
