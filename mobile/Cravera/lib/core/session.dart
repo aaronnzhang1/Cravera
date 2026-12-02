@@ -371,10 +371,6 @@ class AppSession extends ChangeNotifier {
 
   bool _addressesFailed = false;
 
-  /// Places removed in this session: a save whose answer arrives late never
-  /// brings one back (its row is already deleted).
-  final _removedAddressIds = <String>{};
-
   /// The last read of the saved places failed, so the list shown may be
   /// missing some: Profile offers to read it again (not "None yet").
   bool get addressesLoadFailed => _addressesFailed;
@@ -407,15 +403,21 @@ class AppSession extends ChangeNotifier {
     final service = addresses;
     if (service == null || _accountId == null) return AddressOutcome.failed;
     final generation = accountGeneration;
-    _addressWrites++;
+    final started = ++_addressWrites;
     final (outcome, row) = await service.add(kind, label, placeId);
+    // Another save or removal ran while this one waited: its answer may be
+    // older than that (the row may be gone again), so it is not merged.
+    final overlapped = _addressWrites != started;
     _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
-    // By ID: a list read may already have brought this row.
-    if (row != null && !_removedAddressIds.contains(row.id)) _setAddresses([for (final a in _addresses) if (a.id != row.id) a, row]);
-    // Not confirmed (or refused because one is there): the list is read
-    // again, so a row that did save shows up and can be removed.
-    if (row == null && outcome != AddressOutcome.invalid) unawaited(_loadAddresses());
+    if (row != null && !overlapped) {
+      // By ID: a list read may already have brought this row.
+      _setAddresses([for (final a in _addresses) if (a.id != row.id) a, row]);
+    } else if (outcome != AddressOutcome.invalid) {
+      // Overlapped, not confirmed, or refused because one is there: the list
+      // is read again, so it shows what is stored (and what can be removed).
+      unawaited(_loadAddresses());
+    }
     notifyListeners();
     return outcome;
   }
@@ -429,7 +431,6 @@ class AppSession extends ChangeNotifier {
     _addressWrites++;
     if (generation != accountGeneration) return AddressOutcome.failed;
     if (outcome == AddressOutcome.ok) {
-      _removedAddressIds.add(id);
       _setAddresses([for (final a in _addresses) if (a.id != id) a]);
     } else {
       unawaited(_loadAddresses()); // it may have gone through
@@ -535,7 +536,6 @@ class AppSession extends ChangeNotifier {
     _displayName = null;
     _addresses = const [];
     _addressesFailed = false;
-    _removedAddressIds.clear();
     _profile = null;
     _profileLoadFailed = false;
     // A save from the previous person neither delays nor locks the next one's.

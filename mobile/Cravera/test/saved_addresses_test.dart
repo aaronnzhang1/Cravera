@@ -54,6 +54,9 @@ class FakeAddresses implements SavedAddressesService {
 
   /// The list can't be read (offline).
   bool listFails = false;
+
+  /// The row is deleted, but the answer is lost on the way back.
+  bool loseRemoveAnswer = false;
   int _ids = 0;
 
   @override
@@ -78,7 +81,7 @@ class FakeAddresses implements SavedAddressesService {
   @override
   Future<AddressOutcome> remove(String id) async {
     rows.removeWhere((r) => r.id == id);
-    return AddressOutcome.ok;
+    return loseRemoveAnswer ? AddressOutcome.network : AddressOutcome.ok;
   }
 }
 
@@ -328,6 +331,27 @@ void main() {
     await pumpEventQueue();
     final shown = session.savedAddresses.single;
     expect(await session.removeAddress(shown.id), AddressOutcome.ok);
+    store.addGate!.complete();
+    await saving;
+    await pumpEventQueue();
+    expect(session.savedAddresses, isEmpty);
+  });
+
+  test('nor after a removal whose answer was lost', () async {
+    final store = FakeAddresses();
+    final session = AppSession(auth: FakeAuth(), addresses: store);
+    store.listGate = Completer<void>();
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    store.addGate = Completer<void>();
+    final saving = session.saveAddress(AddressKind.home, 'Home', 'fake-home');
+    await pumpEventQueue();
+    store.listGate!.complete();
+    await pumpEventQueue();
+    store.loseRemoveAnswer = true;
+    expect(await session.removeAddress(session.savedAddresses.single.id), AddressOutcome.network);
+    await pumpEventQueue(); // the recovery read: gone
+    expect(session.savedAddresses, isEmpty);
     store.addGate!.complete();
     await saving;
     await pumpEventQueue();
