@@ -4,6 +4,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## Release gates (before any build leaves the maintainer)
 
+- Location sheet: when the daily `places.pick` / `places.getPlace` limit is reached, picking a suggestion says "Couldn't find that place. Try a fuller address…" instead of the limit (seen live 2026-12-01). Fix: pass the 429 through and say Cravera's daily limit is reached.
 - **Rate limits:** live since v0.4 step 2 ([ADR 0007](adr/0007-rate-limits.md), #59; the live proof is in its last comments). Before release: lower the ceilings with the Google quotas below; check the Gemini ceiling (1,000 a day) against Gemini's own quota; a per-caller daily limit (one caller can use up a day's ceiling); the two accepted risks in ADR 0007 if they start to matter.
 - **Google quotas:** SearchText, GetPlace and GetPhotoMedia have daily quotas. The maintainer raised them to 250/day for testing (2026-11-29); about 30/day keeps the Enterprise SKUs inside the free 1,000 a month. Lower them before release.
 - **Gemini paid tier** (ADR 0005): the free tier lets Google use what's sent (craving, candidate names, review text). Switch, then verify the deployed functions use it.
