@@ -18,6 +18,7 @@ import '../models/restaurant.dart';
 import '../services/craving_search.dart';
 import '../services/location_service.dart';
 import '../services/places_service.dart';
+import '../services/saved_addresses_service.dart';
 import '../services/saved_places_service.dart';
 import '../widgets/cravera_logo.dart';
 import '../widgets/floating_cards.dart';
@@ -917,17 +918,13 @@ class _PickView extends StatelessWidget {
         // Read the keyboard from the view: Scaffold hides it from the body's MediaQuery.
         final typing = View.of(context).viewInsets.bottom > 0;
         final toolbar = _CardToolbar(
-          leading: TextButton.icon(
+          leading: _RoundIcon(
+            icon: Icons.arrow_back_rounded,
+            color: AppColors.textPrimary,
+            tooltip: 'New craving',
             onPressed: onNewCraving,
-            icon: const Icon(Icons.arrow_back_rounded, size: 20),
-            label: const Text('New craving'),
-            style: TextButton.styleFrom(
-              backgroundColor: AppColors.background,
-              foregroundColor: AppColors.textPrimary,
-              side: const BorderSide(color: AppColors.glassEdge),
-              minimumSize: const Size(48, 44),
-            ),
           ),
+          title: session.search.query,
           trailing: _RoundIcon(
             icon: saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
             color: saved ? AppColors.accent : AppColors.textPrimary,
@@ -1200,7 +1197,9 @@ class _LocationChip extends StatelessWidget {
                           // A name picked from Google's suggestions is Google's
                           // text: it is credited wherever it is shown (in a
                           // space this small, Google allows its name in words).
-                          byGoogle ? 'Searching near · Google\u00A0Maps' : 'Searching near',
+                          byGoogle ? 'Searching near · Google\u00A0Maps'
+                              // "Near you" already says "near".
+                              : (location?.isDevice == true && !session.isLocating ? 'Searching' : 'Searching near'),
                           // The credit is never cut: with it, the line wraps
                           // instead (the two words of the name stay together).
                           maxLines: byGoogle ? null : 1,
@@ -1470,6 +1469,90 @@ class _PlaceChoice {
   const _PlaceChoice.device() : place = null, useDevice = true;
 }
 
+/// Save a place as Home, Work or a name of the person's own (TASK-009b).
+/// Home and Work already saved can't be chosen again.
+/// "Another place" starts empty: Google's title for the place can be a street
+/// address, and no address text may be stored, so the name is the person's own.
+class _SaveAddressDialog extends StatefulWidget {
+  final Set<AddressKind> taken;
+  const _SaveAddressDialog({required this.taken});
+
+  @override
+  State<_SaveAddressDialog> createState() => _SaveAddressDialogState();
+}
+
+class _SaveAddressDialogState extends State<_SaveAddressDialog> {
+  late AddressKind _kind = [AddressKind.home, AddressKind.work].firstWhere((k) => !widget.taken.contains(k), orElse: () => AddressKind.other);
+  late final _name = TextEditingController(text: _defaultName(_kind));
+
+  String _defaultName(AddressKind k) => switch (k) {
+        AddressKind.home => 'Home',
+        AddressKind.work => 'Work',
+        AddressKind.other => '',
+      };
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _name.text.trim();
+    return AlertDialog(
+      // Scrolls on a small phone with the keyboard up, or with large text.
+      scrollable: true,
+      title: const Text('Save this place'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RadioGroup<AddressKind>(
+            groupValue: _kind,
+            onChanged: (v) {
+              if (v == null || (widget.taken.contains(v) && v != AddressKind.other)) return;
+              setState(() {
+                _kind = v;
+                _name.text = _defaultName(_kind);
+              });
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (k, label) in [(AddressKind.home, 'Home'), (AddressKind.work, 'Work'), (AddressKind.other, 'Another place')])
+                  RadioListTile<AddressKind>(
+                    value: k,
+                    enabled: !(widget.taken.contains(k) && k != AddressKind.other),
+                    title: Text(widget.taken.contains(k) && k != AddressKind.other ? '$label (already saved)' : label),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+              ],
+            ),
+          ),
+          TextField(
+            controller: _name,
+            maxLength: SavedAddress.maxLabelLength,
+            decoration: const InputDecoration(labelText: 'Name', hintText: 'Your own name for it, like Gym'),
+            onChanged: (_) => setState(() {}),
+          ),
+          Text(
+            'Only this name and Google\u2019s place ID are saved, with your account.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: name.isEmpty ? null : () => Navigator.of(context).pop((_kind, name)),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Where to search (TASK-UI-5): type a place, see the address the phone
 /// actually matched, then confirm. The phone's map service takes its own
 /// first match, so nothing is set until the guest has seen it and tapped
@@ -1651,6 +1734,48 @@ class _PlaceSheetState extends State<_PlaceSheet> {
     }
   }
 
+  /// A saved place (TASK-009b): looked up fresh from Google, then searched
+  /// there at once (one tap).
+  Future<void> _useSaved(SavedAddress address) async {
+    if (_finding || !_live) return;
+    _suggestSoon?.cancel();
+    final lookup = ++_lookup;
+    setState(() {
+      _finding = true;
+      _notFound = false;
+      _match = null;
+      _savedMessage = null;
+    });
+    final found = await widget.session.findSavedAddress(address);
+    if (!mounted || !_live || lookup != _lookup) return;
+    if (found != null) {
+      Navigator.of(context).pop(_PlaceChoice.found(found));
+      return;
+    }
+    setState(() {
+      _finding = false;
+      _savedMessage = "Couldn't look up ${address.label} right now. Try again.";
+    });
+  }
+
+  /// What saving the shown place said, if anything.
+  String? _savedMessage;
+
+  /// Saves the place Google matched, as Home, Work or a name the person gives.
+  Future<void> _saveMatch(SearchLocation match) async {
+    final placeId = match.placeId;
+    if (placeId == null) return;
+    final taken = {for (final a in widget.session.savedAddresses) a.kind};
+    final choice = await showDialog<(AddressKind, String)>(
+      context: context,
+      builder: (_) => _SaveAddressDialog(taken: taken),
+    );
+    if (choice == null || !_live) return;
+    final outcome = await widget.session.saveAddress(choice.$1, choice.$2, placeId);
+    if (!_live) return;
+    setState(() => _savedMessage = outcome == AddressOutcome.ok ? 'Saved as ${choice.$2}.' : addressMessage(outcome));
+  }
+
   void _editAgain() {
     _lookup++;
     _foundFor = '';
@@ -1725,6 +1850,43 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                 onSubmitted: (_) => _find(),
               ),
               const SizedBox(height: 12),
+              // The person's saved places (TASK-009b), one tap each.
+              if (match == null && !_finding)
+                ListenableBuilder(
+                  listenable: widget.session,
+                  builder: (context, _) {
+                    final saved = widget.session.savedAddresses;
+                    if (saved.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final a in saved)
+                            ActionChip(
+                              avatar: Icon(switch (a.kind) {
+                                AddressKind.home => Icons.home_rounded,
+                                AddressKind.work => Icons.work_rounded,
+                                AddressKind.other => Icons.place_rounded,
+                              }, size: 18),
+                              label: Text(a.label),
+                              tooltip: 'Search near ${a.label}',
+                              onPressed: () => _useSaved(a),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              if (_savedMessage != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(_savedMessage!, style: text.bodyMedium?.copyWith(color: AppColors.textSecondary)),
+                  ),
+                ),
               if (_finding)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 10),
@@ -1793,6 +1955,13 @@ class _PlaceSheetState extends State<_PlaceSheet> {
                   onPressed: () => Navigator.of(context).pop(_PlaceChoice.found(match)),
                   child: const Text('Search here'),
                 ),
+                // A place Google matched can be saved (signed in; guests store nothing).
+                if (match.placeId != null && widget.session.isSignedIn && widget.session.addresses != null)
+                  TextButton.icon(
+                    onPressed: () => _saveMatch(match),
+                    icon: const Icon(Icons.bookmark_add_outlined),
+                    label: const Text('Save this place'),
+                  ),
                 TextButton(onPressed: _editAgain, child: const Text('Not the right place? Edit')),
               ]
               // Google's suggestions for the words so far. Every word in a row
@@ -1837,8 +2006,8 @@ class _PlaceSheetState extends State<_PlaceSheet> {
               // Say where the text goes before it is sent (Android's geocoder may use the network).
               Text(
                 widget.session.canSuggestPlaces
-                    ? 'What you type goes to Google for suggestions, and to your phone\'s map service for "Find". Nothing is saved.'
-                    : "Your phone's map service looks up what you type. Nothing is saved.",
+                    ? 'What you type goes to Google for suggestions, and to your phone\'s map service for "Find". The text itself is not kept.'
+                    : "Your phone's map service looks up what you type. The text itself is not kept.",
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: AppColors.textMuted),
               ),
@@ -2121,14 +2290,16 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
   }
 }
 
-/// The pick's toolbar: "New craving" on the left, the bookmark on the right.
+/// The pick's toolbar: a round back arrow ("New craving") on the left, the
+/// craving itself as the title, the bookmark on the right.
 /// It sits above the card (fixed, outside its scroll view) or is the card's
 /// first row; either way nothing lies over the card, so no text, link or
 /// focused control can end up behind it.
 class _CardToolbar extends StatelessWidget {
   final Widget leading;
+  final String title;
   final Widget trailing;
-  const _CardToolbar({required this.leading, required this.trailing});
+  const _CardToolbar({required this.leading, required this.title, required this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -2142,8 +2313,18 @@ class _CardToolbar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(
           children: [
-            Expanded(child: Align(alignment: Alignment.centerLeft, child: leading)),
-            const SizedBox(width: 8),
+            leading,
+            const SizedBox(width: 12),
+            // What the guest asked for, so the pick reads as the answer to it.
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(width: 12),
             trailing,
           ],
         ),
@@ -3134,7 +3315,7 @@ class _RoundIcon extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      // An outlined round button, matching "New craving" beside it.
+      // An outlined round button, like the back arrow across the toolbar.
       style: IconButton.styleFrom(
         backgroundColor: AppColors.background,
         foregroundColor: color,

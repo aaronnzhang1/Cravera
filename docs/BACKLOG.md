@@ -24,6 +24,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Accepted with the location privacy grid (#70, 2026-12-01, local Codex round 4): Closer asks Google for the guest's whole radius (a smaller area would follow the exact distance to the shown place), so in a dense area the one page of 20 can all be farther than the card and the app says "nothing closer" while a nearer match lies beyond the page. Fix if it matters: a bounded second page from snapped inputs only.
 - Accepted residuals: a priced search Google answers empty costs 2 Places calls (until the rate-limit gate); an old `places-search` with a new app can search twice (#49); Cravera's take can paraphrase past the word checks (ADR 0005).
 - Accepted in #51 (2026-11-29, adversarial rounds 7–17): a modified client claiming an understood intent can make at most 2 Places calls per request (fix: sign server-issued intents; a maintainer decision); Cheaper from $$ or more uses Google's paid-level price filter, so Free places can't turn up.
+- Smart card, seen in the app 2026-12-01: the checked fact "Rated 4.4 on Google" repeats the rating chip just above it; on one place (House of Thai 2) "What it is" in Cravera's take repeated the first line of "What people say" word for word. Both are server text (ADR 0005).
 - `docs/plans/search-rework.md` is on `main` since #51: move its lasting decisions to an ADR, then delete it.
 
 ## Maintainer feedback, 2026-11-29 (needs a plan before building)
@@ -35,6 +36,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 ## Data integrity
 
 - `profiles` (#35, round 3; since TASK-010 also the distance unit): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
+- `saved_addresses` (#71, local Codex round 2): retrying a named place after its save answer was lost can store it twice (the list is read again, so both show and either can be removed; at most 10). Fix: a per-attempt request ID the insert is unique on.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
 - Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` only the link did this, since phone Back closed the app; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 

@@ -24,6 +24,10 @@ class SearchLocation {
   /// map service and for the device location.
   final bool matchedByGoogle;
 
+  /// Google's place ID, for a place picked from its suggestions or a saved
+  /// address (TASK-009b): only such a place can be saved. Null otherwise.
+  final String? placeId;
+
   const SearchLocation({
     required this.latitude,
     required this.longitude,
@@ -32,6 +36,7 @@ class SearchLocation {
     this.matchedNear,
     this.matchedByGoogle = false,
     this.isDevice = false,
+    this.placeId,
   });
 
   /// The label of the device's own location.
