@@ -21,6 +21,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Golden run 2026-11-29: pizza, dim sum and Korean BBQ came back without a `fit` (judge skipped or timed out). Check the `places-search` logs in the Supabase dashboard.
 - When Gemini fails on a refine, the fallback (`logic.ts` `fallbackText`) can keep a landmark the guest replaced (PR #32, round 4).
 - Only Google's first page (20 places) is fetched.
+- Accepted with the location privacy grid (#70, 2026-12-01, local Codex round 4): Closer asks Google for the guest's whole radius (a smaller area would follow the exact distance to the shown place), so in a dense area the one page of 20 can all be farther than the card and the app says "nothing closer" while a nearer match lies beyond the page. Fix if it matters: a bounded second page from snapped inputs only.
 - Accepted residuals: a priced search Google answers empty costs 2 Places calls (until the rate-limit gate); an old `places-search` with a new app can search twice (#49); Cravera's take can paraphrase past the word checks (ADR 0005).
 - Accepted in #51 (2026-11-29, adversarial rounds 7–17): a modified client claiming an understood intent can make at most 2 Places calls per request (fix: sign server-issued intents; a maintainer decision); Cheaper from $$ or more uses Google's paid-level price filter, so Free places can't turn up.
 - `docs/plans/search-rework.md` is on `main` since #51: move its lasting decisions to an ADR, then delete it.

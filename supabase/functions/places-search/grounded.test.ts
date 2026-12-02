@@ -209,7 +209,8 @@ test("an app that can't say 'closest matches' never gets the rejected places, no
 });
 
 test("an older app with a place already shown and the rest rejected gets Try again, not 'seen every open match'", async () => {
-  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+  // The judge sees both (step 8: the places already shown are left out only at the end).
+  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "none" }] })]);
   const { altQueries: _a, ...noAlt } = omakase;
   const res = await handle(search(noAlt, { excludePlaceIds: ["seen"], closestOk: undefined }), env, g.fn);
   assert.equal(res.status, 502);
@@ -290,7 +291,8 @@ test("a punctuated name to leave out still matches, as whole words only", async 
 });
 
 test("a refine where only new places were judged and none fit says 'no new places', not 'nothing fits'", async () => {
-  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })]);
+  // The judge sees both (step 8: the places already shown are left out only at the end).
+  const g = fakeGoogle([places(place("seen"), place("new"))], [geminiAnswer({ order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "none" }] })]);
   const { altQueries: _a, ...noAlt } = omakase;
   const body = await (await handle(search(noAlt, { excludePlaceIds: ["seen"] }), env, g.fn)).json();
   assert.deepEqual(body.results, []);

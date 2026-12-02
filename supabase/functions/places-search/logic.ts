@@ -841,6 +841,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     noNewPlaces = true;
   }
 
+  // What the app could be shown: inside the exact circle (Closer: nearer),
+  // and not already shown. Only for the answer (step 8).
+  const answerKeep = (r: RestaurantResult) => exactKeep(r) && !excluded.has(r.placeId);
+  // The judge's pool leaves nothing out by the places already shown: the app
+  // chose those from exact-distance answers, so leaving them out would let
+  // the exact spot shape what Gemini sees (step 8). They go at the end.
+  results = found.filter(relative);
+
   let judging = "skipped";
   let judged = false;
   let matched = true;
@@ -875,7 +883,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
       // The judge saw the padded circle; a fit counts only for a place the
       // app could be shown (inside the exact circle, and for Closer nearer),
       // so an out-of-range fit never hides the closest matches.
-      const fitting = judgement.filter((j) => j.fit !== "none" && byRef.has(j.ref) && exactKeep(byRef.get(j.ref)!));
+      const fitting = judgement.filter((j) => j.fit !== "none" && byRef.has(j.ref) && answerKeep(byRef.get(j.ref)!));
       if (fitting.length === 0 && incomplete) {
         // Nothing here fits, but the extra search that might have found a
         // fit failed: "Try again", not "nothing open fits".
@@ -891,7 +899,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
           const fit = fitOf.get(c.ref);
           return fit ? [{ ...byRef.get(c.ref)!, fit }] : [];
         });
-      } else if (!results.some(exactKeep)) {
+      } else if (!results.some(answerKeep)) {
         // No place the app could be shown at all (outside the exact circle,
         // or for Closer none nearer): answered below as before, "nothing
         // closer" or nothing open, never as closest matches.
@@ -918,7 +926,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // If only the extra search found any, "Try again" rather than an unchecked pick.
   if (!judged && altOnly.size > 0) {
     const first = results.filter((r) => !altOnly.has(r.placeId));
-    if (first.length === 0 && results.length > 0) return json(502, { error: "Search failed. Try again." });
+    // Only the unchecked extra search found a place the app could be shown:
+    // "Try again" rather than an unchecked pick or an empty answer.
+    if (!first.some(answerKeep) && results.some((r) => altOnly.has(r.placeId) && answerKeep(r))) {
+      return json(502, { error: "Search failed. Try again." });
+    }
     results = first;
   }
 
@@ -930,13 +942,15 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // matches": the cuisine asked for, then the nearest.
   // Everything Google and Gemini saw is done: now, for the app only, the
   // guest's exact circle (and Closer's exact check), with exact distances.
-  results = results.filter(exactKeep).map((r) => ({ ...r, distanceMeters: r.exactMeters ?? r.distanceMeters }));
+  // Logged before this cut: a count after it would follow the exact spot.
+  const beforeExact = results.length;
+  results = results.filter(answerKeep).map((r) => ({ ...r, distanceMeters: r.exactMeters ?? r.distanceMeters }));
   if (!matched) results = closestOrder(results, intent);
   else if (judging === "ok") results = fitOrder(results, intent);
   else results = codeOrder(results, intent);
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
-  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", beforeExact);
 
   // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
   // closer place was found but already shown, it's "no new places" instead.
