@@ -148,6 +148,12 @@ export type RestaurantResult = {
   priceLevel: number | null;
   rating: number | null;
   distanceMeters: number;
+  /**
+   * From the guest's exact spot. Inside the search, distanceMeters is from
+   * the snapped centre (step 8), so nothing that leaves the server depends
+   * on the exact spot; this one is used only for what the app gets back.
+   */
+  exactMeters?: number;
   photoName: string | null;
   /** Google requires showing the photo author's name (and link) with the photo. */
   photoAuthor: string | null;
@@ -695,18 +701,20 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
   if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
-  // Closer asks Google for a smaller area, so its page holds nearer places
-  // (same number of calls); the strict check below keeps only places truly
-  // nearer than the shown one, by the exact spot. The area sent is the
-  // shown place's distance rounded up to whole kilometres (at least 1 km,
-  // never above the guest's radius): Google learns no more than the location
-  // grid already gives (about 1 km), never the exact distance (step 8).
-  const area: SearchInput = within === null
-    ? input
-    : { ...input, radiusMeters: Math.min(input.radiusMeters, Math.max(1000, Math.ceil(within / 1000) * 1000)) };
-  const relative = (r: RestaurantResult) =>
-    (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
-    (within === null || r.distanceMeters < within);
+  // Closer asks Google for the guest's own radius, like any search: a
+  // smaller area would follow the exact distance to the shown place, which
+  // Google could read (step 8). Only what the app gets back is limited to
+  // places truly nearer, by the exact spot (exactKeep).
+  const area: SearchInput = input;
+  // Inside the search (what Google and Gemini can see the effect of): only
+  // the price, never the exact distance.
+  const relative = (r: RestaurantResult) => belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice);
+  // Only for what the app gets back: inside the guest's exact circle, and for
+  // Closer nearer than the shown place, both by the exact spot.
+  const exactKeep = (r: RestaurantResult) => {
+    const exact = r.exactMeters ?? r.distanceMeters;
+    return exact <= input.radiusMeters && (within === null || exact < within);
+  };
 
   // 2. Search: the intent's text, with its price levels when it has any.
   //    Places already shown in this session are left out. Only when Google
@@ -717,7 +725,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId) && relative(r));
   // Whether a place the guest could be shown was left out as already seen
   // (one that doesn't beat the card for Cheaper/Closer doesn't count).
-  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r));
+  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r) && exactKeep(r));
   const priced = intent.priceLevels.length > 0;
   // Cheaper / Closer never relax the price: for Cheaper nothing Google then
   // returns could be cheaper, and Closer must not cost more calls than the
@@ -841,17 +849,16 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const mayJudge = gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS &&
     (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
   if (gemini && mayJudge) {
-    // Distances for the judge are from the snapped centre Google already has,
-    // never the exact spot: three known places and their exact distances
-    // would give the guest's position away (step 8).
-    const seen = snapToGrid(input.latitude, input.longitude);
+    // distanceMeters here is from the snapped centre Google already has,
+    // never the exact spot (three known places and exact distances would
+    // give the guest's position away; step 8).
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,
       cuisine: r.cuisine,
       priceLevel: r.priceLevel,
       rating: r.rating,
-      distanceMeters: Math.round(distanceMeters(seen.latitude, seen.longitude, r.latitude, r.longitude)),
+      distanceMeters: r.distanceMeters,
       types: r.types ?? [],
       summary: r.evidence?.summary ?? null,
       reviews: r.evidence?.reviews ?? [],
@@ -909,6 +916,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // for first, then the price asked for (or the distance for "near"); Places
   // order within. When nothing fit, the app says "these are the closest
   // matches": the cuisine asked for, then the nearest.
+  // Everything Google and Gemini saw is done: now, for the app only, the
+  // guest's exact circle (and Closer's exact check), with exact distances.
+  results = results.filter(exactKeep).map((r) => ({ ...r, distanceMeters: r.exactMeters ?? r.distanceMeters }));
   if (!matched) results = closestOrder(results, intent);
   else if (judging === "ok") results = fitOrder(results, intent);
   else results = codeOrder(results, intent);
@@ -919,13 +929,13 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
   // closer place was found but already shown, it's "no new places" instead.
   if (relativeTo && results.length === 0) {
-    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r));
+    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r) && exactKeep(r));
     // `compared` tells the app this server checked the card (an older one ignores `than`).
     return json(200, betterSeen ? { results: [], intent, noNewPlaces: true, compared: true } : { results: [], intent, nothing: relativeTo, compared: true });
   }
 
   // 4. Explain, from Places facts only.
-  results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  results = results.map(({ types: _types, evidence: _evidence, exactMeters: _exact, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
   // The server's clock, so the app can correct a slow phone clock for hours.
@@ -1095,7 +1105,14 @@ async function searchPlaces(
     if (raw !== undefined && !Array.isArray(raw)) throw new Error("places is not a list");
     if (Array.isArray(raw) && raw.some((p) => typeof p !== "object" || p === null || Array.isArray(p))) throw new Error("bad entry");
     const counts = { justClosed: 0 };
-    const results = mapPlaces(data, input, undefined, counts);
+    // The padded circle around the snapped centre (what Google was asked
+    // for), distances from that centre; each also keeps its exact distance.
+    const centre = snapToGrid(input.latitude, input.longitude);
+    const seen: SearchInput = { ...input, latitude: centre.latitude, longitude: centre.longitude, radiusMeters: input.radiusMeters + centre.padMeters };
+    const results = mapPlaces(data, seen, undefined, counts).map((r) => ({
+      ...r,
+      exactMeters: Math.round(distanceMeters(input.latitude, input.longitude, r.latitude, r.longitude)),
+    }));
     return { results, justClosed: counts.justClosed, googleEmpty: raw === undefined || raw.length === 0 };
   } catch {
     console.error("places-search: upstream returned invalid JSON");

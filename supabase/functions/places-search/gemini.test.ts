@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { allowAll, refuseAll } from "../_shared/quota.testing.ts";
 import { readFileSync } from "node:fs";
 import { ALLOWED_TYPES, GEMINI_URL, validateIntent, validateJudgement } from "./gemini.ts";
-import { distanceMeters, fallbackRefine, fallbackText, fitOrder, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
+import { DEFAULT_RADIUS_M, distanceMeters, fallbackRefine, fallbackText, fitOrder, handle, MAX_EXCLUDED, MAX_RADIUS_M, parseInput, PLACES_URL, priceFirst, reasonsFor, REQUEST_BUDGET_MS } from "./logic.ts";
 import type { RestaurantResult } from "./logic.ts";
 
 const KEY = "sb_publishable_test_key";
@@ -310,6 +310,25 @@ test("location privacy: the judge gets distances from the snapped centre, never 
   assert.notEqual(exact, snapped);
   assert.ok(sent.includes(String(snapped)), sent);
   assert.ok(!sent.includes(String(exact)), "no distance from the exact spot");
+});
+
+test("location privacy: two spots in one cell, a place inside one's exact circle and outside the other's: Google and Gemini get the same requests", async () => {
+  // Guests on either side of the cell centre (37.00, -122.00), radius 800 m; the place is ~800 m from the centre.
+  const edge = place("edge", { location: { latitude: 37.0, longitude: -121.991 } });
+  const inner = place("inner", { location: { latitude: 37.0, longitude: -121.999 } });
+  const calls = [];
+  const kept = [];
+  for (const guest of [{ latitude: 37.0, longitude: -121.9965 }, { latitude: 37.0, longitude: -122.0035 }]) {
+    const g = fakeGoogle(
+      [new Response(JSON.stringify({ places: [edge, inner] }))],
+      [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "strong" }] })],
+    );
+    const body = await (await handle(request({ query: "gym food", ...guest, radiusMeters: 805 }), env, g.fn)).json();
+    calls.push(g.calls.map((c) => ({ url: c.url, body: c.url === GEMINI_URL ? String(c.body.input) : c.body })));
+    kept.push(body.results.map((r: { placeId: string }) => r.placeId).sort());
+  }
+  assert.deepEqual(calls[0], calls[1], "every outbound request is the same for both");
+  assert.deepEqual(kept, [["edge", "inner"], ["inner"]], "what the app gets back still follows the exact circle");
 });
 
 test("location privacy: Closer from two spots in one cell sends Google the same box", async () => {
@@ -955,12 +974,12 @@ test("Closer than the place on screen keeps only nearer places, even if the judg
   const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } }); // ~70 m
   const g = fakeGoogle(
     [new Response(JSON.stringify({ places: [far, near] }))],
-    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "partial" }] })],
   );
   const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here }), env, g.fn)).json();
   assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["near"]);
-  // The judge only saw the nearer place.
-  assert.ok(!String(g.geminiCalls()[1].body.input).includes("Test Place far"));
+  // The judge sees both (what it sees must not depend on the exact distance;
+  // step 8); only the nearer place comes back.
 });
 
 test("nothing closer is said as such", async () => {
@@ -996,13 +1015,13 @@ test("a closer place already shown is \"no new places\", not \"nothing closer\""
   assert.equal(body.nothing, undefined);
 });
 
-test("Closer asks Google only inside the shown place's distance", async () => {
+test("Closer asks Google for the guest's own radius (never a size from the exact distance), and keeps only nearer places", async () => {
   const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 1600 }, ...here, radiusMeters: 5000 }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  // 1.6 km rounded up to 2 km, plus the location grid's fixed padding (under 800 m), far under the 5 km asked.
-  assert.ok(halfHeightM > 2000 && halfHeightM < 2000 + 820, String(halfHeightM));
+  // The guest's 5 km plus the location grid's fixed padding (under 800 m).
+  assert.ok(halfHeightM > 5000 && halfHeightM < 5000 + 820, String(halfHeightM));
 });
 
 test("Closer never runs the extra search, even when its smaller area is thin", async () => {
@@ -1017,7 +1036,7 @@ test("a place tied with the card doesn't hide a closer one when nothing fits exa
   const tied = place("tied", { location: { latitude: 37.001, longitude: -122.001 } });
   const g = fakeGoogle(
     [new Response(JSON.stringify({ places: [near, tied] }))],
-    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "none" }] })],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "none" }, { ref: "c2", fit: "none" }] })],
   );
   // The card's distance is exactly the tied place's.
   const tiedMeters = (await (await handle(request({ query: "x", ...here }), { ...env, geminiKey: undefined }, fakeGoogle([new Response(JSON.stringify({ places: [tied] }))], []).fn)).json()).results[0].distanceMeters;
@@ -1049,13 +1068,13 @@ test("with under the retry reserve left, a priced Closer makes no Places call, l
   }
 });
 
-test("Closer from a card under 500 m asks Google for 1 km (the grid's precision), and keeps only nearer places", async () => {
+test("Closer from a card under 500 m asks Google for the guest's own radius too", async () => {
   const g = fakeGoogle([new Response("{}")], [geminiAnswer(gymIntent)]);
   await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 100 }, ...here }), env, g.fn);
   const box = g.placesCalls()[0].body.locationRestriction as { rectangle: { low: { latitude: number }; high: { latitude: number } } };
   const halfHeightM = ((box.rectangle.high.latitude - box.rectangle.low.latitude) / 2) * 111_195;
-  // 1 km (never less) plus the location grid's fixed padding (under 800 m).
-  assert.ok(halfHeightM > 1000 && halfHeightM < 1000 + 820, String(halfHeightM));
+  // The default radius plus the location grid's fixed padding (under 800 m).
+  assert.ok(halfHeightM > DEFAULT_RADIUS_M && halfHeightM < DEFAULT_RADIUS_M + 820, String(halfHeightM));
 });
 
 // Rate limits (v0.4 step 2): the judge's Gemini call is charged just before it is made.
