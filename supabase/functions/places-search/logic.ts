@@ -148,6 +148,12 @@ export type RestaurantResult = {
   priceLevel: number | null;
   rating: number | null;
   distanceMeters: number;
+  /**
+   * From the guest's exact spot. Inside the search, distanceMeters is from
+   * the snapped centre (step 8), so nothing that leaves the server depends
+   * on the exact spot; this one is used only for what the app gets back.
+   */
+  exactMeters?: number;
   photoName: string | null;
   /** Google requires showing the photo author's name (and link) with the photo. */
   photoAuthor: string | null;
@@ -255,6 +261,30 @@ function wrapLongitude(lng: number): number {
 }
 
 /**
+ * Location privacy (v0.4 step 8; the maintainer chose "About 1 km",
+ * 2026-12-01): Google never gets the guest's exact spot. The search box is
+ * centred on the spot snapped to a 0.01° grid (about 1.1 km), and padded by
+ * the farthest any spot in that grid cell can be from its centre, a fixed
+ * amount for the cell, so the box still holds the guest's whole circle and
+ * says nothing about where in the cell they are. The exact spot stays here,
+ * for the distance filter and the closest-first order.
+ */
+export const GRID_DEG = 0.01;
+
+export function snapToGrid(latitude: number, longitude: number): { latitude: number; longitude: number; padMeters: number } {
+  const snap = (v: number) => Number((Math.round(v / GRID_DEG) * GRID_DEG).toFixed(6));
+  const lat = Math.max(-90, Math.min(90, snap(latitude)));
+  const lng = wrapLongitude(snap(longitude));
+  // Half a cell each way; longitude degrees are longest at the cell's edge
+  // nearer the equator. 1% margin, as for the box.
+  const half = GRID_DEG / 2;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const halfLatM = EARTH_RADIUS_M * rad(half);
+  const halfLngM = EARTH_RADIUS_M * rad(half) * Math.cos(rad(Math.max(0, Math.abs(lat) - half)));
+  return { latitude: lat, longitude: lng, padMeters: Math.hypot(halfLatM, halfLngM) * 1.01 };
+}
+
+/**
  * Text Search (New) only *restricts* to a rectangle, so we send the box around
  * the circle and then drop anything outside the circle in [mapPlaces].
  */
@@ -268,12 +298,15 @@ const PRICE_NAMES = ["", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE", "PRI
  * if it leaves nothing, so a filter never turns a match into "nothing open".
  */
 export function buildRequestBody(input: SearchInput, intent: Intent = fallbackIntent(input.query), withPrice = false) {
+  // Google sees only the snapped centre, with the box padded to still hold
+  // the exact circle (snapToGrid).
+  const centre = snapToGrid(input.latitude, input.longitude);
   // Same sphere as distanceMeters, plus 1% margin, so the box always holds the
-  // whole circle; mapPlaces then drops the corners.
-  const angular = (input.radiusMeters * 1.01) / EARTH_RADIUS_M;
+  // whole circle; mapPlaces then drops the corners (by the exact spot).
+  const angular = ((input.radiusMeters + centre.padMeters) * 1.01) / EARTH_RADIUS_M;
   const toDeg = (r: number) => (r * 180) / Math.PI;
   const dLat = toDeg(angular);
-  const cosLat = Math.cos((input.latitude * Math.PI) / 180);
+  const cosLat = Math.cos((centre.latitude * Math.PI) / 180);
   const dLng = Math.sin(angular) >= cosLat ? 179 : Math.min(toDeg(Math.asin(Math.sin(angular) / cosLat)), 179);
   return {
     textQuery: intent.textQuery,
@@ -286,12 +319,12 @@ export function buildRequestBody(input: SearchInput, intent: Intent = fallbackIn
     locationRestriction: {
       rectangle: {
         low: {
-          latitude: Math.max(-90, input.latitude - dLat),
-          longitude: wrapLongitude(input.longitude - dLng),
+          latitude: Math.max(-90, centre.latitude - dLat),
+          longitude: wrapLongitude(centre.longitude - dLng),
         },
         high: {
-          latitude: Math.min(90, input.latitude + dLat),
-          longitude: wrapLongitude(input.longitude + dLng),
+          latitude: Math.min(90, centre.latitude + dLat),
+          longitude: wrapLongitude(centre.longitude + dLng),
         },
       },
     },
@@ -666,18 +699,24 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const { priceLevel: belowPrice, distanceMeters: within } = input.than;
   const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
   if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
-  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
+  // A card 0 m away still searches (exactKeep then finds nothing nearer): an
+  // early answer would let the exact spot decide whether Google is called
+  // (0 m from one spot in a cell, 1 m from another; step 8).
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
-  // Closer searches only inside the shown place's distance, so Google's page
-  // holds nearer places (same number of calls); the strict check stays.
-  const area: SearchInput = within === null
-    ? input
-    // Not floored at MIN_RADIUS_M (that is for the app's radius): a card 100 m
-    // away searches 100 m, so its page can't fill with places 100-500 m away.
-    : { ...input, radiusMeters: Math.min(input.radiusMeters, within) };
-  const relative = (r: RestaurantResult) =>
-    (belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice)) &&
-    (within === null || r.distanceMeters < within);
+  // Closer asks Google for the guest's own radius, like any search: a
+  // smaller area would follow the exact distance to the shown place, which
+  // Google could read (step 8). Only what the app gets back is limited to
+  // places truly nearer, by the exact spot (exactKeep).
+  const area: SearchInput = input;
+  // Inside the search (what Google and Gemini can see the effect of): only
+  // the price, never the exact distance.
+  const relative = (r: RestaurantResult) => belowPrice === null || (r.priceLevel !== null && r.priceLevel < belowPrice);
+  // Only for what the app gets back: inside the guest's exact circle, and for
+  // Closer nearer than the shown place, both by the exact spot.
+  const exactKeep = (r: RestaurantResult) => {
+    const exact = r.exactMeters ?? r.distanceMeters;
+    return exact <= input.radiusMeters && (within === null || exact < within);
+  };
 
   // 2. Search: the intent's text, with its price levels when it has any.
   //    Places already shown in this session are left out. Only when Google
@@ -688,7 +727,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const fresh = (list: RestaurantResult[]) => list.filter((r) => !excluded.has(r.placeId) && relative(r));
   // Whether a place the guest could be shown was left out as already seen
   // (one that doesn't beat the card for Cheaper/Closer doesn't count).
-  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r));
+  const seenSome = () => found.some((r) => excluded.has(r.placeId) && relative(r) && exactKeep(r));
   const priced = intent.priceLevels.length > 0;
   // Cheaper / Closer never relax the price: for Cheaper nothing Google then
   // returns could be cheaper, and Closer must not cost more calls than the
@@ -779,17 +818,21 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // show, it can't say "nothing open" (or "no new places"): let the app
   // offer Try again. (Nothing new includes "only places already shown".)
   const incomplete = alt === "failed" || alt === "no-time";
-  if (incomplete && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
+  // The answers below are for the app only, so they count only places it
+  // could be shown: inside the exact circle (and for Closer, nearer). Each
+  // "Try again" that counts that way waits until after the judge, so whether
+  // Gemini is called never follows the exact spot (step 8).
+  let tryAgain = incomplete && fresh(found).filter(exactKeep).length === 0;
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
-  let noNewPlaces = results.length === 0 && found.length > 0;
+  let noNewPlaces = results.filter(exactKeep).length === 0 && found.some(exactKeep);
   // Nothing new, and some of what was seen came only from the extra search,
   // which nobody judged against this craving: an older app would say "you've
   // seen every open match". It gets Try again; the current app says only
   // "no new matches found".
-  if (results.length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId))) {
-    return json(502, { error: "Search failed. Try again." });
+  if (results.filter(exactKeep).length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId) && exactKeep(r))) {
+    tryAgain = true;
   }
   // Google found open places, but all were names the guest left out: this
   // search saw only that page, so it can't say "nothing open nearby". An app
@@ -799,6 +842,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     if (!input.closestOk) return json(502, { error: "Search failed. Try again." });
     noNewPlaces = true;
   }
+
+  // What the app could be shown: inside the exact circle (Closer: nearer),
+  // and not already shown. Only for the answer (step 8).
+  const answerKeep = (r: RestaurantResult) => exactKeep(r) && !excluded.has(r.placeId);
+  // The judge's pool leaves nothing out by the places already shown: the app
+  // chose those from exact-distance answers, so leaving them out would let
+  // the exact spot shape what Gemini sees (step 8). They go at the end.
+  results = found.filter(relative);
 
   let judging = "skipped";
   let judged = false;
@@ -812,6 +863,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const mayJudge = gemini && understood && results.length > 0 && left() >= MIN_CURATE_MS &&
     (await enforce(env.quota, req, "places-search", { clientCost: 0, daily: { gemini: 1 } })) === null;
   if (gemini && mayJudge) {
+    // distanceMeters here is from the snapped centre Google already has,
+    // never the exact spot (three known places and exact distances would
+    // give the guest's position away; step 8).
     const candidates: Candidate[] = results.map((r, i) => ({
       ref: `c${i + 1}`,
       name: r.name,
@@ -828,7 +882,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     judged = judgement !== null;
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
-      const fitting = judgement.filter((j) => j.fit !== "none");
+      // The judge saw the padded circle; a fit counts only for a place the
+      // app could be shown (inside the exact circle, and for Closer nearer),
+      // so an out-of-range fit never hides the closest matches.
+      const fitting = judgement.filter((j) => j.fit !== "none" && byRef.has(j.ref) && answerKeep(byRef.get(j.ref)!));
       if (fitting.length === 0 && incomplete) {
         // Nothing here fits, but the extra search that might have found a
         // fit failed: "Try again", not "nothing open fits".
@@ -844,6 +901,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
           const fit = fitOf.get(c.ref);
           return fit ? [{ ...byRef.get(c.ref)!, fit }] : [];
         });
+      } else if (!results.some(answerKeep)) {
+        // No place the app could be shown at all (outside the exact circle,
+        // or for Closer none nearer): answered below as before, "nothing
+        // closer" or nothing open, never as closest matches.
+        results = [];
       } else {
         // Nothing fits: show the closest places in code order, and say so;
         // an app that can't say so gets none (it would show them as matches).
@@ -866,7 +928,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // If only the extra search found any, "Try again" rather than an unchecked pick.
   if (!judged && altOnly.size > 0) {
     const first = results.filter((r) => !altOnly.has(r.placeId));
-    if (first.length === 0 && results.length > 0) return json(502, { error: "Search failed. Try again." });
+    // Only the unchecked extra search found a place the app could be shown:
+    // "Try again" rather than an unchecked pick or an empty answer.
+    if (!first.some(answerKeep) && results.some((r) => altOnly.has(r.placeId) && answerKeep(r))) {
+      return json(502, { error: "Search failed. Try again." });
+    }
     results = first;
   }
 
@@ -876,23 +942,30 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // for first, then the price asked for (or the distance for "near"); Places
   // order within. When nothing fit, the app says "these are the closest
   // matches": the cuisine asked for, then the nearest.
+  // Everything Google and Gemini saw is done: now, for the app only, the
+  // guest's exact circle (and Closer's exact check), with exact distances.
+  // A "Try again" decided by the exact circle before the judge (see above).
+  if (tryAgain) return json(502, { error: "Search failed. Try again." });
+  // Logged before this cut: a count after it would follow the exact spot.
+  const beforeExact = results.length;
+  results = results.filter(answerKeep).map((r) => ({ ...r, distanceMeters: r.exactMeters ?? r.distanceMeters }));
   if (!matched) results = closestOrder(results, intent);
   else if (judging === "ok") results = fitOrder(results, intent);
   else results = codeOrder(results, intent);
 
   // Outcomes only (no craving, intent, places or review text), to see how Gemini is doing.
-  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", results.length);
+  console.log("places-search: understand", input.understoodIntent ? "given" : gemini ? (understood ? "ok" : "fallback") : "off", "price", price, "alt", alt, "excluded", excluded.size, "judge", judging, "results", beforeExact);
 
   // Nothing cheaper / closer: say that, not "nothing open". If a cheaper or
   // closer place was found but already shown, it's "no new places" instead.
   if (relativeTo && results.length === 0) {
-    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r));
+    const betterSeen = found.some((r) => excluded.has(r.placeId) && relative(r) && exactKeep(r));
     // `compared` tells the app this server checked the card (an older one ignores `than`).
     return json(200, betterSeen ? { results: [], intent, noNewPlaces: true, compared: true } : { results: [], intent, nothing: relativeTo, compared: true });
   }
 
   // 4. Explain, from Places facts only.
-  results = results.map(({ types: _types, evidence: _evidence, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
+  results = results.map(({ types: _types, evidence: _evidence, exactMeters: _exact, ...r }) => ({ ...r, reasons: reasonsFor(r, intent.priceLevels) }));
   // Nothing new fit, and the guest has seen others (see the judge step).
   if (!matched && results.length === 0 && seenSome()) noNewPlaces = true;
   // The server's clock, so the app can correct a slow phone clock for hours.
@@ -1062,7 +1135,14 @@ async function searchPlaces(
     if (raw !== undefined && !Array.isArray(raw)) throw new Error("places is not a list");
     if (Array.isArray(raw) && raw.some((p) => typeof p !== "object" || p === null || Array.isArray(p))) throw new Error("bad entry");
     const counts = { justClosed: 0 };
-    const results = mapPlaces(data, input, undefined, counts);
+    // The padded circle around the snapped centre (what Google was asked
+    // for), distances from that centre; each also keeps its exact distance.
+    const centre = snapToGrid(input.latitude, input.longitude);
+    const seen: SearchInput = { ...input, latitude: centre.latitude, longitude: centre.longitude, radiusMeters: input.radiusMeters + centre.padMeters };
+    const results = mapPlaces(data, seen, undefined, counts).map((r) => ({
+      ...r,
+      exactMeters: Math.round(distanceMeters(input.latitude, input.longitude, r.latitude, r.longitude)),
+    }));
     return { results, justClosed: counts.justClosed, googleEmpty: raw === undefined || raw.length === 0 };
   } catch {
     console.error("places-search: upstream returned invalid JSON");

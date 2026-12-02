@@ -8,7 +8,6 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - **Google quotas:** SearchText, GetPlace and GetPhotoMedia have daily quotas. The maintainer raised them to 250/day for testing (2026-11-29); about 30/day keeps the Enterprise SKUs inside the free 1,000 a month. Lower them before release.
 - **Gemini paid tier** (ADR 0005): the free tier lets Google use what's sent (craving, candidate names, review text). Switch, then verify the deployed functions use it.
 - **Email:** Supabase's built-in mailer only sends to team addresses. Set up custom SMTP (or a Send Email hook), then test sign-up → confirm → sign-in with a non-team address. The confirmation link ends at `http://localhost:3000`: use an app deep link or a static "You're confirmed" page.
-- **Privacy:** Google sees the search box centre (the guest's location). Snap it to a coarse grid and pad it; keep exact coordinates for the radius filter.
 - **Saved writes from older builds** (TASK-011 part 1, local Codex round 1, deferred 2026-12-01): the direct `update` grant on `saved_places` lets a build from before the revision column write without one, overwriting a newer note or moving a rated place back without asking (the rating is then cleared). Harmless while only the maintainer's builds exist. Fix before release: writes through an RPC that requires the row id and revision, and revoke the direct `update` grant; a test that a write without them is refused.
 - **Android build:** `share_plus` 13.3.1 wants Android Gradle Plugin ≥ 8.12.1; the app pins 8.11.1. Bump it (and check the Gradle wrapper) in its own change before a release build.
 
@@ -22,6 +21,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 - Golden run 2026-11-29: pizza, dim sum and Korean BBQ came back without a `fit` (judge skipped or timed out). Check the `places-search` logs in the Supabase dashboard.
 - When Gemini fails on a refine, the fallback (`logic.ts` `fallbackText`) can keep a landmark the guest replaced (PR #32, round 4).
 - Only Google's first page (20 places) is fetched.
+- Accepted with the location privacy grid (#70, 2026-12-01, local Codex round 4): Closer asks Google for the guest's whole radius (a smaller area would follow the exact distance to the shown place), so in a dense area the one page of 20 can all be farther than the card and the app says "nothing closer" while a nearer match lies beyond the page. Fix if it matters: a bounded second page from snapped inputs only.
 - Accepted residuals: a priced search Google answers empty costs 2 Places calls (until the rate-limit gate); an old `places-search` with a new app can search twice (#49); Cravera's take can paraphrase past the word checks (ADR 0005).
 - Accepted in #51 (2026-11-29, adversarial rounds 7–17): a modified client claiming an understood intent can make at most 2 Places calls per request (fix: sign server-issued intents; a maintainer decision); Cheaper from $$ or more uses Google's paid-level price filter, so Free places can't turn up.
 - `docs/plans/search-rework.md` is on `main` since #51: move its lasting decisions to an ADR, then delete it.
@@ -34,7 +34,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 ## Data integrity
 
-- `profiles` (#35, round 3): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
+- `profiles` (#35, round 3; since TASK-010 also the distance unit): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
 - Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` only the link did this, since phone Back closed the app; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 
