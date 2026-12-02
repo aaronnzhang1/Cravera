@@ -1,0 +1,218 @@
+// TASK-009b: saved places to search from (Home, Work, named), in the
+// "Where should I search?" sheet and Profile. Fictional places and people
+// only; the network, GPS, geocoder and database are faked.
+import 'dart:async';
+
+import 'package:cravera/core/session.dart';
+import 'package:cravera/main.dart';
+import 'package:cravera/services/craving_search.dart';
+import 'package:cravera/services/location_service.dart';
+import 'package:cravera/services/places_service.dart';
+import 'package:cravera/services/saved_addresses_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'auth_test.dart' show FakeAuth;
+
+const _nearby = SearchLocation(latitude: 10, longitude: 20, label: 'Near you', isDevice: true);
+
+class _Phone extends LocationService {
+  @override
+  Future<LocationResult> current() async => const LocationResult.found(_nearby);
+
+  @override
+  Future<SearchLocation?> lookUp(String place) async => SearchLocation(latitude: 1, longitude: 2, label: place.trim());
+}
+
+class _Google extends PlacesService {
+  _Google() : super(publishableKey: 'sb_publishable_test');
+  final resolved = <String>[];
+  bool resolveFails = false;
+
+  @override
+  Future<List<PlaceSuggestion>?> suggestPlaces(String input, {required String sessionToken, SearchLocation? near}) async =>
+      const [PlaceSuggestion(placeId: 'fake-place-1', title: '1 Example Street', subtitle: 'Exampleville')];
+
+  @override
+  Future<({double latitude, double longitude, String? address})?> resolveSuggestion(String placeId, {required String sessionToken}) async {
+    resolved.add(placeId);
+    return resolveFails ? null : (latitude: 7.0, longitude: 8.0, address: '1 Example Street, Exampleville');
+  }
+}
+
+/// An in-memory saved_addresses for one account, with its rules (one Home,
+/// one Work, at most 10).
+class FakeAddresses implements SavedAddressesService {
+  final rows = <SavedAddress>[];
+  Completer<void>? listGate;
+  int _ids = 0;
+
+  @override
+  Future<List<SavedAddress>?> list() async {
+    final snapshot = List.of(rows);
+    await listGate?.future;
+    return snapshot;
+  }
+
+  @override
+  Future<(AddressOutcome, SavedAddress?)> add(AddressKind kind, String label, String placeId) async {
+    if (kind != AddressKind.other && rows.any((r) => r.kind == kind)) return (AddressOutcome.taken, null);
+    if (rows.length >= SavedAddress.maxAddresses) return (AddressOutcome.full, null);
+    final row = SavedAddress(id: 'fake-address-${++_ids}', kind: kind, label: label.trim(), placeId: placeId);
+    rows.add(row);
+    return (AddressOutcome.ok, row);
+  }
+
+  @override
+  Future<AddressOutcome> remove(String id) async {
+    rows.removeWhere((r) => r.id == id);
+    return AddressOutcome.ok;
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<(AppSession, _Google, FakeAddresses, FakeAuth)> _open(WidgetTester tester, {bool signedIn = true, FakeAddresses? store}) async {
+  final google = _Google();
+  final addresses = store ?? FakeAddresses();
+  final auth = FakeAuth();
+  final session = AppSession(
+    locationService: _Phone(),
+    search: CravingSearch(places: google),
+    auth: signedIn ? auth : null,
+    addresses: addresses,
+  );
+  await tester.pumpWidget(MyApp(session: session));
+  await tester.pump();
+  if (signedIn) {
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), FakeAuth.knownEmail);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), FakeAuth.knownPassword);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+  } else {
+    await tester.tap(find.text('Continue as guest'));
+  }
+  await _settle(tester);
+  return (session, google, addresses, auth);
+}
+
+Future<void> _openSheet(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Change location'));
+  await _settle(tester);
+}
+
+Future<void> _pickExample(WidgetTester tester) async {
+  await tester.enterText(find.byType(TextField).last, 'Exam');
+  await tester.pump(const Duration(milliseconds: 500));
+  await _settle(tester);
+  await tester.ensureVisible(find.text('1 Example Street'));
+  await tester.tap(find.text('1 Example Street'));
+  await _settle(tester);
+}
+
+void main() {
+  testWidgets('a place Google matched saves as Home (place ID and name only), then is one tap away, looked up fresh', (tester) async {
+    final (session, google, store, _) = await _open(tester);
+    await _openSheet(tester);
+    await _pickExample(tester);
+    await tester.ensureVisible(find.text('Save this place'));
+    await tester.tap(find.text('Save this place'));
+    await _settle(tester);
+    expect(find.textContaining('Only this name and Google'), findsOneWidget, reason: 'says what is kept');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await _settle(tester);
+    expect(store.rows.single.kind, AddressKind.home);
+    expect(store.rows.single.label, 'Home');
+    expect(store.rows.single.placeId, 'fake-place-1');
+    expect(find.text('Saved as Home.'), findsOneWidget);
+
+    // Closed and opened again: Home is a chip; one tap searches there.
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+    await _openSheet(tester);
+    google.resolved.clear();
+    await tester.tap(find.widgetWithText(ActionChip, 'Home'));
+    await _settle(tester);
+    expect(google.resolved, ['fake-place-1'], reason: 'its coordinates come fresh from Google');
+    expect(session.searchLocation?.label, 'Home');
+    expect(session.searchLocation?.latitude, 7);
+    expect(find.text('Where should I search?'), findsNothing, reason: 'one tap: the sheet closes');
+  });
+
+  testWidgets('Home already saved: the dialog offers Work or a named place; a lookup that fails says so and sets nothing', (tester) async {
+    final store = FakeAddresses()..rows.add(const SavedAddress(id: 'h', kind: AddressKind.home, label: 'Home', placeId: 'fake-home'));
+    final (session, google, _, _) = await _open(tester, store: store);
+    await _openSheet(tester);
+    await _pickExample(tester);
+    await tester.ensureVisible(find.text('Save this place'));
+    await tester.tap(find.text('Save this place'));
+    await _settle(tester);
+    expect(find.text('Home (already saved)'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Work'), findsOneWidget, reason: 'Work is the first free choice');
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+    await _openSheet(tester);
+    google.resolveFails = true;
+    final before = session.searchLocation;
+    await tester.tap(find.widgetWithText(ActionChip, 'Home'));
+    await _settle(tester);
+    expect(find.text("Couldn't look up Home right now. Try again."), findsOneWidget);
+    expect(session.searchLocation, before);
+  });
+
+  testWidgets('guests save nothing and see no saved places; a place the phone found (no place ID) cannot be saved', (tester) async {
+    final (_, _, store, _) = await _open(tester, signedIn: false);
+    await _openSheet(tester);
+    await _pickExample(tester);
+    expect(find.text('Save this place'), findsNothing);
+    expect(store.rows, isEmpty);
+  });
+
+  testWidgets('remove a saved place in Profile', (tester) async {
+    final store = FakeAddresses()
+      ..rows.addAll(const [
+        SavedAddress(id: 'w', kind: AddressKind.work, label: 'Office', placeId: 'fake-work'),
+        SavedAddress(id: 'h', kind: AddressKind.home, label: 'Home', placeId: 'fake-home'),
+      ]);
+    final (session, _, _, _) = await _open(tester, store: store);
+    expect(session.savedAddresses.map((a) => a.label), ['Home', 'Office'], reason: 'Home first, then Work');
+    await tester.tap(find.text('Profile'));
+    await _settle(tester);
+    await tester.ensureVisible(find.text('Places to search from'));
+    expect(find.text('Home, Office'), findsOneWidget);
+    // Clear of the floating nav bar.
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
+    await _settle(tester);
+    await tester.tap(find.text('Places to search from'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Remove Office'));
+    await _settle(tester);
+    expect(store.rows.map((r) => r.label), ['Home']);
+    expect(session.savedAddresses.map((a) => a.label), ['Home']);
+  });
+
+  test('another account never sees the previous one’s saved places, even from a late answer', () async {
+    final store = FakeAddresses()..rows.add(const SavedAddress(id: 'h', kind: AddressKind.home, label: 'Home', placeId: 'fake-home'));
+    final auth = FakeAuth();
+    final session = AppSession(auth: auth, addresses: store);
+    store.listGate = Completer<void>();
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await pumpEventQueue();
+    // The list is still on its way when another account takes over (who has nothing saved).
+    store.rows.clear();
+    auth.switchTo('other-tester@example.test');
+    store.listGate!.complete();
+    await pumpEventQueue();
+    expect(session.savedAddresses, isEmpty, reason: "the first person's answer is dropped");
+
+    session.signOut();
+    await pumpEventQueue();
+    expect(session.savedAddresses, isEmpty);
+  });
+}

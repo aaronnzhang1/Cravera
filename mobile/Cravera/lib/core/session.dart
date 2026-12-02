@@ -8,12 +8,20 @@ import '../services/auth_service.dart';
 import '../services/profile_service.dart';
 import '../services/craving_search.dart';
 import '../services/location_service.dart';
-import '../services/places_service.dart' show PlaceSuggestion;
+import '../services/places_service.dart' show PlaceSuggestion, PlacesService;
+import '../services/saved_addresses_service.dart';
 import '../services/saved_hub.dart';
 import '../services/saved_places_service.dart';
 
 class AppSession extends ChangeNotifier {
-  AppSession({this.locationService = const LocationService(), CravingSearch? search, this.auth, this.profiles, SavedHub? saved})
+  AppSession({
+    this.locationService = const LocationService(),
+    CravingSearch? search,
+    this.auth,
+    this.profiles,
+    this.addresses,
+    SavedHub? saved,
+  })
       : search = search ?? CravingSearch(),
         saved = saved ?? SavedHub() {
     // Screens listen to the session, so pass search and Saved changes on.
@@ -59,6 +67,7 @@ class AppSession extends ChangeNotifier {
     if (id != null) {
       _isGuest = false;
       unawaited(_loadDisplayName(id, _nameRequest));
+      unawaited(_loadAddresses());
     }
     // Saved follows the account: the previous person's places are cleared.
     saved.switchAccount(id);
@@ -338,6 +347,74 @@ class AppSession extends ChangeNotifier {
       label: picked.title,
       matchedAddress: spot.address ?? [picked.title, ?picked.subtitle].join(', '),
       matchedByGoogle: true,
+      placeId: picked.placeId,
+    );
+  }
+
+  /// Saved addresses (TASK-009b): signed-in people only. Null when the app
+  /// has no Supabase key; tests pass a fake.
+  final SavedAddressesService? addresses;
+  List<SavedAddress> _addresses = const [];
+
+  /// The signed-in person's saved places to search from: Home and Work
+  /// first, then the rest in the order saved. Empty for guests.
+  List<SavedAddress> get savedAddresses => _addresses;
+
+  void _setAddresses(List<SavedAddress> list) {
+    int rank(SavedAddress a) => a.kind.index;
+    _addresses = [...list]..sort((a, b) => rank(a).compareTo(rank(b)));
+  }
+
+  Future<void> _loadAddresses() async {
+    final service = addresses;
+    if (service == null || _accountId == null) return;
+    final generation = accountGeneration;
+    final list = await service.list();
+    // The answer belongs to the person it was asked for.
+    if (list == null || generation != accountGeneration || _accountId == null) return;
+    _setAddresses(list);
+    notifyListeners();
+  }
+
+  /// Saves a place (one Google picked) for the signed-in person.
+  Future<AddressOutcome> saveAddress(AddressKind kind, String label, String placeId) async {
+    final service = addresses;
+    if (service == null || _accountId == null) return AddressOutcome.failed;
+    final generation = accountGeneration;
+    final (outcome, row) = await service.add(kind, label, placeId);
+    if (generation != accountGeneration) return AddressOutcome.failed;
+    if (row != null) _setAddresses([..._addresses, row]);
+    notifyListeners();
+    return outcome;
+  }
+
+  Future<AddressOutcome> removeAddress(String id) async {
+    final service = addresses;
+    if (service == null || _accountId == null) return AddressOutcome.failed;
+    final generation = accountGeneration;
+    final outcome = await service.remove(id);
+    if (generation != accountGeneration) return AddressOutcome.failed;
+    if (outcome == AddressOutcome.ok) _setAddresses([for (final a in _addresses) if (a.id != id) a]);
+    notifyListeners();
+    return outcome;
+  }
+
+  /// Where a saved address is now, from Google (never stored); null if it
+  /// couldn't be looked up, or the account or location choice changed meanwhile.
+  Future<SearchLocation?> findSavedAddress(SavedAddress address) async {
+    final service = search.places;
+    if (service == null) return null;
+    final request = _locationRequest;
+    final generation = accountGeneration;
+    final spot = await service.resolveSuggestion(address.placeId, sessionToken: PlacesService.newSessionToken());
+    if (spot == null || request != _locationRequest || generation != accountGeneration) return null;
+    return SearchLocation(
+      latitude: spot.latitude,
+      longitude: spot.longitude,
+      label: address.label,
+      matchedAddress: spot.address,
+      matchedByGoogle: true,
+      placeId: address.placeId,
     );
   }
 
@@ -417,6 +494,7 @@ class AppSession extends ChangeNotifier {
   /// deleted, or the session expired).
   void _clearUserData() {
     _displayName = null;
+    _addresses = const [];
     _profile = null;
     _profileLoadFailed = false;
     // A save from the previous person neither delays nor locks the next one's.
