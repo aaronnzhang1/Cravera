@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsFlag, SemanticsAction;
 
 import 'package:cravera/core/session.dart';
 import 'package:cravera/core/units.dart';
@@ -368,10 +369,13 @@ void profileScreenTests() {
     await _settle(tester);
     expect(session.profile?.defaultRadiusMeters, 8047, reason: '5 miles, stored in meters');
 
-    // The slider: let go at the far end, the largest stop (12 mi, inside the 20 km limit).
+    // The slider: moved to the far end, the largest stop (12 mi, inside the 20 km limit), then Save.
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
     await tester.drag(find.byType(Slider), const Offset(600, 0));
+    await _settle(tester);
+    expect(profiles.saves, hasLength(1), reason: 'moving the slider alone saves nothing');
+    await tester.tap(find.text('Save 12 mi'));
     await _settle(tester);
     expect(session.profile?.defaultRadiusMeters, 19312);
 
@@ -405,20 +409,32 @@ void profileScreenTests() {
     expect(chosenUnit, isNull, reason: 'the next person gets the phone’s region');
   });
 
-  testWidgets('letting the slider go where it started keeps a saved distance between stops (TASK-010)', (tester) async {
+  testWidgets('the slider saves only with Save, after another stop is chosen; a screen reader can move it several stops (TASK-010)', (tester) async {
     final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'Test Diner', defaultRadiusMeters: 15000);
     final session = await _openProfile(tester, profiles);
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
     expect(find.text('10 mi'), findsWidgets, reason: '15 km starts at the nearest stop');
-    // The thumb touched where it sits (stop 6 of 0–7) and let go without moving to another stop.
-    final track = tester.getRect(find.byType(Slider));
-    final left = track.left + 24, right = track.right - 24; // the track inside the thumb's overlay
-    await tester.dragFrom(Offset(left + (right - left) * 6 / 7, track.center.dy), const Offset(2, 0));
-    await _settle(tester);
+    // Nothing chosen yet: Save is off, and nothing is saved.
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
     expect(profiles.saves, isEmpty);
     expect(session.profile?.defaultRadiusMeters, 15000);
+
+    // As a screen reader or keyboard would: several steps, the sheet stays open, one save at the end.
+    final handle = tester.ensureSemantics();
+    for (var i = 0; i < 3; i++) {
+      tester.semantics.performAction(find.semantics.byFlag(SemanticsFlag.isSlider), SemanticsAction.decrease);
+      await tester.pump();
+    }
+    await _settle(tester);
+    expect(find.byType(Slider), findsOneWidget, reason: 'still open');
+    expect(profiles.saves, isEmpty);
+    await tester.tap(find.text('Save 3 mi'));
+    await _settle(tester);
+    expect(profiles.saves, hasLength(1));
+    expect(session.profile?.defaultRadiusMeters, 4828);
+    handle.dispose();
   });
 
   testWidgets('dietary choices save as picked', (tester) async {
