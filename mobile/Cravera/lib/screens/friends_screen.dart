@@ -226,7 +226,8 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
                   ),
                   const SizedBox(height: 14),
                   FilledButton(
-                    onPressed: session.profile == null ? null : () => editUsername(context, session),
+                    // Closed while a save is on its way, as in Profile.
+                    onPressed: session.profile == null || session.profileSaving ? null : () => editUsername(context, session),
                     child: const Text('Pick a username'),
                   ),
                 ] else ...[

@@ -38,6 +38,7 @@ Open follow-ups, release gates and known platform facts. Not loaded every sessio
 
 - `profiles` (#35, round 3; since TASK-010 also the distance unit): a save whose answer is lost can be overtaken by an older write. Fix: a revision column with conditional updates, as `saved_places` has since TASK-011 part 1.
 - `saved_addresses` (#71, local Codex round 2): retrying a named place after its save answer was lost can store it twice (the list is read again, so both show and either can be removed; at most 10). Fix: a per-attempt request ID the insert is unique on.
+- Friends (TASK-015 F1, local Codex round 3; deferred by the maintainer, 2026-12-02): `list_friends` answers at most the API's row cap (1,000), so past that many friends and requests some rows are silently missing. Fix: page by (time, ID) with a "Show more". Nobody is near it.
 - Delete account: a lost answer plus an expired token stays "unknown" until Delete is retried or the app restarts (#30, round 3). Fix: remember an unconfirmed delete and reconcile on launch.
 - Sign-in and sign-up: leaving the form while a request is pending (phone Back, the guest's Back button, the "Sign up" / "Sign in" link) does not cancel it, so a late answer still signs that account in, and a reopened form can send a second request (#57, round 14; on `main` only the link did this, since phone Back closed the app; deferred by the maintainer, 2026-11-29). Fix in the session layer: drop an abandoned attempt and add a request timeout. Auth code, so L3.
 

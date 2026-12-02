@@ -1,7 +1,7 @@
 -- Denial-path tests for usernames and friendships (TASK-015 F1). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users only.
 begin;
-select plan(67);
+select plan(69);
 
 -- A, B and C have accounts; D has one but no username yet.
 insert into auth.users (id, email, raw_user_meta_data)
@@ -128,6 +128,7 @@ select is(public.set_username('tester_z', 7), 'limited', 'then refused, so names
 
 -- ── Guests and anonymous accounts ─────────────────────────────────────────
 reset role;
+update public.profiles set username = 'tester_d' where id = '44444444-4444-4444-8444-444444444444';
 create temp table cb as select id from public.friendships where status = 'pending';
 grant select on cb to authenticated;
 set local role anon;
@@ -144,6 +145,7 @@ select throws_ok($$select public.set_username('tester_d', 0)$$, '42501', null, '
 select set_config('request.jwt.claims',
   '{"sub": "22222222-2222-4222-8222-222222222222", "role": "authenticated", "is_anonymous": true}', true);
 select throws_ok($$select * from public.list_friends()$$, '42501', null, 'an anonymous token cannot list');
+select throws_ok($$select public.send_friend_request('tester_d')$$, '42501', null, 'nor send, to someone it has no request with');
 select throws_ok($$select public.respond_friend_request((select id from cb), true)$$, '42501', null, 'nor accept');
 select throws_ok($$select public.respond_friend_request((select id from cb), false)$$, '42501', null, 'nor decline');
 select throws_ok($$select public.remove_friendship((select id from cb))$$, '42501', null, 'nor remove');
@@ -152,6 +154,8 @@ select throws_ok($$select public.remove_friendship((select id from cb))$$, '4250
 reset role;
 select is((select status from public.friendships where id = (select id from cb)), 'pending',
   'the anonymous token changed nothing');
+select is((select count(*)::int from public.friendships where '44444444-4444-4444-8444-444444444444' in (requester, addressee)),
+  0, 'and sent nothing');
 select ok((select count(*) > 0 from public.quota_counters where bucket like 'friends.%'), 'the tries were counted');
 select is((select count(*)::int from public.quota_counters where bucket like 'friends.%' and key !~ '^[0-9a-f]{64}$'), 0,
   'each key is a hash, not an account ID');

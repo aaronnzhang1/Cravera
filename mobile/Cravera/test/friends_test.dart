@@ -162,6 +162,41 @@ void main() {
     expect(find.text('Add a friend'), findsOneWidget);
   });
 
+  testWidgets('the picker stays closed while a username save is on its way', (tester) async {
+    final friends = FakeFriends()..gate = Completer<void>();
+    final session = await _openFriends(tester, friends: friends);
+    await tester.tap(find.text('Pick a username'));
+    await _settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Username'), 'test_diner');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await _settle(tester);
+    expect(session.profileSaving, isTrue);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Pick a username')).onPressed, isNull,
+        reason: 'a second editor would be based on a value about to change');
+    friends.gate!.complete();
+    await _settle(tester);
+    expect(session.profile?.username, 'test_diner');
+  });
+
+  test('a username save uses the revision its editor opened with', () async {
+    final friends = FakeFriends();
+    final session = AppSession(
+      search: CravingSearch(places: FakePlaces((_) => [])),
+      auth: FakeAuth(),
+      profiles: FakeProfiles(),
+      friends: friends,
+    );
+    await session.signInWithEmail(email: FakeAuth.knownEmail, password: FakeAuth.knownPassword);
+    await session.profileReady;
+    expect(await session.setUsername('first_name'), FriendOutcome.ok);
+    expect(session.profile?.usernameRev, 1);
+    // An editor opened before that save still sends revision 0, so the
+    // server can refuse it instead of overwriting first_name.
+    await session.setUsername('second_name', revision: 0);
+    expect(friends.calls.last, 'username second_name rev 0');
+  });
+
   testWidgets('a taken username is not shown as yours', (tester) async {
     final friends = FakeFriends()..usernameAnswer = FriendOutcome.taken;
     final session = await _openFriends(tester, friends: friends);

@@ -160,7 +160,9 @@ class AppSession extends ChangeNotifier {
 
   /// Sets the signed-in person's username, or clears it with null or blank.
   /// Queued with profile saves and bound to the account, like [updateProfile].
-  Future<FriendOutcome> setUsername(String? text) async {
+  /// [revision] is the one the editor opened with: if another save changed
+  /// it meanwhile, the server refuses rather than overwrite that save.
+  Future<FriendOutcome> setUsername(String? text, {int? revision}) async {
     final service = friends;
     final profileService = profiles;
     final account = _accountId;
@@ -172,9 +174,8 @@ class AppSession extends ChangeNotifier {
     return _inSaveQueue(account, generation, FriendOutcome.failed, () async {
       // The revision this phone last read: the server writes only if it
       // still holds, so a write that arrives late can't undo a later one.
-      final revision = _profile?.usernameRev ?? 0;
       final outcome = await service
-          .setUsername(value, revision: revision)
+          .setUsername(value, revision: revision ?? _profile?.usernameRev ?? 0)
           .timeout(profileWait * 2, onTimeout: () => FriendOutcome.network);
       if (_accountId != account || _accountGeneration != generation) return FriendOutcome.failed;
       if (outcome == FriendOutcome.ok) {

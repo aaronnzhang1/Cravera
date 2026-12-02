@@ -16,10 +16,14 @@
 -- through private.take_quota. Its key is a hash of the account ID, never the
 -- ID itself, and old windows are cleared by consume_quota as before.
 --
--- Additive. To undo before anyone uses it: drop the five public functions and
--- the two private ones, then `drop table public.friendships;` and
--- `alter table public.profiles drop column username;` (that last step loses
--- every username once people have picked them).
+-- Additive: existing rows and older builds are unaffected.
+-- Rollback once an app build that reads profiles.username is out: keep both
+-- new columns (that build selects them on every profile load) and drop only
+-- the five public functions, which turns friends off.
+-- Full teardown, only before any such build is in use: drop the five public
+-- functions and the two private ones, `drop table public.friendships;`, then
+-- `alter table public.profiles drop column username, drop column username_rev;`
+-- (this loses every username).
 
 -- 1. Usernames: optional, unique, 3-20 of a-z 0-9 _, stored lowercase.
 --    No update grant: set_username (below) is the only way to set one, so
@@ -190,7 +194,10 @@ begin
   if not private.take_quota('friends.request', 20, 3600) then
     return 'limited';
   end if;
-  select id into v_them from public.profiles where username = v_name;
+  -- Shared lock on their profile: a rename (set_username locks the row for
+  -- update) either waits until this request exists, and then clears it, or
+  -- goes first, and then this finds nobody by the old name.
+  select id into v_them from public.profiles where username = v_name for share;
   if v_them is null then
     return 'not_found';
   end if;

@@ -12,13 +12,16 @@ Future<void> editUsername(BuildContext context, AppSession session) async {
   final generation = session.accountGeneration;
   bool sameAccount() => session.accountId == account && session.accountGeneration == generation;
   final current = session.profile?.username;
+  // What the dialog is based on: a save that lands while it is open makes
+  // this one answer "changed" instead of overwriting it.
+  final revision = session.profile?.usernameRev ?? 0;
   final typed = await showDialog<String>(
     context: context,
     builder: (_) => _UsernameDialog(initial: current ?? ''),
   );
   if (typed == null || !context.mounted || !sameAccount()) return;
   if (normalizeUsername(typed) == (current ?? '')) return;
-  final outcome = await session.setUsername(typed);
+  final outcome = await session.setUsername(typed, revision: revision);
   if (!context.mounted || !sameAccount()) return;
   final message = outcome == FriendOutcome.ok
       ? (session.profile?.username == null ? 'Username removed.' : 'Username saved.')
