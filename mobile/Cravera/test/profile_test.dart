@@ -45,6 +45,8 @@ class FakeProfiles implements ProfileService {
       dietaryPreferences: columns.containsKey('dietary_preferences') ? columns['dietary_preferences']! as List<String> : old.dietaryPreferences,
       defaultRadiusMeters: columns.containsKey('default_radius_m') ? columns['default_radius_m']! as int : old.defaultRadiusMeters,
       distanceUnit: columns.containsKey('distance_unit') ? DistanceUnit.fromColumn(columns['distance_unit']) : old.distanceUnit,
+      // The server returns the stored username with every save.
+      username: old.username,
     );
     rows[userId] = stored;
     return (ProfileSaveOutcome.ok, stored);
@@ -312,6 +314,13 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// Scrolls [finder] to the middle of the screen, clear of the floating nav
+/// bar (ensureVisible leaves a row that is already on screen under it).
+Future<void> _reveal(WidgetTester tester, Finder finder) async {
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+  await tester.pump();
+}
+
 /// Opens the app on Profile, signed in (with [profiles]) or as a guest.
 Future<AppSession> _openProfile(WidgetTester tester, FakeProfiles profiles, {bool guest = false}) async {
   tester.view.devicePixelRatio = 1;
@@ -462,7 +471,7 @@ void profileScreenTests() {
   testWidgets('dietary choices save as picked', (tester) async {
     final profiles = FakeProfiles();
     final session = await _openProfile(tester, profiles);
-    await tester.ensureVisible(find.text('Dietary preferences'));
+    await _reveal(tester, find.text('Dietary preferences'));
     await tester.tap(find.text('Dietary preferences'));
     await _settle(tester);
     await tester.tap(find.text('Vegan'));
@@ -536,7 +545,7 @@ void profileScreenTests() {
   testWidgets('while a save is on its way, the editors stay closed', (tester) async {
     final profiles = FakeProfiles()..saveGate = Completer<void>();
     final session = await _openProfile(tester, profiles);
-    await tester.ensureVisible(find.text('Dietary preferences'));
+    await _reveal(tester, find.text('Dietary preferences'));
     await tester.tap(find.text('Dietary preferences'));
     await _settle(tester);
     await tester.tap(find.text('Vegan'));
@@ -562,7 +571,7 @@ void profileScreenTests() {
     await _openProfile(tester, profiles, guest: true);
     expect(find.text('Create an account to save preferences.'), findsOneWidget);
     expect(find.textContaining('coming'), findsNothing);
-    await tester.ensureVisible(find.text('Dietary preferences'));
+    await _reveal(tester, find.text('Dietary preferences'));
     await tester.tap(find.text('Dietary preferences'));
     await _settle(tester);
     expect(find.text('Save'), findsNothing, reason: 'nothing opens for a guest');

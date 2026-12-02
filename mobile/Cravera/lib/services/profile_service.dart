@@ -13,6 +13,8 @@ class Profile {
     this.dietaryPreferences = const [],
     this.defaultRadiusMeters = Profile.defaultRadius,
     this.distanceUnit,
+    this.username,
+    this.usernameRev = 0,
   });
 
   final String displayName;
@@ -21,6 +23,24 @@ class Profile {
 
   /// Miles or km as the person chose (TASK-010); null: the phone's region.
   final DistanceUnit? distanceUnit;
+
+  /// How friends add this person (TASK-015); null until they pick one. Set
+  /// only through FriendsService.setUsername, never by [ProfileService.save].
+  final String? username;
+
+  /// Goes up with every username change (`profiles.username_rev`): a change
+  /// is written only if it still matches, so a late one can't undo a later one.
+  final int usernameRev;
+
+  /// This profile after a confirmed username change (the revision goes up).
+  Profile withUsername(String? username) => Profile(
+        displayName: displayName,
+        dietaryPreferences: dietaryPreferences,
+        defaultRadiusMeters: defaultRadiusMeters,
+        distanceUnit: distanceUnit,
+        username: username,
+        usernameRev: usernameRev + 1,
+      );
 
   /// Same limits as the `profiles` table checks.
   static const maxNameLength = 60;
@@ -45,10 +65,12 @@ class Profile {
       other.displayName == displayName &&
       other.defaultRadiusMeters == defaultRadiusMeters &&
       other.distanceUnit == distanceUnit &&
+      other.username == username &&
+      other.usernameRev == usernameRev &&
       other.dietaryPreferences.join('|') == dietaryPreferences.join('|');
 
   @override
-  int get hashCode => Object.hash(displayName,defaultRadiusMeters, distanceUnit, dietaryPreferences.join('|'));
+  int get hashCode => Object.hash(displayName, defaultRadiusMeters, distanceUnit, username, usernameRev, dietaryPreferences.join('|'));
 }
 
 /// One edit to a profile: only the fields set here are sent, so a save from
@@ -112,7 +134,7 @@ class SupabaseProfileService implements ProfileService {
 
   // home_city stays in the table but the app no longer reads or writes it
   // (TASK-013: nothing used it; saved addresses do that job).
-  static const _columns = 'display_name, dietary_preferences, default_radius_m, distance_unit';
+  static const _columns = 'display_name, dietary_preferences, default_radius_m, distance_unit, username, username_rev';
 
   /// A profile from a table row, or null if the row is unusable.
   static Profile? _fromRow(Map<String, dynamic>? row) {
@@ -127,6 +149,8 @@ class SupabaseProfileService implements ProfileService {
       dietaryPreferences: diet is List ? [for (final d in diet) if (d is String && Profile.dietaryChoices.contains(d)) d] : const [],
       defaultRadiusMeters: radius is int ? radius : Profile.defaultRadius,
       distanceUnit: DistanceUnit.fromColumn(row['distance_unit']),
+      username: row['username'] is String ? row['username'] as String : null,
+      usernameRev: row['username_rev'] is int ? row['username_rev'] as int : 0,
     );
   }
 

@@ -9,6 +9,7 @@ import 'core/routes.dart';
 import 'core/session.dart';
 import 'services/auth_service.dart';
 import 'services/craving_search.dart';
+import 'services/friends_service.dart';
 import 'services/places_service.dart';
 import 'services/profile_service.dart';
 import 'services/saved_addresses_service.dart';
@@ -30,6 +31,7 @@ Future<void> main() async {
       auth: auth,
       profiles: auth == null ? null : SupabaseProfileService(Supabase.instance.client),
       addresses: auth == null ? null : SupabaseSavedAddressesService(Supabase.instance.client),
+      friends: auth == null ? null : SupabaseFriendsService(Supabase.instance.client),
       saved: SavedHub(
         service: auth == null ? null : SupabaseSavedPlacesService(Supabase.instance.client),
         places: places,

@@ -10,6 +10,7 @@ import '../services/auth_service.dart';
 import '../services/profile_service.dart';
 import '../services/saved_addresses_service.dart';
 import '../widgets/glass.dart';
+import '../widgets/username_dialog.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -118,6 +119,15 @@ class ProfileScreen extends StatelessWidget {
                   value: profile?.displayName ?? session.displayName,
                   onTap: canEdit ? () => _editName(context, session) : null,
                   enabled: canEdit || profile == null,
+                ),
+                const _RowDivider(),
+                // How friends add you (TASK-015); only through its own call, rate limited.
+                _Row(
+                  icon: Icons.alternate_email_rounded,
+                  title: 'Username',
+                  value: profile == null ? '' : (profile.username == null ? 'Pick one' : '@${profile.username}'),
+                  onTap: canEdit && session.friends != null ? () => editUsername(context, session) : null,
+                  enabled: (canEdit && session.friends != null) || profile == null,
                 ),
                 const _RowDivider(),
                 _Row(icon: Icons.mail_outline_rounded, title: 'Email', value: session.email ?? ''),
@@ -733,6 +743,8 @@ void _showPrivacy(BuildContext context) {
         child: Text(
           'With an account, Cravera keeps your email, name, search settings, dietary preferences, saved places and saved addresses. '
           'Only you can read or change them, and Delete account removes them for good.\n\n'
+          'If you pick a username, people can send you a friend request by typing it exactly; nobody can browse or search the users. '
+          'A friend, or someone you asked, sees your name and username. Remove a friend at any time.\n\n'
           'To find a place, your craving and the area you search are sent to Google (Places and Gemini). '
           'Cravera doesn’t keep your searches or your location.',
         ),

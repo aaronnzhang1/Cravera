@@ -7,6 +7,7 @@ import '../models/restaurant.dart';
 import '../services/auth_service.dart';
 import '../services/profile_service.dart';
 import '../services/craving_search.dart';
+import '../services/friends_service.dart';
 import '../services/location_service.dart';
 import '../services/places_service.dart' show PlaceSuggestion, PlacesService;
 import '../services/saved_addresses_service.dart';
@@ -20,6 +21,7 @@ class AppSession extends ChangeNotifier {
     this.auth,
     this.profiles,
     this.addresses,
+    this.friends,
     SavedHub? saved,
   })
       : search = search ?? CravingSearch(),
@@ -150,9 +152,49 @@ class AppSession extends ChangeNotifier {
     if (service == null || account == null || _profile == null) return ProfileSaveOutcome.failed;
     if (change.toColumns() == null) return ProfileSaveOutcome.invalid;
     final generation = _accountGeneration;
-    // One save at a time, in the order they were made: a quick second edit
-    // can't be overwritten by the first one arriving late, and an older
-    // answer can't replace a newer one on screen.
+    return _inSaveQueue(account, generation, ProfileSaveOutcome.failed, () => _save(service, account, generation, change));
+  }
+
+  /// Friends (TASK-015). Null when the app has no Supabase key. Tests pass a fake.
+  final FriendsService? friends;
+
+  /// Sets the signed-in person's username, or clears it with null or blank.
+  /// Queued with profile saves and bound to the account, like [updateProfile].
+  /// [revision] is the one the editor opened with: if another save changed
+  /// it meanwhile, the server refuses rather than overwrite that save.
+  Future<FriendOutcome> setUsername(String? text, {int? revision}) async {
+    final service = friends;
+    final profileService = profiles;
+    final account = _accountId;
+    if (service == null || profileService == null || account == null || _profile == null) return FriendOutcome.failed;
+    final name = normalizeUsername(text ?? '');
+    final value = name.isEmpty ? null : name;
+    if (value != null && !usernameFormat.hasMatch(value)) return FriendOutcome.invalid;
+    final generation = _accountGeneration;
+    return _inSaveQueue(account, generation, FriendOutcome.failed, () async {
+      // The revision this phone last read: the server writes only if it
+      // still holds, so a write that arrives late can't undo a later one.
+      final outcome = await service
+          .setUsername(value, revision: revision ?? _profile?.usernameRev ?? 0)
+          .timeout(profileWait * 2, onTimeout: () => FriendOutcome.network);
+      if (_accountId != account || _accountGeneration != generation) return FriendOutcome.failed;
+      if (outcome == FriendOutcome.ok) {
+        _profile = _profile?.withUsername(value);
+        notifyListeners();
+      } else if (outcome == FriendOutcome.network || outcome == FriendOutcome.changed) {
+        final reloaded = await _reloadAfterLostAnswer(profileService, account, generation);
+        // "Showing what's saved now" only when it is.
+        if (!reloaded) return FriendOutcome.network;
+      }
+      return outcome;
+    });
+  }
+
+  /// Runs [run] after the saves before it, in the order they were made: a
+  /// quick second edit can't be overwritten by the first one arriving late,
+  /// and an older answer can't replace a newer one on screen. Answers
+  /// [onAccountChange] without running if the account changed meanwhile.
+  Future<T> _inSaveQueue<T>(String account, int generation, T onAccountChange, Future<T> Function() run) async {
     final before = _saving;
     final done = Completer<void>();
     _saving = done.future;
@@ -160,8 +202,8 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
     try {
       await before;
-      if (_accountId != account || _accountGeneration != generation) return ProfileSaveOutcome.failed;
-      return await _save(service, account, generation, change);
+      if (_accountId != account || _accountGeneration != generation) return onAccountChange;
+      return await run();
     } finally {
       done.complete();
       // An account change reset the counter; an old save can't touch it.
@@ -188,16 +230,7 @@ class AppSession extends ChangeNotifier {
         .timeout(profileWait * 2, onTimeout: () => (ProfileSaveOutcome.network, null));
     if (_accountId != account || _accountGeneration != generation) return ProfileSaveOutcome.failed;
     if (outcome == ProfileSaveOutcome.network) {
-      // The answer was lost, but the row may have been saved: show what is
-      // stored now (settings and search distance), if it can be read.
-      // Bounded: a read that never answers mustn't keep the editors locked.
-      final now = await service.load(account).timeout(profileWait * 2, onTimeout: () => null);
-      if (now != null && _accountId == account && _accountGeneration == generation) {
-        _profile = now;
-        _displayName = now.displayName;
-        search.radiusMeters = now.defaultRadiusMeters;
-        notifyListeners();
-      }
+      await _reloadAfterLostAnswer(service, account, generation);
       return ProfileSaveOutcome.network;
     }
     if (outcome != ProfileSaveOutcome.ok || stored == null) return outcome == ProfileSaveOutcome.ok ? ProfileSaveOutcome.failed : outcome;
@@ -206,6 +239,20 @@ class AppSession extends ChangeNotifier {
     search.radiusMeters = stored.defaultRadiusMeters;
     notifyListeners();
     return ProfileSaveOutcome.ok;
+  }
+
+  /// The answer to a save was lost, but the row may have been saved: show
+  /// what is stored now (settings and search distance), if it can be read.
+  /// Bounded: a read that never answers mustn't keep the editors locked.
+  /// True if it was read and shown.
+  Future<bool> _reloadAfterLostAnswer(ProfileService service, String account, int generation) async {
+    final now = await service.load(account).timeout(profileWait * 2, onTimeout: () => null);
+    if (now == null || _accountId != account || _accountGeneration != generation) return false;
+    _profile = now;
+    _displayName = now.displayName;
+    search.radiusMeters = now.defaultRadiusMeters;
+    notifyListeners();
+    return true;
   }
 
   /// Finds where to search. Tests pass a fake.
