@@ -1,7 +1,7 @@
 -- Denial-path tests for usernames and friendships (TASK-015 F1). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users only.
 begin;
-select plan(69);
+select plan(74);
 
 -- A, B and C have accounts; D has one but no username yet.
 insert into auth.users (id, email, raw_user_meta_data)
@@ -76,15 +76,20 @@ select is((select count(*)::int from public.list_friends()), 0, 'C lists nothing
 select is(public.respond_friend_request((select id from ab), true), 'not_found', 'C cannot accept it');
 select is(public.respond_friend_request((select id from ab), false), 'not_found', 'C cannot decline it');
 select is(public.remove_friendship((select id from ab)), 'not_found', 'C cannot remove it');
+select is(public.cancel_friend_request((select id from ab)), 'not_found', 'C cannot cancel it');
 
 -- ── B answers ──────────────────────────────────────────────────────────────
 select pg_temp.sign_in('22222222-2222-4222-8222-222222222222');
 select is(public.respond_friend_request((select id from ab), null), 'not_found', 'no answer is not a decline');
+select is(public.cancel_friend_request((select id from ab)), 'not_found', 'only the sender can cancel a request');
 select is((select kind from public.list_friends()), 'incoming', 'B sees an incoming request, still pending');
 select is((select display_name from public.list_friends()), 'Tester A', 'with the name of who asked');
 select is(public.respond_friend_request((select id from ab), true), 'accepted', 'B accepts');
 select is((select kind from public.list_friends()), 'friend', 'A is B''s friend');
 select is(public.send_friend_request('tester_a'), 'already', 'friends cannot ask again');
+select pg_temp.sign_in('11111111-1111-4111-8111-111111111111');
+select is(public.cancel_friend_request((select id from ab)), 'not_found', 'a Cancel from a stale screen cannot remove a friendship');
+select is((select kind from public.list_friends()), 'friend', 'still friends');
 
 -- ── A rename clears the requests waiting, so nobody links old and new ──────
 select pg_temp.sign_in('33333333-3333-4333-8333-333333333333');
@@ -149,6 +154,7 @@ select throws_ok($$select public.send_friend_request('tester_d')$$, '42501', nul
 select throws_ok($$select public.respond_friend_request((select id from cb), true)$$, '42501', null, 'nor accept');
 select throws_ok($$select public.respond_friend_request((select id from cb), false)$$, '42501', null, 'nor decline');
 select throws_ok($$select public.remove_friendship((select id from cb))$$, '42501', null, 'nor remove');
+select throws_ok($$select public.cancel_friend_request((select id from cb))$$, '42501', null, 'nor cancel');
 
 -- ── Back to the owner ──────────────────────────────────────────────────────
 reset role;

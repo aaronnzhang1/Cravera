@@ -346,7 +346,7 @@ class _SignedInFriendsState extends State<_SignedInFriends> {
                   entry: e,
                   subtitle: 'Waiting for them',
                   trailing: TextButton(
-                    onPressed: _busy ? null : () => _act(() => _service.remove(e.id)),
+                    onPressed: _busy ? null : () => _act(() => _service.cancel(e.id)),
                     child: const Text('Cancel'),
                   ),
                 ),

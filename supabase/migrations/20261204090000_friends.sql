@@ -19,8 +19,8 @@
 -- Additive: existing rows and older builds are unaffected.
 -- Rollback once an app build that reads profiles.username is out: keep both
 -- new columns (that build selects them on every profile load) and drop only
--- the five public functions, which turns friends off.
--- Full teardown, only before any such build is in use: drop the five public
+-- the six public functions, which turns friends off.
+-- Full teardown, only before any such build is in use: drop the six public
 -- functions and the two private ones, `drop table public.friendships;`, then
 -- `alter table public.profiles drop column username, drop column username_rev;`
 -- (this loses every username).
@@ -186,8 +186,12 @@ begin
   if v_name !~ '^[a-z0-9_]{3,20}$' then
     return 'invalid';
   end if;
-  -- The other person needs to see who is asking.
-  if (select username from public.profiles where id = v_me) is null then
+  -- The other person needs to see who is asking. Shared lock on the
+  -- caller's own profile: clearing the username on another phone waits until
+  -- this request exists (so it shows who asked), and a clear that went first
+  -- is seen here.
+  perform 1 from public.profiles where id = v_me and username is not null for share;
+  if not found then
     return 'need_username';
   end if;
   -- Every lookup counts, found or not, so usernames can't be tried in bulk.
@@ -252,7 +256,24 @@ begin
 end;
 $$;
 
--- Removes a friendship or cancels a request; either side may.
+-- Cancels a request the caller sent and that is still pending. Answers
+-- 'removed' | 'not_found', so a Cancel tapped as the other person accepts
+-- can't remove the new friendship (that is Remove, which asks first).
+create function public.cancel_friend_request(p_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me uuid := private.friends_caller();
+begin
+  delete from public.friendships where id = p_id and requester = v_me and status = 'pending';
+  return case when found then 'removed' else 'not_found' end;
+end;
+$$;
+
+-- Removes a friendship or a request; either side may.
 -- Answers 'removed' | 'not_found'.
 create function public.remove_friendship(p_id uuid)
 returns text

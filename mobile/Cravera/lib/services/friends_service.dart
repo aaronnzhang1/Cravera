@@ -107,8 +107,12 @@ abstract class FriendsService {
   /// Accepts or declines a request made to you.
   Future<FriendOutcome> respond(String id, {required bool accept});
 
-  /// Removes a friend or cancels a request you sent.
+  /// Removes a friend (or any request with you in it).
   Future<FriendOutcome> remove(String id);
+
+  /// Cancels a request you sent, only while it is still pending: one the
+  /// other person just accepted answers [FriendOutcome.gone] and is kept.
+  Future<FriendOutcome> cancel(String id);
 }
 
 class SupabaseFriendsService implements FriendsService {
@@ -174,6 +178,9 @@ class SupabaseFriendsService implements FriendsService {
 
   @override
   Future<FriendOutcome> remove(String id) => _call('remove_friendship', {'p_id': id}).then(_gone);
+
+  @override
+  Future<FriendOutcome> cancel(String id) => _call('cancel_friend_request', {'p_id': id}).then(_gone);
 
   /// For a row the person saw on screen, "not found" means it was answered
   /// or removed meanwhile, not a mistyped username.

@@ -58,6 +58,12 @@ class FakeFriends implements FriendsService {
     calls.add('remove $id');
     return FriendOutcome.removed;
   }
+
+  @override
+  Future<FriendOutcome> cancel(String id) async {
+    calls.add('cancel $id');
+    return FriendOutcome.removed;
+  }
 }
 
 Future<void> _settle(WidgetTester tester) async {
@@ -245,7 +251,7 @@ void main() {
     await tester.ensureVisible(find.text('Waiting for them'));
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await _settle(tester);
-    expect(friends.calls, contains('remove f-out'));
+    expect(friends.calls, contains('cancel f-out'), reason: 'Cancel only cancels a pending request, never a friendship');
   });
 
   testWidgets('a request answered elsewhere says so, and buttons wait for the new list', (tester) async {
