@@ -998,11 +998,36 @@ test("a malformed `than` is ignored", () => {
   }
 });
 
-test("a place 0 m away: nothing is closer, no Places call", async () => {
-  const g = fakeGoogle([], [geminiAnswer(gymIntent)]);
-  const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: 0 }, ...here }), env, g.fn)).json();
-  assert.equal(g.placesCalls().length, 0);
-  assert.equal(body.nothing, "closer");
+test("a place 0 m away: nothing is closer, after the same calls as for a card 1 m away (step 8)", async () => {
+  const counts = [];
+  for (const shown of [0, 1]) {
+    const near = place("near", { location: { latitude: 37.0005, longitude: -122.0005 } });
+    const g = fakeGoogle([new Response(JSON.stringify({ places: [near] }))], [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }] })]);
+    const body = await (await handle(request({ query: "closer", previousIntent: gymIntent, than: { distanceMeters: shown }, ...here }), env, g.fn)).json();
+    assert.deepEqual(body.results, []);
+    assert.equal(body.nothing, "closer");
+    counts.push([g.placesCalls().length, g.geminiCalls().length]);
+  }
+  assert.deepEqual(counts[0], counts[1], "whether Google is called never follows the exact distance");
+});
+
+test("an out-of-range fit never hides the closest matches; padded places never make the wrong empty answer (step 8)", async () => {
+  // The guest at the cell centre, radius 805 m: "out" is ~880 m away (in the padded circle only), "in" ~90 m.
+  const out = place("out", { location: { latitude: 37.0, longitude: -121.99 } });
+  const inside = place("in", { location: { latitude: 37.0, longitude: -121.999 } });
+  const g = fakeGoogle(
+    [new Response(JSON.stringify({ places: [out, inside] }))],
+    [geminiAnswer(gymIntent), geminiAnswer({ order: [{ ref: "c1", fit: "strong" }, { ref: "c2", fit: "none" }] })],
+  );
+  const body = await (await handle(request({ query: "gym food", ...here, radiusMeters: 805, closestOk: true }), env, g.fn)).json();
+  assert.deepEqual(body.results.map((r: { placeId: string }) => r.placeId), ["in"]);
+  assert.equal(body.matched, false, "the closest matches, not an empty answer");
+
+  // Only an already-seen place, and it is outside the exact circle: not "no new places".
+  const g2 = fakeGoogle([new Response(JSON.stringify({ places: [out] }))], [geminiAnswer(gymIntent)]);
+  const seen = await (await handle(request({ query: "gym food", ...here, radiusMeters: 805, excludePlaceIds: ["out"] }), env, g2.fn)).json();
+  assert.deepEqual(seen.results, []);
+  assert.notEqual(seen.noNewPlaces, true);
 });
 
 test("a closer place already shown is \"no new places\", not \"nothing closer\"", async () => {

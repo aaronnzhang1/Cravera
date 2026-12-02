@@ -699,7 +699,9 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   const { priceLevel: belowPrice, distanceMeters: within } = input.than;
   const relativeTo = belowPrice !== null ? "cheaper" : within !== null ? "closer" : null;
   if (belowPrice !== null && belowPrice <= 0) return json(200, { results: [], intent, nothing: "cheaper", compared: true });
-  if (belowPrice === null && within === 0) return json(200, { results: [], intent, nothing: "closer", compared: true });
+  // A card 0 m away still searches (exactKeep then finds nothing nearer): an
+  // early answer would let the exact spot decide whether Google is called
+  // (0 m from one spot in a cell, 1 m from another; step 8).
   if (belowPrice !== null) intent = { ...intent, priceLevels: Array.from({ length: belowPrice - 1 }, (_, i) => i + 1) };
   // Closer asks Google for the guest's own radius, like any search: a
   // smaller area would follow the exact distance to the shown place, which
@@ -816,16 +818,18 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
   // show, it can't say "nothing open" (or "no new places"): let the app
   // offer Try again. (Nothing new includes "only places already shown".)
   const incomplete = alt === "failed" || alt === "no-time";
-  if (incomplete && fresh(found).length === 0) return json(502, { error: "Search failed. Try again." });
+  // The answers below are for the app only, so they count only places it
+  // could be shown: inside the exact circle (and for Closer, nearer).
+  if (incomplete && fresh(found).filter(exactKeep).length === 0) return json(502, { error: "Search failed. Try again." });
   let results = fresh(found);
   // Open places matched, but the guest has seen them all: say so, rather
   // than "nothing open matched".
-  let noNewPlaces = results.length === 0 && found.length > 0;
+  let noNewPlaces = results.filter(exactKeep).length === 0 && found.some(exactKeep);
   // Nothing new, and some of what was seen came only from the extra search,
   // which nobody judged against this craving: an older app would say "you've
   // seen every open match". It gets Try again; the current app says only
   // "no new matches found".
-  if (results.length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId))) {
+  if (results.filter(exactKeep).length === 0 && !input.closestOk && found.some((r) => altOnly.has(r.placeId) && exactKeep(r))) {
     return json(502, { error: "Search failed. Try again." });
   }
   // Google found open places, but all were names the guest left out: this
@@ -868,7 +872,10 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
     judged = judgement !== null;
     if (judgement) {
       const byRef = new Map(candidates.map((c, i) => [c.ref, results[i]]));
-      const fitting = judgement.filter((j) => j.fit !== "none");
+      // The judge saw the padded circle; a fit counts only for a place the
+      // app could be shown (inside the exact circle, and for Closer nearer),
+      // so an out-of-range fit never hides the closest matches.
+      const fitting = judgement.filter((j) => j.fit !== "none" && byRef.has(j.ref) && exactKeep(byRef.get(j.ref)!));
       if (fitting.length === 0 && incomplete) {
         // Nothing here fits, but the extra search that might have found a
         // fit failed: "Try again", not "nothing open fits".
@@ -884,6 +891,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn): Promise<
           const fit = fitOf.get(c.ref);
           return fit ? [{ ...byRef.get(c.ref)!, fit }] : [];
         });
+      } else if (!results.some(exactKeep)) {
+        // No place the app could be shown at all (outside the exact circle,
+        // or for Closer none nearer): answered below as before, "nothing
+        // closer" or nothing open, never as closest matches.
+        results = [];
       } else {
         // Nothing fits: show the closest places in code order, and say so;
         // an app that can't say so gets none (it would show them as matches).

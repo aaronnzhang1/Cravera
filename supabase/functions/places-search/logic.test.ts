@@ -524,8 +524,8 @@ test("each call is charged just before it is made; a request that calls nothing 
   assert.deepEqual((await charged({ ...search, intent, than: { priceLevel: 2 } }, false)).charges, [caller(0), textSearch(1)]);
   const free = await charged({ ...search, intent, than: { priceLevel: 0 } }, false, mustNotFetch);
   assert.deepEqual(free, { status: 200, charges: [caller(0)] }, "nothing is cheaper than free: no Places call, no Text Search charge");
-  const here0 = await charged({ ...search, intent, than: { distanceMeters: 0 } }, false, mustNotFetch);
-  assert.deepEqual(here0, { status: 200, charges: [caller(0)] }, "nothing is closer than 0 m: the same");
+  // A card 0 m away searches like any Closer (step 8: whether Google is called must not follow the exact distance).
+  assert.deepEqual((await charged({ ...search, intent, than: { distanceMeters: 0 } }, false)).charges, [caller(0), textSearch(1)]);
 });
 
 test("the day's Text Search ceiling reached: 429 before Places is called, after the craving was read", async () => {
