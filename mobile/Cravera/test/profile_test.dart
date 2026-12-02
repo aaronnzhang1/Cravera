@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsFlag, SemanticsAction;
 
 import 'package:cravera/core/session.dart';
+import 'package:cravera/core/units.dart';
 import 'package:cravera/services/craving_search.dart';
 import 'package:cravera/services/location_service.dart';
 import 'package:cravera/services/profile_service.dart';
@@ -43,6 +45,7 @@ class FakeProfiles implements ProfileService {
       homeCity: columns.containsKey('home_city') ? columns['home_city'] as String? : old.homeCity,
       dietaryPreferences: columns.containsKey('dietary_preferences') ? columns['dietary_preferences']! as List<String> : old.dietaryPreferences,
       defaultRadiusMeters: columns.containsKey('default_radius_m') ? columns['default_radius_m']! as int : old.defaultRadiusMeters,
+      distanceUnit: columns.containsKey('distance_unit') ? DistanceUnit.fromColumn(columns['distance_unit']) : old.distanceUnit,
     );
     rows[userId] = stored;
     return (ProfileSaveOutcome.ok, stored);
@@ -362,17 +365,93 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('2 mi'));
+    await tester.tap(find.text('Short drive · 5 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 3219, reason: '2 miles, stored in meters');
+    expect(session.profile?.defaultRadiusMeters, 8047, reason: '5 miles, stored in meters');
+
+    // The slider: moved to the far end, the largest stop (12 mi, inside the 20 km limit), then Save.
+    await tester.tap(find.text('Search distance'));
+    await _settle(tester);
+    await tester.drag(find.byType(Slider), const Offset(600, 0));
+    await _settle(tester);
+    expect(profiles.saves, hasLength(1), reason: 'moving the slider alone saves nothing');
+    await tester.tap(find.text('Save 12 mi'));
+    await _settle(tester);
+    expect(session.profile?.defaultRadiusMeters, 19312);
 
     profiles.saveAnswer = ProfileSaveOutcome.network;
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    await tester.tap(find.text('10 mi'));
+    await tester.tap(find.text('Walking distance · 0.5 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 3219);
+    expect(session.profile?.defaultRadiusMeters, 19312);
     expect(find.text(profileSaveMessage(ProfileSaveOutcome.network)), findsOneWidget);
+  });
+
+  testWidgets('miles or kilometres: saved on the profile, used for every distance, the phone’s region again after signing out (TASK-010)', (tester) async {
+    addTearDown(() => chosenUnit = null);
+    final profiles = FakeProfiles();
+    final session = await _openProfile(tester, profiles);
+    await tester.ensureVisible(find.text('Distance units'));
+    expect(find.text('Miles'), findsOneWidget, reason: 'the test phone is in the US');
+    await tester.tap(find.text('Distance units'));
+    await _settle(tester);
+    await tester.tap(find.text('Kilometres'));
+    await _settle(tester);
+    expect(session.profile?.distanceUnit, DistanceUnit.km);
+    expect(profiles.saves.last.$2, {'distance_unit': 'km'}, reason: 'only the unit is sent');
+    expect(find.text('Kilometres'), findsOneWidget);
+    expect(find.text('5 km'), findsOneWidget, reason: 'the search distance in km now');
+    expect(formatDistance(1609), '1.6 km', reason: 'every distance in the app');
+
+    session.signOut();
+    await _settle(tester);
+    expect(chosenUnit, isNull, reason: 'the next person gets the phone’s region');
+  });
+
+  testWidgets('the slider saves only with Save, after another stop is chosen; a screen reader can move it several stops (TASK-010)', (tester) async {
+    final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'Test Diner', defaultRadiusMeters: 15000);
+    final session = await _openProfile(tester, profiles);
+    await tester.ensureVisible(find.text('Search distance'));
+    await tester.tap(find.text('Search distance'));
+    await _settle(tester);
+    expect(find.text('9.3 mi'), findsWidgets, reason: '15 km is its own stop, where the slider starts');
+    // Nothing chosen yet: Save is off, and nothing is saved.
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
+    expect(profiles.saves, isEmpty);
+    expect(session.profile?.defaultRadiusMeters, 15000);
+
+    // As a screen reader or keyboard would: several steps, the sheet stays open, one save at the end.
+    final handle = tester.ensureSemantics();
+    for (var i = 0; i < 3; i++) {
+      tester.semantics.performAction(find.semantics.byFlag(SemanticsFlag.isSlider), SemanticsAction.decrease);
+      await tester.pump();
+    }
+    await _settle(tester);
+    expect(find.byType(Slider), findsOneWidget, reason: 'still open');
+    expect(profiles.saves, isEmpty);
+    // 9.3 mi → 8 → 5 → 3 mi.
+    await tester.tap(find.text('Save 3 mi'));
+    await _settle(tester);
+    expect(profiles.saves, hasLength(1));
+    expect(session.profile?.defaultRadiusMeters, 4828);
+    handle.dispose();
+  });
+
+  testWidgets('a saved 20 km in miles: the slider starts at 12.4 mi and 12 mi can be saved (TASK-010)', (tester) async {
+    final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'Test Diner', defaultRadiusMeters: 20000);
+    final session = await _openProfile(tester, profiles);
+    await tester.ensureVisible(find.text('Search distance'));
+    await tester.tap(find.text('Search distance'));
+    await _settle(tester);
+    expect(find.text('12.4 mi'), findsWidgets);
+    final handle = tester.ensureSemantics();
+    tester.semantics.performAction(find.semantics.byFlag(SemanticsFlag.isSlider), SemanticsAction.decrease);
+    await _settle(tester);
+    await tester.tap(find.text('Save 12 mi'));
+    await _settle(tester);
+    expect(session.profile?.defaultRadiusMeters, 19312);
+    handle.dispose();
   });
 
   testWidgets('dietary choices save as picked', (tester) async {
@@ -411,10 +490,10 @@ void profileScreenTests() {
     await tester.ensureVisible(find.text('Search distance'));
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
-    expect(find.text('10 mi'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
     auth.switchTo('third@example.test');
     await _settle(tester);
-    expect(find.text('10 mi'), findsNothing);
+    expect(find.byType(Slider), findsNothing);
     expect(profiles.saves, isEmpty, reason: 'nothing was saved by closing them');
   });
 
