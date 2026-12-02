@@ -137,6 +137,9 @@ test("defaults and clamps the radius", () => {
     (parseInput({ query: "ramen", ...here, radiusMeters: 1e9 }) as { radiusMeters: number }).radiusMeters,
     MAX_RADIUS_M,
   );
+  assert.equal(MAX_RADIUS_M, 50000, "Google's limit for a search area");
+  assert.equal((parseInput({ query: "ramen", ...here, radiusMeters: 50000 }) as { radiusMeters: number }).radiusMeters, 50000);
+  assert.equal((parseInput({ query: "ramen", ...here, radiusMeters: 50001 }) as { radiusMeters: number }).radiusMeters, 50000);
 });
 
 test("a bad body is a 400 and never calls Places", async () => {
@@ -188,7 +191,7 @@ test("location privacy: Google gets only a snapped centre; two spots in one grid
 
 test("location privacy: the padded box still holds the whole exact circle, wherever the spot is in its cell", () => {
   for (const [lat, lng] of [[37.0049, -122.0049], [37.0051, -121.9951], [-33.8649, 151.2049], [69.0049, 18.0049], [0.0049, 0.0049]]) {
-    for (const radiusMeters of [500, 805, 20000]) {
+    for (const radiusMeters of [500, 805, 20000, MAX_RADIUS_M]) {
       const box = buildRequestBody({ query: "ramen", latitude: lat, longitude: lng, radiusMeters }).locationRestriction.rectangle;
       // The circle's edge points north, south, east and west.
       const dLat = (radiusMeters / 6_371_008.8) * (180 / Math.PI);
@@ -203,13 +206,13 @@ test("location privacy: the padded box still holds the whole exact circle, where
 
 test("the box stays within Google's 180° width at every allowed latitude", () => {
   for (const latitude of [-85, -60, 0, 60, 85]) {
-    const { low, high } = buildRequestBody({ query: "ramen", latitude, longitude: 0, radiusMeters: 20000 }).locationRestriction.rectangle;
+    const { low, high } = buildRequestBody({ query: "ramen", latitude, longitude: 0, radiusMeters: MAX_RADIUS_M }).locationRestriction.rectangle;
     assert.ok(high.longitude - low.longitude < 180, `lat ${latitude}`);
   }
 });
 
 test("a box across the antimeridian wraps instead of breaking", () => {
-  const { low, high } = buildRequestBody({ query: "ramen", latitude: 0, longitude: 179.99, radiusMeters: 20000 }).locationRestriction.rectangle;
+  const { low, high } = buildRequestBody({ query: "ramen", latitude: 0, longitude: 179.99, radiusMeters: MAX_RADIUS_M }).locationRestriction.rectangle;
   assert.ok(low.longitude > 179 && high.longitude < -179, `${low.longitude} .. ${high.longitude}`);
 });
 

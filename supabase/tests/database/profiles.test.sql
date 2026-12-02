@@ -1,7 +1,7 @@
 -- Denial-path tests for public.profiles (TASK-003). Run: supabase test db
 -- (needs the local stack: supabase start). Fictional users only.
 begin;
-select plan(22);
+select plan(25);
 
 -- Two fictional accounts; the sign-up trigger makes their profiles.
 insert into auth.users (id, email, raw_user_meta_data)
@@ -38,6 +38,13 @@ select throws_ok($$delete from public.profiles where id = '11111111-1111-4111-81
   '42501', null, 'A cannot delete profiles from the client');
 select throws_ok($$update public.profiles set default_radius_m = 999999
   where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'radius stays within limits');
+-- Up to 50 km (Google's limit), and no further.
+select lives_ok($$update public.profiles set default_radius_m = 50000
+  where id = '11111111-1111-4111-8111-111111111111'$$, 'A can save 50 km');
+select throws_ok($$update public.profiles set default_radius_m = 50001
+  where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'radius stops at 50 km');
+select throws_ok($$update public.profiles set default_radius_m = 499
+  where id = '11111111-1111-4111-8111-111111111111'$$, '23514', null, 'radius starts at 500 m');
 -- TASK-010: miles or km, or null for the phone's region.
 select is((select distance_unit from public.profiles where id = '11111111-1111-4111-8111-111111111111'),
   null, 'the unit starts as the phone''s region (null)');

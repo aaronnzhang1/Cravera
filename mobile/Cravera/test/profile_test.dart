@@ -295,7 +295,9 @@ void main() {
     expect(const ProfileChange(homeCity: '  ').toColumns(), {'home_city': null});
     expect(ProfileChange(homeCity: 'c' * 81).toColumns(), isNull);
     expect(const ProfileChange(dietaryPreferences: ['raw meat only']).toColumns(), isNull);
-    expect(const ProfileChange(defaultRadiusMeters: 50000).toColumns(), isNull);
+    expect(const ProfileChange(defaultRadiusMeters: 50000).toColumns(), {'default_radius_m': 50000});
+    expect(const ProfileChange(defaultRadiusMeters: 50001).toColumns(), isNull);
+    expect(const ProfileChange(defaultRadiusMeters: 499).toColumns(), isNull);
     expect(const ProfileChange().toColumns(), isNull, reason: 'nothing to save');
     // Counted like Postgres char_length: 31 emoji are 31 characters (62 in UTF-16).
     expect(ProfileChange(displayName: '\u{1F35C}' * 31).toColumns(), isNotNull);
@@ -369,22 +371,22 @@ void profileScreenTests() {
     await _settle(tester);
     expect(session.profile?.defaultRadiusMeters, 8047, reason: '5 miles, stored in meters');
 
-    // The slider: moved to the far end, the largest stop (12 mi, inside the 20 km limit), then Save.
+    // The slider: moved to the far end, the largest stop (30 mi, inside the 50 km limit), then Save.
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
     await tester.drag(find.byType(Slider), const Offset(600, 0));
     await _settle(tester);
     expect(profiles.saves, hasLength(1), reason: 'moving the slider alone saves nothing');
-    await tester.tap(find.text('Save 12 mi'));
+    await tester.tap(find.text('Save 30 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 19312);
+    expect(session.profile?.defaultRadiusMeters, 48280);
 
     profiles.saveAnswer = ProfileSaveOutcome.network;
     await tester.tap(find.text('Search distance'));
     await _settle(tester);
     await tester.tap(find.text('Walking distance · 0.5 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 19312);
+    expect(session.profile?.defaultRadiusMeters, 48280);
     expect(find.text(profileSaveMessage(ProfileSaveOutcome.network)), findsOneWidget);
   });
 
@@ -438,7 +440,7 @@ void profileScreenTests() {
     handle.dispose();
   });
 
-  testWidgets('a saved 20 km in miles: the slider starts at 12.4 mi and 12 mi can be saved (TASK-010)', (tester) async {
+  testWidgets('a saved 20 km in miles: the slider starts at 12.4 mi and 10 mi can be saved (TASK-010)', (tester) async {
     final profiles = FakeProfiles()..rows[_me] = const Profile(displayName: 'Test Diner', defaultRadiusMeters: 20000);
     final session = await _openProfile(tester, profiles);
     await tester.ensureVisible(find.text('Search distance'));
@@ -448,9 +450,9 @@ void profileScreenTests() {
     final handle = tester.ensureSemantics();
     tester.semantics.performAction(find.semantics.byFlag(SemanticsFlag.isSlider), SemanticsAction.decrease);
     await _settle(tester);
-    await tester.tap(find.text('Save 12 mi'));
+    await tester.tap(find.text('Save 10 mi'));
     await _settle(tester);
-    expect(session.profile?.defaultRadiusMeters, 19312);
+    expect(session.profile?.defaultRadiusMeters, 16093);
     handle.dispose();
   });
 

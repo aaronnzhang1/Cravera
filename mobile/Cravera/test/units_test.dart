@@ -32,14 +32,14 @@ void main() {
     expect(formatRadius(5000, DistanceUnit.miles), '3.1 mi');
     for (final unit in DistanceUnit.values) {
       for (final m in radiusChoices(unit)) {
-        expect(m, inInclusiveRange(500, 20000), reason: '$m m in $unit');
+        expect(m, inInclusiveRange(500, maxRadiusMeters), reason: '$m m in $unit');
         expect(formatRadius(m, unit), isNot(contains('.0')));
       }
     }
     expect(radiusChoices(DistanceUnit.miles).map((m) => formatRadius(m, DistanceUnit.miles)),
-        ['0.5 mi', '1 mi', '2 mi', '3 mi', '5 mi', '8 mi', '10 mi', '12 mi']);
+        ['0.5 mi', '1 mi', '2 mi', '3 mi', '5 mi', '8 mi', '10 mi', '15 mi', '20 mi', '25 mi', '30 mi']);
     expect(radiusChoices(DistanceUnit.km).map((m) => formatRadius(m, DistanceUnit.km)),
-        ['1 km', '2 km', '3 km', '5 km', '8 km', '10 km', '15 km', '20 km']);
+        ['1 km', '2 km', '3 km', '5 km', '8 km', '10 km', '15 km', '20 km', '30 km', '40 km', '50 km']);
     // The presets are stops; a distance saved in the other unit lands on the nearest one.
     for (final unit in DistanceUnit.values) {
       expect(radiusChoices(unit), containsAll([walkingRadius(unit), shortDriveRadius(unit)]));

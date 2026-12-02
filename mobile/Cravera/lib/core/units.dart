@@ -75,12 +75,15 @@ String formatRadius(int meters, [DistanceUnit? unit]) {
   return '${_short((meters / _metersPerMile * 10).round() / 10)} mi';
 }
 
+/// The longest search distance the server accepts, in meters: Google's own
+/// limit for a search area (maintainer, 2026-12-01: "Up to 30 mi / 50 km").
+const maxRadiusMeters = 50000;
+
 /// The stops of Profile's distance slider, in meters (the server accepts 500
-/// to 20,000; the maintainer kept that limit, 2026-12-01). Round numbers in
-/// the person's own unit.
+/// to [maxRadiusMeters]). Round numbers in the person's own unit.
 List<int> radiusChoices([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles
-    ? const [0.5, 1, 2, 3, 5, 8, 10, 12].map((mi) => (mi * _metersPerMile).round()).toList()
-    : const [1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000];
+    ? const [0.5, 1, 2, 3, 5, 8, 10, 15, 20, 25, 30].map((mi) => (mi * _metersPerMile).round()).toList()
+    : const [1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 30000, 40000, 50000];
 
 /// The slider's presets: "Walking distance" and "Short drive".
 int walkingRadius([DistanceUnit? unit]) => (unit ?? deviceUnit) == DistanceUnit.miles ? (0.5 * _metersPerMile).round() : 1000;
